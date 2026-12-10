@@ -405,8 +405,53 @@ async function handleBoardSaved(boardId?: number) {
   if (boardId && !selectedBoardId.value && !boardDialogTarget.value) {
     selectBoard(boardId)
   } else if (selectedBoardId.value) {
+    // If the currently open board got archived and archived boards are hidden, fall back to overview
+    if (!boards.value.some((b) => b.id === selectedBoardId.value)) {
+      selectedBoardId.value = null
+      selectedSectionId.value = 'all'
+    }
     await loadItems()
   }
+}
+
+async function handleBoardDeleted(boardId: number) {
+  if (selectedBoardId.value === boardId) {
+    selectedBoardId.value = null
+    selectedSectionId.value = 'all'
+    boardViewTab.value = 'items'
+  }
+  selectedIds.value = []
+  await Promise.all([loadBoards(), loadItems()])
+}
+
+async function handleDeleteBoard(board: CustomerFeedbackBoardDTO) {
+  const itemCount = board.stats.total
+  const releaseCount = board.releaseCount
+  const detailText =
+    itemCount > 0 || releaseCount > 0
+      ? `确定彻底删除客户产线「${board.name}」吗？该产线下的 ${itemCount} 条反馈记录与 ${releaseCount} 条版本发布记录将一并清除（已转入研发排期的需求不受影响），此操作不可撤销。如只需停用，建议在设置中选择「归档产线」。`
+      : `确定删除客户产线「${board.name}」吗？此操作不可撤销。`
+
+  try {
+    await ElMessageBox.confirm(detailText, '删除客户产线', {
+      type: 'warning',
+      confirmButtonText: '确认删除',
+      cancelButtonText: '取消',
+      confirmButtonClass: 'el-button--danger'
+    })
+  } catch {
+    return
+  }
+
+  await feedbackApi.removeBoard(board.id, true)
+  ElMessage.success(`已删除客户产线「${board.name}」`)
+  await handleBoardDeleted(board.id)
+}
+
+async function handleFeedbackDeleted(itemId: number) {
+  if (activeFeedback.value?.id === itemId) activeFeedback.value = null
+  selectedIds.value = selectedIds.value.filter((id) => id !== itemId)
+  await Promise.all([loadItems(), loadBoards()])
 }
 
 async function copyBoardShareUrl(board: CustomerFeedbackBoardDTO) {
@@ -680,7 +725,7 @@ async function handleImportedOrPasted() {
           v-for="b in boards"
           :key="b.id"
           class="rail-item"
-          :class="{ 'is-active': selectedBoardId === b.id, 'is-archived': b.isArchived }"
+          :class="{ 'is-active': selectedBoardId === b.id, 'is-archived': b.isArchived, 'has-actions': isAdmin }"
           @click="selectBoard(b.id)"
         >
           <span class="pm-pill-dot shrink-0" :style="{ background: b.color }" />
@@ -698,15 +743,24 @@ async function handleImportedOrPasted() {
             {{ b.stats.pending }}
           </span>
           <span v-else class="rail-count font-mono-code">{{ b.stats.total }}</span>
-          <button
-            v-if="isAdmin"
-            type="button"
-            class="rail-gear"
-            title="反馈本与分享设置"
-            @click.stop="openEditBoard(b, 'basic')"
-          >
-            <el-icon :size="12"><Setting /></el-icon>
-          </button>
+          <span v-if="isAdmin" class="rail-actions">
+            <button
+              type="button"
+              class="rail-gear"
+              title="产线设置 / 归档 / 分享"
+              @click.stop="openEditBoard(b, 'basic')"
+            >
+              <el-icon :size="12"><Setting /></el-icon>
+            </button>
+            <button
+              type="button"
+              class="rail-gear is-danger"
+              title="删除客户产线"
+              @click.stop="handleDeleteBoard(b)"
+            >
+              <el-icon :size="12"><Delete /></el-icon>
+            </button>
+          </span>
         </div>
       </div>
 
@@ -800,6 +854,15 @@ async function handleImportedOrPasted() {
                 @click="openEditBoard(currentBoard, 'share')"
               >
                 对外分享
+              </el-button>
+              <el-button
+                v-if="isAdmin"
+                size="small"
+                :icon="Setting"
+                title="产线设置 / 归档 / 删除"
+                @click="openEditBoard(currentBoard, 'basic')"
+              >
+                产线设置
               </el-button>
               <el-button
                 v-if="isAdmin"
@@ -1585,6 +1648,7 @@ async function handleImportedOrPasted() {
       :board="boardDialogTarget"
       :initial-tab="boardDialogTab"
       @saved="handleBoardSaved"
+      @deleted="handleBoardDeleted"
     />
 
     <FeedbackDrawer
@@ -1594,6 +1658,7 @@ async function handleImportedOrPasted() {
       :module-suggestions="boardFacets.modules"
       :reporter-suggestions="boardFacets.reporters"
       @updated="handleFeedbackUpdated"
+      @deleted="handleFeedbackDeleted"
       @open-convert="openConvertModal"
       @open-work-item="openLinkedWorkItem"
     />
@@ -1803,6 +1868,22 @@ async function handleImportedOrPasted() {
   flex-shrink: 0;
 }
 
+.rail-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.rail-item:hover .rail-actions {
+  display: inline-flex;
+}
+
+.rail-item.has-actions:hover .rail-badge,
+.rail-item.has-actions:hover .rail-count {
+  display: none;
+}
+
 .rail-gear {
   width: 20px;
   height: 20px;
@@ -1810,17 +1891,18 @@ async function handleImportedOrPasted() {
   border-radius: 5px;
   background: transparent;
   color: var(--text-muted);
-  display: none;
+  display: grid;
   place-items: center;
   cursor: pointer;
   flex-shrink: 0;
 }
-.rail-item:hover .rail-gear {
-  display: grid;
-}
 .rail-gear:hover {
   background: rgba(15, 23, 42, 0.08);
   color: var(--text-primary);
+}
+.rail-gear.is-danger:hover {
+  background: #fee2e2;
+  color: #dc2626;
 }
 
 .rail-foot {

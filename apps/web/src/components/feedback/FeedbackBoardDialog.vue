@@ -16,6 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
   (e: 'saved', boardId?: number): void
+  (e: 'deleted', boardId: number): void
 }>()
 
 const workspace = useWorkspaceStore()
@@ -35,6 +36,8 @@ const PRESET_COLORS = [
 
 const activeTab = ref<'basic' | 'sections' | 'share'>('basic')
 const saving = ref(false)
+const archiving = ref(false)
+const deleting = ref(false)
 const resettingToken = ref(false)
 const currentShareToken = ref<string | null>(null)
 
@@ -206,6 +209,63 @@ async function handleResetToken() {
     emit('saved', props.board.id)
   } finally {
     resettingToken.value = false
+  }
+}
+
+async function handleToggleArchive() {
+  if (!props.board) return
+  const nextArchived = !props.board.isArchived
+  if (nextArchived) {
+    try {
+      await ElMessageBox.confirm(
+        `归档后「${props.board.name}」将从左侧默认列表中隐藏，对外分享链接也会暂停访问，历史数据完整保留并可随时恢复。确定归档吗？`,
+        '归档客户产线',
+        { type: 'warning', confirmButtonText: '确认归档', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+  }
+  archiving.value = true
+  try {
+    await feedbackApi.updateBoard(props.board.id, { isArchived: nextArchived })
+    ElMessage.success(nextArchived ? `已归档客户产线「${props.board.name}」` : `已恢复启用「${props.board.name}」`)
+    emit('saved', props.board.id)
+    emit('update:modelValue', false)
+  } finally {
+    archiving.value = false
+  }
+}
+
+async function handleDeleteBoard() {
+  if (!props.board) return
+  const itemCount = props.board.stats.total
+  const releaseCount = props.board.releaseCount
+  const detailText =
+    itemCount > 0 || releaseCount > 0
+      ? `确定彻底删除客户产线「${props.board.name}」吗？该产线下的 ${itemCount} 条反馈记录与 ${releaseCount} 条版本发布记录将一并清除（已转入研发排期的需求不受影响），此操作不可撤销。如只需停用，建议改为「归档」。`
+      : `确定删除客户产线「${props.board.name}」吗？此操作不可撤销。`
+
+  try {
+    await ElMessageBox.confirm(detailText, '删除客户产线', {
+      type: 'warning',
+      confirmButtonText: '确认删除',
+      cancelButtonText: '取消',
+      confirmButtonClass: 'el-button--danger'
+    })
+  } catch {
+    return
+  }
+
+  deleting.value = true
+  try {
+    const deletedId = props.board.id
+    await feedbackApi.removeBoard(deletedId, true)
+    ElMessage.success(`已删除客户产线「${props.board.name}」`)
+    emit('deleted', deletedId)
+    emit('update:modelValue', false)
+  } finally {
+    deleting.value = false
   }
 }
 
@@ -523,10 +583,30 @@ async function save() {
     </el-tabs>
 
     <template #footer>
-      <el-button @click="emit('update:modelValue', false)">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="save">
-        {{ isEditing ? '保存设置' : '创建反馈本' }}
-      </el-button>
+      <div class="flex items-center justify-between gap-2 w-full">
+        <div v-if="isEditing && board" class="flex items-center gap-2">
+          <el-button size="small" :loading="archiving" @click="handleToggleArchive">
+            {{ board.isArchived ? '恢复启用' : '归档产线' }}
+          </el-button>
+          <el-button
+            size="small"
+            type="danger"
+            plain
+            :icon="Delete"
+            :loading="deleting"
+            @click="handleDeleteBoard"
+          >
+            删除产线
+          </el-button>
+        </div>
+        <div v-else />
+        <div class="flex items-center gap-2">
+          <el-button @click="emit('update:modelValue', false)">取消</el-button>
+          <el-button type="primary" :loading="saving" @click="save">
+            {{ isEditing ? '保存设置' : '创建反馈本' }}
+          </el-button>
+        </div>
+      </div>
     </template>
   </el-dialog>
 </template>

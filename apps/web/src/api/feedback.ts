@@ -151,8 +151,10 @@ export const feedbackApi = {
     return data.shareToken
   },
 
-  async removeBoard(id: number) {
-    await apiClient.delete(`/feedback/boards/${id}`)
+  async removeBoard(id: number, force = false) {
+    await apiClient.delete(`/feedback/boards/${id}`, {
+      params: force ? { force: 'true' } : undefined
+    })
   },
 
   async createSection(

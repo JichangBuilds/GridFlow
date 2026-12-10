@@ -35,6 +35,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
   (e: 'updated', item: CustomerFeedbackItemDTO): void
+  (e: 'deleted', itemId: number): void
   (e: 'open-convert', item: CustomerFeedbackItemDTO, tab: 'create' | 'link'): void
   (e: 'open-work-item', workItemId: number): void
 }>()
@@ -47,11 +48,21 @@ const canEditDraftFields = computed(() => {
   if (isAdmin.value) return true
   return props.item.createdById === auth.user?.id && props.item.status === 'PENDING'
 })
+const canDeleteItem = computed(() => {
+  if (!props.item) return false
+  if (isAdmin.value) return true
+  return (
+    props.item.createdById === auth.user?.id &&
+    props.item.status === 'PENDING' &&
+    props.item.linkedWorkItems.length === 0
+  )
+})
 
 const loadingLogs = ref(false)
 const logs = ref<CustomerFeedbackLogDTO[]>([])
 const patchingMeta = ref(false)
 const savingText = ref(false)
+const deletingItem = ref(false)
 const unlinkingId = ref<number | null>(null)
 const copiedCode = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
@@ -202,6 +213,34 @@ async function handleUnlink(workItemId: number, code: string) {
   }
 }
 
+async function handleDeleteCurrentItem() {
+  if (!props.item || deletingItem.value) return
+  const target = props.item
+  const hint =
+    target.linkedWorkItems.length > 0
+      ? `确定删除客户反馈 ${target.displayCode} 吗？已关联的 ${target.linkedWorkItems.length} 条研发需求会保留不受影响，但会解除关联。`
+      : `确定删除客户反馈 ${target.displayCode} 吗？删除后不可恢复。`
+  try {
+    await ElMessageBox.confirm(hint, '删除客户反馈', {
+      type: 'warning',
+      confirmButtonText: '确认删除',
+      cancelButtonText: '取消',
+      confirmButtonClass: 'el-button--danger'
+    })
+  } catch {
+    return
+  }
+  deletingItem.value = true
+  try {
+    await feedbackApi.removeItem(target.id)
+    ElMessage.success(`已删除 ${target.displayCode}`)
+    emit('deleted', target.id)
+    emit('update:modelValue', false)
+  } finally {
+    deletingItem.value = false
+  }
+}
+
 async function handleBeforeClose(done: () => void) {
   if (!isDirty.value) {
     done()
@@ -272,7 +311,20 @@ function formatTime(iso: string) {
             已发 {{ item.releaseVersion }}
           </span>
         </div>
-        <span v-if="patchingMeta" class="text-xs text-blue-600">同步中...</span>
+        <div class="flex items-center gap-2 shrink-0">
+          <span v-if="patchingMeta" class="text-xs text-blue-600">同步中...</span>
+          <el-button
+            v-if="item && canDeleteItem"
+            size="small"
+            link
+            type="danger"
+            :icon="Delete"
+            :loading="deletingItem"
+            @click="handleDeleteCurrentItem"
+          >
+            删除
+          </el-button>
+        </div>
       </div>
     </template>
 

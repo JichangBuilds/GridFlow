@@ -857,15 +857,28 @@ export async function feedbackRoutes(app: FastifyInstance) {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效反馈本 ID' })
 
-    const count = await prisma.customerFeedbackItem.count({ where: { boardId: id } })
-    if (count > 0) {
+    const existing = await prisma.customerFeedbackBoard.findUnique({ where: { id } })
+    if (!existing) return reply.code(404).send({ message: '客户反馈本不存在' })
+
+    const q = (request.query || {}) as { force?: string }
+    const force = q.force === 'true' || q.force === '1'
+
+    const [itemCount, releaseCount] = await Promise.all([
+      prisma.customerFeedbackItem.count({ where: { boardId: id } }),
+      prisma.customerRelease.count({ where: { boardId: id } })
+    ])
+    if (!force && (itemCount > 0 || releaseCount > 0)) {
       return reply.code(400).send({
-        message: `该客户反馈本下还有 ${count} 条反馈记录，请改为「归档」而不是直接删除`
+        message: `该客户反馈本下还有 ${itemCount} 条反馈记录与 ${releaseCount} 条发布记录，请确认强制删除或改为「归档」`
       })
     }
 
     await prisma.customerFeedbackBoard.delete({ where: { id } })
-    return { message: '客户反馈本已删除' }
+    return {
+      message: '客户反馈本已删除',
+      deletedItemCount: itemCount,
+      deletedReleaseCount: releaseCount
+    }
   })
 
   // ==================== Sections ====================
