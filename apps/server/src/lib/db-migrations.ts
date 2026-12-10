@@ -877,5 +877,96 @@ CREATE TABLE IF NOT EXISTS \`operation_logs\` (
         definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'PASSWORD'"
       }
     ]
+  },
+  {
+    id: '20261210_008_multi_yunxiao_obs_configs',
+    description: '新增多套云效企业配置表与多套对象存储(OBS)配置表，支持设置主配置',
+    tables: [
+      {
+        name: 'yunxiao_enterprise_configs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`yunxiao_enterprise_configs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`api_base_url\` VARCHAR(255) NOT NULL,
+  \`default_org_id\` VARCHAR(64) NOT NULL,
+  \`default_org_name\` VARCHAR(128) NOT NULL DEFAULT '',
+  \`is_primary\` BOOLEAN NOT NULL DEFAULT false,
+  \`remark\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`yunxiao_enterprise_configs_is_primary_idx\`(\`is_primary\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'api_base_url', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'default_org_id', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'default_org_name', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'is_primary', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'storage_obs_configs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`storage_obs_configs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`provider\` VARCHAR(32) NOT NULL DEFAULT '华为云 OBS',
+  \`enabled\` BOOLEAN NOT NULL DEFAULT true,
+  \`is_primary\` BOOLEAN NOT NULL DEFAULT false,
+  \`endpoint\` VARCHAR(255) NOT NULL,
+  \`bucket\` VARCHAR(128) NOT NULL,
+  \`path_prefix\` VARCHAR(180) NOT NULL DEFAULT 'gridflow/work-items',
+  \`custom_domain\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`acl\` VARCHAR(32) NOT NULL DEFAULT 'none',
+  \`access_mode\` VARCHAR(16) NOT NULL DEFAULT 'public',
+  \`access_key_id_enc\` TEXT NULL,
+  \`access_key_id_mask\` VARCHAR(64) NULL,
+  \`secret_key_enc\` TEXT NULL,
+  \`secret_key_mask\` VARCHAR(64) NULL,
+  \`last_test_at\` DATETIME(3) NULL,
+  \`last_test_ok\` BOOLEAN NULL,
+  \`last_test_message\` TEXT NULL,
+  \`remark\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`storage_obs_configs_is_primary_idx\`(\`is_primary\`),
+  INDEX \`storage_obs_configs_enabled_idx\`(\`enabled\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'provider', definitionSql: "VARCHAR(32) NOT NULL DEFAULT '华为云 OBS'" },
+          { name: 'enabled', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'is_primary', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'endpoint', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'bucket', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'path_prefix', definitionSql: "VARCHAR(180) NOT NULL DEFAULT 'gridflow/work-items'" },
+          { name: 'custom_domain', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'acl', definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'none'" },
+          { name: 'access_mode', definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'public'" },
+          { name: 'access_key_id_enc', definitionSql: 'TEXT NULL' },
+          { name: 'access_key_id_mask', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'secret_key_enc', definitionSql: 'TEXT NULL' },
+          { name: 'secret_key_mask', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'last_test_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'last_test_ok', definitionSql: 'BOOLEAN NULL' },
+          { name: 'last_test_message', definitionSql: 'TEXT NULL' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ]
   }
 ]

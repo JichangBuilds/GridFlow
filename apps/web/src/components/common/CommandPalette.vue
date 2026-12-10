@@ -112,18 +112,18 @@ const navEntries = computed<CommandEntry[]>(() => {
         id: 'nav-system-yunxiao',
         group: '页面导航',
         label: '云效企业配置',
-        sub: '系统管理 · 阿里云效 OpenAPI 与默认组织配置',
+        sub: '系统管理 · 多套云效组织与 OpenAPI 配置、主配置切换',
         icon: Share,
-        keywords: 'yunxiao devops codeup flow 云效 企业 配置 组织 openapi',
+        keywords: 'yunxiao devops codeup flow 云效 企业 配置 组织 openapi 主配置',
         action: () => void router.push('/system/yunxiao')
       },
       {
         id: 'nav-system-storage',
         group: '页面导航',
         label: '对象存储 (OBS)',
-        sub: '系统管理 · 华为云 OBS 截图上传与连通测试',
+        sub: '系统管理 · 多套华为云 OBS 存储桶管理、主配置切换与连通测试',
         icon: MostlyCloudy,
-        keywords: 'obs storage 华为云 对象存储 图片 截图 bucket ak sk',
+        keywords: 'obs storage 华为云 对象存储 图片 截图 bucket ak sk 主配置',
         action: () => void router.push('/system/storage')
       },
       {

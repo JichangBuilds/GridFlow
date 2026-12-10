@@ -1,18 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import dayjs from 'dayjs'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  Check,
   CopyDocument,
   FolderOpened,
   Key,
-  Link,
+  Plus,
   Promotion,
   Refresh,
-  TopRight
+  Search,
+  StarFilled,
+  TopRight,
+  User
 } from '@element-plus/icons-vue'
-import type { UserDTO, YunxiaoEnterpriseConfigDTO } from '@proj-manager/shared'
+import type {
+  UserDTO,
+  YunxiaoEnterpriseConfigDTO,
+  YunxiaoEnterpriseConfigItemDTO
+} from '@proj-manager/shared'
 import { userApi, yunxiaoApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -25,39 +32,53 @@ const workspace = useWorkspaceStore()
 
 const PUBLIC_ENDPOINT = 'https://openapi-rdc.aliyuncs.com'
 
-const form = reactive<YunxiaoEnterpriseConfigDTO>({
+const configs = ref<YunxiaoEnterpriseConfigItemDTO[]>([])
+const loading = ref(false)
+const settingPrimaryId = ref<number | null>(null)
+const keyword = ref('')
+
+// Create / Edit Dialog
+const dialogVisible = ref(false)
+const editingId = ref<number | null>(null)
+const editingWasPrimary = ref(false)
+const saving = ref(false)
+const form = reactive({
+  name: '',
   apiBaseUrl: PUBLIC_ENDPOINT,
   defaultOrgId: '',
-  defaultOrgName: ''
+  defaultOrgName: '',
+  isPrimary: false,
+  remark: ''
 })
 
-const savedSnapshot = ref<YunxiaoEnterpriseConfigDTO>({
-  apiBaseUrl: PUBLIC_ENDPOINT,
-  defaultOrgId: '',
-  defaultOrgName: ''
-})
-
-const loadingConfig = ref(false)
-const configLoaded = ref(false)
-const savingConfig = ref(false)
-
+// Team Binding Drawer
+const bindingDrawerVisible = ref(false)
 const users = ref<UserDTO[]>([])
 const loadingUsers = ref(false)
 const memberFilter = ref<'all' | 'unbound' | 'bound'>('all')
+const drawerOrgFilter = ref<string>('')
 
 const bindDialogVisible = ref(false)
 const bindingTargetUser = ref<UserDTO | null>(null)
 
-const isConfigured = computed(
-  () => Boolean(savedSnapshot.value.defaultOrgId.trim() && savedSnapshot.value.apiBaseUrl.trim())
-)
+const primaryConfig = computed(() => configs.value.find((c) => c.isPrimary) ?? null)
 
-const isDirty = computed(
-  () =>
-    form.apiBaseUrl.trim() !== savedSnapshot.value.apiBaseUrl ||
-    form.defaultOrgId.trim() !== savedSnapshot.value.defaultOrgId ||
-    form.defaultOrgName.trim() !== savedSnapshot.value.defaultOrgName
-)
+const primaryEnterpriseDTO = computed<YunxiaoEnterpriseConfigDTO>(() => ({
+  apiBaseUrl: primaryConfig.value?.apiBaseUrl || PUBLIC_ENDPOINT,
+  defaultOrgId: primaryConfig.value?.defaultOrgId || '',
+  defaultOrgName: primaryConfig.value?.defaultOrgName || ''
+}))
+
+const filteredConfigs = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) return configs.value
+  return configs.value.filter((c) => {
+    const hay = [c.name, c.defaultOrgId, c.defaultOrgName, c.apiBaseUrl, c.remark || '']
+      .join(' ')
+      .toLowerCase()
+    return hay.includes(kw)
+  })
+})
 
 const activeUsers = computed(() => users.value.filter((u) => u.isActive))
 const boundActiveUsers = computed(() => activeUsers.value.filter((u) => Boolean(u.yunxiaoBinding)))
@@ -67,21 +88,25 @@ const bindingPercent = computed(() => {
   return Math.round((boundActiveUsers.value.length / activeUsers.value.length) * 100)
 })
 
-const visibleMembers = computed(() => {
-  if (memberFilter.value === 'bound') return boundActiveUsers.value
-  if (memberFilter.value === 'unbound') return unboundActiveUsers.value
-  return [...unboundActiveUsers.value, ...boundActiveUsers.value]
+const drawerMembers = computed(() => {
+  let list =
+    memberFilter.value === 'bound'
+      ? boundActiveUsers.value
+      : memberFilter.value === 'unbound'
+        ? unboundActiveUsers.value
+        : [...unboundActiveUsers.value, ...boundActiveUsers.value]
+  if (drawerOrgFilter.value) {
+    list = list.filter((u) => u.yunxiaoBinding?.orgId === drawerOrgFilter.value)
+  }
+  return list
 })
 
-async function loadConfig() {
-  loadingConfig.value = true
+async function loadConfigs() {
+  loading.value = true
   try {
-    const res = await yunxiaoApi.getConfig()
-    Object.assign(form, res.config)
-    savedSnapshot.value = { ...res.config }
-    configLoaded.value = true
+    configs.value = await yunxiaoApi.listConfigs()
   } finally {
-    loadingConfig.value = false
+    loading.value = false
   }
 }
 
@@ -95,50 +120,150 @@ async function loadUsers() {
 }
 
 async function handleRefresh() {
-  await Promise.all([loadConfig(), loadUsers()])
+  await Promise.all([loadConfigs(), loadUsers()])
 }
 
-function restoreSaved() {
-  Object.assign(form, savedSnapshot.value)
+function getRowClassName({ row }: { row: YunxiaoEnterpriseConfigItemDTO }) {
+  return row.isPrimary ? 'is-primary-row' : ''
 }
 
-async function handleCopyOrgId() {
-  if (!form.defaultOrgId.trim()) return
+function openCreateDialog() {
+  editingId.value = null
+  editingWasPrimary.value = false
+  Object.assign(form, {
+    name: '',
+    apiBaseUrl: PUBLIC_ENDPOINT,
+    defaultOrgId: '',
+    defaultOrgName: '',
+    isPrimary: configs.value.length === 0,
+    remark: ''
+  })
+  dialogVisible.value = true
+}
+
+function openEditDialog(row: YunxiaoEnterpriseConfigItemDTO) {
+  editingId.value = row.id
+  editingWasPrimary.value = row.isPrimary
+  Object.assign(form, {
+    name: row.name,
+    apiBaseUrl: row.apiBaseUrl,
+    defaultOrgId: row.defaultOrgId,
+    defaultOrgName: row.defaultOrgName || '',
+    isPrimary: row.isPrimary,
+    remark: row.remark || ''
+  })
+  dialogVisible.value = true
+}
+
+async function handleSave() {
+  const name = form.name.trim()
+  const defaultOrgId = form.defaultOrgId.trim()
+  const apiBaseUrl = form.apiBaseUrl.trim().replace(/\/+$/, '')
+  const defaultOrgName = form.defaultOrgName.trim()
+  const remark = form.remark.trim()
+
+  if (!name) {
+    ElMessage.warning('请填写配置名称，便于在多套配置中区分')
+    return
+  }
+  if (!defaultOrgId || defaultOrgId.length < 4) {
+    ElMessage.warning('请填写完整的云效组织 ID')
+    return
+  }
+  if (!apiBaseUrl || !/^https?:\/\/[^/\s]+/i.test(apiBaseUrl)) {
+    ElMessage.warning('请填写有效的 OpenAPI 接入点域名（需以 https:// 或 http:// 开头）')
+    return
+  }
+
+  saving.value = true
   try {
-    await copyText(form.defaultOrgId.trim())
-    ElMessage.success('已复制组织 ID')
+    if (editingId.value) {
+      await yunxiaoApi.updateConfigItem(editingId.value, {
+        name,
+        apiBaseUrl,
+        defaultOrgId,
+        defaultOrgName,
+        isPrimary: editingWasPrimary.value ? undefined : form.isPrimary,
+        remark: remark || null
+      })
+      ElMessage.success(`已更新配置「${name}」`)
+    } else {
+      await yunxiaoApi.createConfig({
+        name,
+        apiBaseUrl,
+        defaultOrgId,
+        defaultOrgName,
+        isPrimary: form.isPrimary,
+        remark: remark || null
+      })
+      ElMessage.success(`已新增配置「${name}」${form.isPrimary ? '并设为主配置' : ''}`)
+    }
+    dialogVisible.value = false
+    await loadConfigs()
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handleSetPrimary(row: YunxiaoEnterpriseConfigItemDTO) {
+  if (row.isPrimary || settingPrimaryId.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确定将「${row.name}」（组织 ID：${row.defaultOrgId}）设为当前生效的主配置吗？切换后代码管理、服务部署及成员新绑定 PAT 将使用该配置的 OpenAPI 接入点与默认组织。`,
+      '切换云效主配置',
+      {
+        type: 'info',
+        confirmButtonText: '设为主配置',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+
+  settingPrimaryId.value = row.id
+  try {
+    await yunxiaoApi.setPrimaryConfig(row.id)
+    ElMessage.success(`已将「${row.name}」设为当前主配置`)
+    await loadConfigs()
+  } finally {
+    settingPrimaryId.value = null
+  }
+}
+
+async function handleDelete(row: YunxiaoEnterpriseConfigItemDTO) {
+  const warnSuffix = row.isPrimary
+    ? '这是最后一套配置，删除后系统将回退到环境变量默认配置。'
+    : '删除后不影响已在云效侧生成的令牌。'
+  try {
+    await ElMessageBox.confirm(`确定删除云效企业配置「${row.name}」吗？${warnSuffix}`, '删除配置', {
+      type: 'warning',
+      confirmButtonText: '确认删除',
+      cancelButtonText: '取消',
+      confirmButtonClass: 'el-button--danger'
+    })
+  } catch {
+    return
+  }
+
+  await yunxiaoApi.deleteConfigItem(row.id)
+  ElMessage.success(`已删除配置「${row.name}」`)
+  await loadConfigs()
+}
+
+async function handleCopy(text: string, label: string) {
+  try {
+    await copyText(text)
+    ElMessage.success(`已复制${label}`)
   } catch {
     ElMessage.error('复制失败，请手动选中复制')
   }
 }
 
-async function handleSaveConfig() {
-  const defaultOrgId = form.defaultOrgId.trim()
-  const apiBaseUrl = form.apiBaseUrl.trim().replace(/\/+$/, '')
-  const defaultOrgName = form.defaultOrgName.trim()
-
-  if (!defaultOrgId) {
-    ElMessage.warning('请填写默认云效组织 ID')
-    return
-  }
-  if (!apiBaseUrl || !/^https?:\/\/[^/\s]+/i.test(apiBaseUrl)) {
-    ElMessage.warning('请填写有效的云效 OpenAPI 接入点域名（需以 https:// 或 http:// 开头）')
-    return
-  }
-
-  savingConfig.value = true
-  try {
-    const saved = await yunxiaoApi.updateConfig({
-      apiBaseUrl,
-      defaultOrgId,
-      defaultOrgName
-    })
-    Object.assign(form, saved)
-    savedSnapshot.value = { ...saved }
-    ElMessage.success('云效企业配置已保存')
-  } finally {
-    savingConfig.value = false
-  }
+function openBindingDrawer(orgId = '') {
+  drawerOrgFilter.value = orgId
+  memberFilter.value = orgId ? 'bound' : 'all'
+  bindingDrawerVisible.value = true
 }
 
 function openMemberBind(u: UserDTO) {
@@ -147,7 +272,11 @@ function openMemberBind(u: UserDTO) {
 }
 
 async function handleMemberBound() {
-  await Promise.all([auth.fetchMe(), loadUsers(), workspace.refreshUsers()])
+  await Promise.all([auth.fetchMe(), loadConfigs(), loadUsers(), workspace.refreshUsers()])
+}
+
+function formatTime(iso: string) {
+  return dayjs(iso).format('YYYY-MM-DD HH:mm')
 }
 
 onMounted(() => {
@@ -162,324 +291,448 @@ onMounted(() => {
         <div>
           <div class="title-row">
             <h1 class="page-title">云效企业配置</h1>
-            <span class="pm-kicker">YUNXIAO INTEGRATION</span>
+            <span class="pm-kicker">YUNXIAO CONFIGS</span>
             <span
-              v-if="configLoaded"
               class="pm-pill compact-pill"
               :style="
-                isConfigured
+                primaryConfig
                   ? { color: '#15803d', backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' }
                   : { color: '#b45309', backgroundColor: '#fffbeb', borderColor: '#fde68a' }
               "
             >
               <span
                 class="pm-pill-dot"
-                :style="{ background: isConfigured ? '#16a34a' : '#d97706' }"
+                :style="{ background: primaryConfig ? '#16a34a' : '#d97706' }"
               />
-              {{ isConfigured ? '企业组织已就绪' : '待完善组织配置' }}
+              {{ primaryConfig ? `主配置：${primaryConfig.name}` : '尚未设置主配置' }}
             </span>
           </div>
           <p class="page-sub">
-            配置阿里云效 OpenAPI 接入域名与默认企业组织 ID，为「代码管理（Codeup）」与「服务部署（Flow）」提供公共连接基座
+            支持保存多套阿里云效企业组织与 OpenAPI 接入配置，并指定唯一主配置支撑「代码管理（Codeup）」与「服务部署（Flow）」
           </p>
         </div>
 
         <div class="header-actions">
-          <el-button size="small" :icon="FolderOpened" @click="router.push('/code-repos')">
+          <el-button size="small" :icon="User" @click="openBindingDrawer()">
+            团队绑定 ({{ boundActiveUsers.length }}/{{ activeUsers.length }})
+          </el-button>
+          <el-button size="small" :icon="Refresh" :loading="loading" @click="handleRefresh">
+            刷新
+          </el-button>
+          <el-button size="small" type="primary" :icon="Plus" @click="openCreateDialog">
+            新增配置
+          </el-button>
+        </div>
+      </div>
+
+      <div class="summary-strip">
+        <div class="sum-chip">
+          <span class="sum-label">已保存配置</span>
+          <span class="sum-val font-mono-code text-slate-900">{{ configs.length }}</span>
+          <span class="sum-unit">套</span>
+        </div>
+
+        <div class="sum-sep" />
+
+        <div class="sum-chip">
+          <span class="sum-label">当前主配置组织</span>
+          <span v-if="primaryConfig" class="text-xs font-semibold text-blue-700">
+            {{ primaryConfig.defaultOrgName || primaryConfig.name }}
+            <span class="font-mono-code font-normal text-slate-400 ml-1">{{ primaryConfig.defaultOrgId }}</span>
+          </span>
+          <span v-else class="text-xs text-amber-600 font-medium">未设置（请新增或指定主配置）</span>
+        </div>
+
+        <div class="sum-sep" />
+
+        <button
+          type="button"
+          class="sum-chip sum-chip-btn"
+          title="点击查看在职成员云效 PAT 绑定明细"
+          @click="openBindingDrawer()"
+        >
+          <span class="sum-label">团队 PAT 覆盖</span>
+          <span class="sum-val font-mono-code text-emerald-700">{{ bindingPercent }}%</span>
+          <span class="sum-unit font-mono-code">({{ boundActiveUsers.length }}/{{ activeUsers.length }})</span>
+        </button>
+
+        <div class="ml-auto flex items-center gap-1.5">
+          <el-button size="small" link type="primary" :icon="FolderOpened" @click="router.push('/code-repos')">
             代码管理
           </el-button>
-          <el-button size="small" :icon="Promotion" @click="router.push('/deployments')">
+          <el-button size="small" link type="primary" :icon="Promotion" @click="router.push('/deployments')">
             服务部署
-          </el-button>
-          <el-button
-            size="small"
-            :icon="Refresh"
-            :loading="loadingConfig || loadingUsers"
-            @click="handleRefresh"
-          >
-            刷新
           </el-button>
         </div>
       </div>
     </header>
 
-    <div class="sys-scroll-body">
-      <div class="content-grid">
-        <!-- Left: Primary Enterprise Config & Capabilities -->
-        <div class="col-main">
-          <section class="pm-card section-card">
-            <div class="section-head">
-              <div>
-                <h2 class="section-title">阿里云效 OpenAPI 公共配置</h2>
-                <p class="section-desc">
-                  成员首次绑定个人访问令牌（PAT）时将默认预填此处配置的组织信息；支持随时按需调整。
-                </p>
-              </div>
-              <a
-                href="https://devops.aliyun.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="ext-link"
-              >
-                <span>打开云效控制台</span>
-                <el-icon :size="12"><TopRight /></el-icon>
-              </a>
-            </div>
+    <div class="sys-body">
+      <div class="filter-bar">
+        <el-input
+          v-model="keyword"
+          size="small"
+          clearable
+          :prefix-icon="Search"
+          placeholder="搜索配置名称 / 组织 ID / 接入域名..."
+          class="w-72"
+        />
+        <el-button v-if="keyword.trim()" size="small" link type="primary" @click="keyword = ''">
+          重置筛选
+        </el-button>
 
-            <div v-if="loadingConfig && !configLoaded" class="pt-2">
-              <el-skeleton :rows="5" animated />
-            </div>
+        <span class="filter-count font-mono-code">
+          显示 {{ filteredConfigs.length }} / 共 {{ configs.length }} 套配置
+        </span>
+      </div>
 
-            <el-form v-else label-position="top" class="mt-4">
-              <el-form-item label="云效默认组织 ID（Organization ID）" required>
-                <div class="flex gap-2 w-full">
-                  <el-input
-                    v-model="form.defaultOrgId"
-                    class="font-mono-code"
-                    placeholder="例如：65a1b2c3d4e5f67890123456"
-                  />
-                  <el-button
-                    v-if="form.defaultOrgId.trim()"
-                    :icon="CopyDocument"
-                    title="复制组织 ID"
-                    @click="handleCopyOrgId"
-                  />
-                </div>
-                <div class="field-hint">
-                  可在云效控制台「企业管理 → 基本信息」或浏览器地址栏组织路径中查看 24 位组织 ID。
-                </div>
-              </el-form-item>
-
-              <el-form-item label="组织显示名称（可选）">
-                <el-input
-                  v-model="form.defaultOrgName"
-                  placeholder="例如：GridFlow 研发中心（留空将在成员验证令牌时自动识别）"
-                />
-              </el-form-item>
-
-              <el-form-item label="云效 OpenAPI 接入点域名（Endpoint）" required>
-                <el-input
-                  v-model="form.apiBaseUrl"
-                  class="font-mono-code"
-                  placeholder="https://openapi-rdc.aliyuncs.com"
-                />
-                <div class="endpoint-presets">
-                  <span class="text-[11.5px] text-slate-400">快捷填入：</span>
-                  <button
-                    type="button"
-                    class="preset-chip font-mono-code"
-                    :class="{ 'is-active': form.apiBaseUrl.trim() === PUBLIC_ENDPOINT }"
-                    @click="form.apiBaseUrl = PUBLIC_ENDPOINT"
-                  >
-                    公有云中心版 · openapi-rdc.aliyuncs.com
-                  </button>
-                </div>
-                <div class="field-hint">
-                  公有云默认固定为 <code class="font-mono-code">https://openapi-rdc.aliyuncs.com</code>；专有云 / Region 版可填写对应专属网关域名。
-                </div>
-              </el-form-item>
-
-              <div class="form-footer">
-                <span v-if="isDirty" class="dirty-hint">存在未保存的修改</span>
-                <span v-else-if="isConfigured" class="saved-hint">
-                  <el-icon :size="13"><Check /></el-icon>
-                  <span>当前配置已生效</span>
-                </span>
-                <div class="flex items-center gap-2 ml-auto">
-                  <el-button v-if="isDirty" @click="restoreSaved">恢复已保存值</el-button>
-                  <el-button
-                    type="primary"
-                    :loading="savingConfig"
-                    :disabled="!isDirty && isConfigured"
-                    @click="handleSaveConfig"
-                  >
-                    保存企业配置
-                  </el-button>
-                </div>
-              </div>
-            </el-form>
-          </section>
-
-          <section class="pm-card section-card">
-            <div class="section-head">
-              <div>
-                <h2 class="section-title">关联研发模块与推荐令牌权限</h2>
-                <p class="section-desc">
-                  完成企业配置并绑定个人 PAT 后，成员可在工作台无缝操作以下两个交付模块。
-                </p>
-              </div>
-            </div>
-
-            <div class="cap-grid mt-4">
-              <div class="cap-item">
-                <div class="cap-head">
-                  <span class="cap-icon is-blue"><el-icon :size="16"><FolderOpened /></el-icon></span>
-                  <div>
-                    <div class="cap-title">代码管理 · Codeup</div>
-                    <div class="cap-sub">代码分组、仓库检索、分支、提交记录与 MR 评审</div>
-                  </div>
-                </div>
-                <div class="cap-foot">
-                  <span class="scope-chip">Codeup 只读 / 读写</span>
-                  <el-button size="small" link type="primary" @click="router.push('/code-repos')">
-                    打开模块
-                  </el-button>
-                </div>
-              </div>
-
-              <div class="cap-item">
-                <div class="cap-head">
-                  <span class="cap-icon is-teal"><el-icon :size="16"><Promotion /></el-icon></span>
-                  <div>
-                    <div class="cap-title">服务部署 · Flow</div>
-                    <div class="cap-sub">流水线分组、参数化触发发版、实时构建日志与终止</div>
-                  </div>
-                </div>
-                <div class="cap-foot">
-                  <span class="scope-chip">Flow 读写 · 组织管理只读</span>
-                  <el-button size="small" link type="primary" @click="router.push('/deployments')">
-                    打开模块
-                  </el-button>
-                </div>
-              </div>
-            </div>
-          </section>
+      <div class="table-card">
+        <div v-if="loading && configs.length === 0" class="p-6">
+          <el-skeleton :rows="6" animated />
         </div>
 
-        <!-- Right: Team Binding Coverage & Security Guide -->
-        <div class="col-side">
-          <section class="pm-card section-card">
-            <div class="section-head">
-              <div>
-                <h2 class="section-title">团队 PAT 绑定覆盖</h2>
-                <p class="section-desc">实时查看在职启用成员的云效接入情况，支持直接协助绑定</p>
+        <el-table
+          v-else
+          :data="filteredConfigs"
+          size="small"
+          height="100%"
+          :class="{ 'is-dimmed': loading }"
+          :row-class-name="getRowClassName"
+        >
+          <template #empty>
+            <div class="py-12 text-center">
+              <div class="text-sm font-medium text-slate-700">
+                {{ keyword.trim() ? '当前搜索条件下暂无匹配的云效企业配置' : '尚未添加云效企业配置' }}
               </div>
-              <span class="coverage-pct font-mono-code">{{ bindingPercent }}%</span>
-            </div>
-
-            <div class="coverage-bar-wrap">
-              <div class="coverage-bar">
-                <div class="coverage-bar-fill" :style="{ width: `${bindingPercent}%` }" />
-              </div>
-              <div class="coverage-meta">
-                <span>
-                  已绑定 <strong class="font-mono-code text-emerald-700">{{ boundActiveUsers.length }}</strong> /
-                  <strong class="font-mono-code text-slate-700">{{ activeUsers.length }}</strong> 位在职成员
-                </span>
-                <span v-if="unboundActiveUsers.length > 0" class="text-amber-600">
-                  {{ unboundActiveUsers.length }} 人待绑定
-                </span>
-                <span v-else-if="activeUsers.length > 0" class="text-emerald-700">全员已接入</span>
-              </div>
-            </div>
-
-            <div class="member-tabs">
-              <button
-                type="button"
-                class="m-tab"
-                :class="{ 'is-active': memberFilter === 'all' }"
-                @click="memberFilter = 'all'"
-              >
-                全部 ({{ activeUsers.length }})
-              </button>
-              <button
-                type="button"
-                class="m-tab"
-                :class="{ 'is-active': memberFilter === 'unbound' }"
-                @click="memberFilter = 'unbound'"
-              >
-                待绑定 ({{ unboundActiveUsers.length }})
-              </button>
-              <button
-                type="button"
-                class="m-tab"
-                :class="{ 'is-active': memberFilter === 'bound' }"
-                @click="memberFilter = 'bound'"
-              >
-                已绑定 ({{ boundActiveUsers.length }})
-              </button>
-            </div>
-
-            <div v-if="loadingUsers && users.length === 0" class="py-4">
-              <el-skeleton :rows="4" animated />
-            </div>
-
-            <div v-else-if="visibleMembers.length === 0" class="member-empty">
-              {{
-                memberFilter === 'unbound'
-                  ? '所有启用成员均已绑定云效账号'
-                  : memberFilter === 'bound'
-                    ? '暂无已绑定云效的成员'
-                    : '暂无启用中的成员'
-              }}
-            </div>
-
-            <div v-else class="member-list">
-              <div v-for="u in visibleMembers" :key="u.id" class="member-row">
-                <div class="member-row-left">
-                  <span class="mini-avatar">{{ (u.realName || 'U').slice(0, 1) }}</span>
-                  <div class="min-w-0">
-                    <div class="member-row-name">{{ u.realName }}</div>
-                    <div class="member-row-sub font-mono-code">
-                      <template v-if="u.yunxiaoBinding">
-                        {{ u.yunxiaoBinding.yunxiaoName || u.yunxiaoBinding.yunxiaoUsername || '已验证' }} ·
-                        {{ u.yunxiaoBinding.tokenMask }}
-                      </template>
-                      <template v-else>{{ u.username }} · 未绑定</template>
-                    </div>
-                  </div>
-                </div>
-                <el-button
-                  size="small"
-                  link
-                  :type="u.yunxiaoBinding ? 'info' : 'primary'"
-                  :icon="Key"
-                  @click="openMemberBind(u)"
-                >
-                  {{ u.yunxiaoBinding ? '改绑' : '绑定' }}
-                </el-button>
-              </div>
-            </div>
-
-            <div class="side-foot">
-              <el-button size="small" link type="primary" @click="router.push('/system/users')">
-                前往「团队成员」进行完整账号管理 →
+              <p class="text-xs text-slate-400 mt-1 mb-3">
+                可保存多套企业组织或环境配置，并将其中一套设为主配置生效
+              </p>
+              <el-button v-if="keyword.trim()" size="small" link type="primary" @click="keyword = ''">
+                重置搜索条件
+              </el-button>
+              <el-button v-else size="small" type="primary" :icon="Plus" @click="openCreateDialog">
+                新增第一套云效配置
               </el-button>
             </div>
-          </section>
+          </template>
 
-          <section class="pm-card section-card">
-            <h2 class="section-title mb-3">安全与生效说明</h2>
-            <ul class="policy-list">
-              <li>
-                <strong>个人权限隔离</strong>：代码浏览与流水线发版均通过成员本人绑定的 PAT 调用，严格沿用阿里云 RAM 与云效既有权限体系。
-              </li>
-              <li>
-                <strong>密文加密存库</strong>：所有 PAT 令牌在服务端经 AES-256-GCM 加密后持久化，前端页面与审计日志仅展示脱敏掩码。
-              </li>
-              <li>
-                <strong>平滑变更组织</strong>：更新默认组织 ID 仅影响后续绑定预填，不会自动中断或覆盖已绑定成员的组织设置。
-              </li>
-            </ul>
-            <a
-              href="https://account-devops.aliyun.com/settings/personalAccessToken"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="ext-link mt-3 inline-flex"
-            >
-              <el-icon :size="13"><Link /></el-icon>
-              <span>前往阿里云效个人访问令牌管理页</span>
-            </a>
-          </section>
-        </div>
+          <el-table-column label="配置名称 / 备注" min-width="200">
+            <template #default="{ row }">
+              <div class="cell-stack">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="cfg-name">{{ row.name }}</span>
+                  <span v-if="row.isPrimary" class="primary-badge">
+                    <el-icon :size="11"><StarFilled /></el-icon>
+                    <span>主配置</span>
+                  </span>
+                </div>
+                <span v-if="row.remark" class="cell-sub truncate" :title="row.remark">
+                  {{ row.remark }}
+                </span>
+                <span v-else class="cell-sub-muted">无备注</span>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="企业组织" min-width="220">
+            <template #default="{ row }">
+              <div class="cell-stack">
+                <span class="text-[13px] font-medium text-slate-800">
+                  {{ row.defaultOrgName || '未填写组织名称' }}
+                </span>
+                <button
+                  type="button"
+                  class="copy-mono-btn font-mono-code"
+                  title="点击复制组织 ID"
+                  @click="handleCopy(row.defaultOrgId, '组织 ID')"
+                >
+                  <span>{{ row.defaultOrgId }}</span>
+                  <el-icon :size="11" class="opacity-65"><CopyDocument /></el-icon>
+                </button>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="OpenAPI 接入点" min-width="220">
+            <template #default="{ row }">
+              <div class="cell-stack">
+                <span class="font-mono-code text-xs text-slate-700 truncate" :title="row.apiBaseUrl">
+                  {{ row.apiBaseUrl }}
+                </span>
+                <div>
+                  <span
+                    class="pm-pill compact-pill"
+                    :style="
+                      row.apiBaseUrl === PUBLIC_ENDPOINT
+                        ? { color: '#1d4ed8', backgroundColor: '#eff6ff', borderColor: '#bfdbfe' }
+                        : { color: '#6d28d9', backgroundColor: '#f5f3ff', borderColor: '#ddd6fe' }
+                    "
+                  >
+                    {{ row.apiBaseUrl === PUBLIC_ENDPOINT ? '公有云中心版' : '专属接入网关' }}
+                  </span>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="绑定成员" width="110" align="center">
+            <template #default="{ row }">
+              <button
+                v-if="row.boundUserCount > 0"
+                type="button"
+                class="count-link font-mono-code"
+                title="点击查看绑定到该组织的在职成员"
+                @click="openBindingDrawer(row.defaultOrgId)"
+              >
+                <span>{{ row.boundUserCount }} 人</span>
+                <el-icon :size="11"><TopRight /></el-icon>
+              </button>
+              <span v-else class="font-mono-code text-xs text-slate-300">0</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="更新时间" width="156">
+            <template #default="{ row }">
+              <span class="font-mono-code text-xs text-slate-500">{{ formatTime(row.updatedAt) }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="操作" width="224" align="right" fixed="right">
+            <template #default="{ row }">
+              <div class="action-group">
+                <el-button
+                  v-if="!row.isPrimary"
+                  size="small"
+                  link
+                  type="primary"
+                  :loading="settingPrimaryId === row.id"
+                  @click="handleSetPrimary(row)"
+                >
+                  设为主配置
+                </el-button>
+                <span v-else class="active-primary-text">当前生效</span>
+
+                <el-button size="small" link type="primary" @click="openEditDialog(row)">编辑</el-button>
+
+                <el-tooltip
+                  v-if="row.isPrimary && configs.length > 1"
+                  content="当前为主配置，请先将其他配置设为主配置后再删除"
+                  placement="top"
+                >
+                  <span>
+                    <el-button size="small" link type="danger" disabled>删除</el-button>
+                  </span>
+                </el-tooltip>
+                <el-button v-else size="small" link type="danger" @click="handleDelete(row)">
+                  删除
+                </el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
       </div>
     </div>
+
+    <!-- Add / Edit Dialog -->
+    <el-dialog
+      v-model="dialogVisible"
+      :title="editingId ? '编辑云效企业配置' : '新增云效企业配置'"
+      width="min(540px, 94vw)"
+      :close-on-click-modal="false"
+    >
+      <el-form label-position="top">
+        <el-form-item label="配置名称" required>
+          <el-input
+            v-model="form.name"
+            maxlength="100"
+            placeholder="例如：集团生产主组织、子公司交付组织"
+          />
+        </el-form-item>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
+          <el-form-item label="云效组织 ID（Organization ID）" required>
+            <el-input
+              v-model="form.defaultOrgId"
+              class="font-mono-code"
+              maxlength="64"
+              placeholder="例如：65a1b2c3d4e5f67890123456"
+            />
+          </el-form-item>
+
+          <el-form-item label="组织显示名称（可选）">
+            <el-input
+              v-model="form.defaultOrgName"
+              maxlength="128"
+              placeholder="例如：GridFlow 研发中心"
+            />
+          </el-form-item>
+        </div>
+
+        <el-form-item label="云效 OpenAPI 接入点域名（Endpoint）" required>
+          <el-input
+            v-model="form.apiBaseUrl"
+            class="font-mono-code"
+            placeholder="https://openapi-rdc.aliyuncs.com"
+          />
+          <div class="preset-row">
+            <span class="text-[11px] text-slate-400">快捷填入：</span>
+            <button
+              type="button"
+              class="preset-chip font-mono-code"
+              :class="{ 'is-active': form.apiBaseUrl.trim() === PUBLIC_ENDPOINT }"
+              @click="form.apiBaseUrl = PUBLIC_ENDPOINT"
+            >
+              公有云中心版 · openapi-rdc.aliyuncs.com
+            </button>
+          </div>
+        </el-form-item>
+
+        <el-form-item label="备注（可选）">
+          <el-input
+            v-model="form.remark"
+            type="textarea"
+            :rows="2"
+            maxlength="500"
+            placeholder="可记录适用团队、主体归属或切换注意事项"
+          />
+        </el-form-item>
+
+        <div class="primary-switch-row">
+          <div class="min-w-0">
+            <div class="text-[13px] font-semibold text-slate-800">设为当前主配置</div>
+            <div class="text-[11.5px] text-slate-500 mt-0.5">
+              <template v-if="!editingId && configs.length === 0">
+                这是第一套配置，保存后将自动设为系统主配置。
+              </template>
+              <template v-else-if="editingWasPrimary">
+                当前已为主配置；如需更换，请在列表中将其他配置设为「主配置」。
+              </template>
+              <template v-else>
+                开启后将替换现有主配置，立即用于代码管理、服务部署及成员默认组织预填。
+              </template>
+            </div>
+          </div>
+          <el-switch
+            v-model="form.isPrimary"
+            class="shrink-0"
+            :disabled="editingWasPrimary || (!editingId && configs.length === 0)"
+          />
+        </div>
+      </el-form>
+
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="handleSave">
+          {{ editingId ? '保存更改' : '创建配置' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- Team Binding Coverage Drawer -->
+    <el-drawer
+      v-model="bindingDrawerVisible"
+      title="团队成员云效 PAT 绑定概览"
+      size="min(480px, 94vw)"
+    >
+      <div class="drawer-body">
+        <div class="coverage-box">
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="text-xs text-slate-500">在职启用成员绑定覆盖率</span>
+            <span class="font-mono-code text-lg font-bold text-blue-600">{{ bindingPercent }}%</span>
+          </div>
+          <div class="coverage-bar mt-2">
+            <div class="coverage-bar-fill" :style="{ width: `${bindingPercent}%` }" />
+          </div>
+          <div class="flex items-center justify-between text-xs text-slate-500 mt-2">
+            <span>
+              已绑定 <strong class="font-mono-code text-emerald-700">{{ boundActiveUsers.length }}</strong> /
+              <strong class="font-mono-code text-slate-700">{{ activeUsers.length }}</strong> 人
+            </span>
+            <span v-if="unboundActiveUsers.length > 0" class="text-amber-600">
+              {{ unboundActiveUsers.length }} 人待绑定
+            </span>
+            <span v-else-if="activeUsers.length > 0" class="text-emerald-700">全员已接入</span>
+          </div>
+        </div>
+
+        <div v-if="drawerOrgFilter" class="org-filter-bar">
+          <span class="text-xs text-slate-600">
+            按组织筛选：<code class="font-mono-code text-blue-700">{{ drawerOrgFilter }}</code>
+          </span>
+          <el-button size="small" link type="primary" @click="drawerOrgFilter = ''">
+            查看全部成员
+          </el-button>
+        </div>
+
+        <div v-else class="member-tabs">
+          <button
+            type="button"
+            class="m-tab"
+            :class="{ 'is-active': memberFilter === 'all' }"
+            @click="memberFilter = 'all'"
+          >
+            全部 ({{ activeUsers.length }})
+          </button>
+          <button
+            type="button"
+            class="m-tab"
+            :class="{ 'is-active': memberFilter === 'unbound' }"
+            @click="memberFilter = 'unbound'"
+          >
+            待绑定 ({{ unboundActiveUsers.length }})
+          </button>
+          <button
+            type="button"
+            class="m-tab"
+            :class="{ 'is-active': memberFilter === 'bound' }"
+            @click="memberFilter = 'bound'"
+          >
+            已绑定 ({{ boundActiveUsers.length }})
+          </button>
+        </div>
+
+        <div v-if="loadingUsers && users.length === 0" class="py-4">
+          <el-skeleton :rows="5" animated />
+        </div>
+
+        <div v-else-if="drawerMembers.length === 0" class="py-10 text-center text-xs text-slate-400">
+          当前筛选下暂无成员
+        </div>
+
+        <div v-else class="drawer-member-list">
+          <div v-for="u in drawerMembers" :key="u.id" class="member-row">
+            <div class="member-row-left">
+              <span class="mini-avatar">{{ (u.realName || 'U').slice(0, 1) }}</span>
+              <div class="min-w-0">
+                <div class="member-row-name">{{ u.realName }}</div>
+                <div class="member-row-sub font-mono-code">
+                  <template v-if="u.yunxiaoBinding">
+                    {{ u.yunxiaoBinding.yunxiaoName || u.yunxiaoBinding.yunxiaoUsername || '已验证' }} ·
+                    {{ u.yunxiaoBinding.orgId }}
+                  </template>
+                  <template v-else>{{ u.username }} · 未绑定 PAT</template>
+                </div>
+              </div>
+            </div>
+            <el-button
+              size="small"
+              link
+              :type="u.yunxiaoBinding ? 'info' : 'primary'"
+              :icon="Key"
+              @click="openMemberBind(u)"
+            >
+              {{ u.yunxiaoBinding ? '改绑' : '绑定' }}
+            </el-button>
+          </div>
+        </div>
+      </div>
+    </el-drawer>
 
     <YunxiaoBindDialog
       v-model="bindDialogVisible"
       :target-user="bindingTargetUser"
       :existing-binding="bindingTargetUser?.yunxiaoBinding"
-      :enterprise-config="form"
+      :enterprise-config="primaryEnterpriseDTO"
       @saved="handleMemberBound"
     />
   </div>
@@ -497,6 +750,9 @@ onMounted(() => {
   padding: 12px 20px 10px;
   background: var(--surface-card);
   border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -541,89 +797,205 @@ onMounted(() => {
   margin-left: 0;
 }
 
-.sys-scroll-body {
+.summary-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.sum-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.sum-chip-btn {
+  padding: 2px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--surface-card);
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    border-color 120ms var(--ease-out-expo),
+    background-color 120ms var(--ease-out-expo),
+    transform 120ms var(--ease-out-expo);
+}
+
+.sum-chip-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  transform: translateY(-0.5px);
+}
+
+.sum-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sum-val {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.sum-unit {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sum-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-default);
+}
+
+.sys-body {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  padding: 16px 20px 28px;
-}
-
-.content-grid {
-  max-width: 1200px;
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  gap: 16px;
-  align-items: start;
-}
-
-@media (max-width: 980px) {
-  .content-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.col-main,
-.col-side {
+  padding: 12px 20px 16px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.filter-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.table-card {
+  flex: 1;
+  min-height: 0;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.table-card :deep(.is-primary-row > td) {
+  background: oklch(0.985 0.012 255);
+}
+
+.table-card :deep(.is-primary-row:hover > td) {
+  background: oklch(0.972 0.018 255) !important;
+}
+
+.is-dimmed {
+  opacity: 0.58;
+  transition: opacity 150ms var(--ease-out-expo);
+}
+
+.cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 0;
   min-width: 0;
 }
 
-.section-card {
-  padding: 20px;
-}
-
-.section-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.section-title {
-  margin: 0;
-  font-size: 15px;
+.cfg-name {
+  font-size: 13px;
   font-weight: 700;
   color: var(--text-primary);
-  letter-spacing: -0.01em;
 }
 
-.section-desc {
-  margin: 4px 0 0;
-  font-size: 12px;
+.primary-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1d4ed8;
+  background: #dbeafe;
+  border: 1px solid #93c5fd;
+  line-height: 16px;
+}
+
+.cell-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.cell-sub-muted {
+  font-size: 11px;
   color: var(--text-muted);
-  line-height: 1.5;
 }
 
-.ext-link {
+.copy-mono-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--brand-primary);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.ext-link:hover {
-  text-decoration: underline;
-}
-
-.field-hint {
-  margin-top: 5px;
+  border: none;
+  background: transparent;
+  padding: 0;
   font-size: 11.5px;
   color: var(--text-muted);
-  line-height: 1.5;
+  cursor: pointer;
+  width: fit-content;
+  transition: color 120ms var(--ease-out-expo);
 }
 
-.endpoint-presets {
+.copy-mono-btn:hover {
+  color: var(--brand-primary);
+}
+
+.count-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand-primary);
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-out-expo), border-color 120ms var(--ease-out-expo);
+}
+
+.count-link:hover {
+  background: var(--brand-soft);
+  border-color: oklch(0.86 0.05 255);
+}
+
+.action-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.action-group :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.active-primary-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: #15803d;
+}
+
+/* Dialog controls */
+.preset-row {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .preset-chip {
@@ -648,118 +1020,29 @@ onMounted(() => {
   color: var(--brand-primary);
 }
 
-.form-footer {
+.primary-switch-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding-top: 14px;
-  margin-top: 6px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.dirty-hint {
-  font-size: 12px;
-  font-weight: 500;
-  color: #b45309;
-}
-
-.saved-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: #15803d;
-}
-
-.cap-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-@media (max-width: 640px) {
-  .cap-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.cap-item {
-  padding: 14px;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
   border-radius: 10px;
-  background: oklch(0.98 0.005 250);
+  background: oklch(0.978 0.008 255);
   border: 1px solid var(--border-subtle);
+}
+
+/* Drawer */
+.drawer-body {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   gap: 12px;
 }
 
-.cap-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.cap-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-
-.cap-icon.is-blue {
-  background: #eff6ff;
-  color: #2563eb;
-  border: 1px solid #bfdbfe;
-}
-
-.cap-icon.is-teal {
-  background: #f0fdfa;
-  color: #0d9488;
-  border: 1px solid #99f6e4;
-}
-
-.cap-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.cap-sub {
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--text-muted);
-  line-height: 1.45;
-}
-
-.cap-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.scope-chip {
-  font-size: 11px;
-  color: #1d4ed8;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-radius: 5px;
-  padding: 1px 6px;
-}
-
-/* Right side coverage */
-.coverage-pct {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--brand-primary);
-  line-height: 1;
-}
-
-.coverage-bar-wrap {
-  margin-top: 14px;
+.coverage-box {
+  padding: 14px;
+  border-radius: 10px;
+  background: oklch(0.978 0.006 250);
+  border: 1px solid var(--border-subtle);
 }
 
 .coverage-bar {
@@ -773,22 +1056,22 @@ onMounted(() => {
   height: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, #2563eb, #0d9488);
-  transition: width 320ms var(--ease-out-expo);
+  transition: width 300ms var(--ease-out-expo);
 }
 
-.coverage-meta {
-  margin-top: 7px;
+.org-filter-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
-  color: var(--text-secondary);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
 }
 
 .member-tabs {
   display: flex;
   gap: 4px;
-  margin-top: 14px;
   padding: 3px;
   border-radius: 8px;
   background: oklch(0.965 0.006 250);
@@ -815,10 +1098,7 @@ onMounted(() => {
   box-shadow: 0 1px 2px oklch(0.2 0.02 250 / 0.06);
 }
 
-.member-list {
-  margin-top: 10px;
-  max-height: 280px;
-  overflow-y: auto;
+.drawer-member-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -829,7 +1109,7 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 8px;
+  padding: 8px 10px;
   border-radius: 8px;
   transition: background-color 120ms var(--ease-out-expo);
 }
@@ -846,9 +1126,9 @@ onMounted(() => {
 }
 
 .mini-avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   background: var(--brand-soft);
   color: var(--brand-primary);
   font-size: 12px;
@@ -859,10 +1139,9 @@ onMounted(() => {
 }
 
 .member-row-name {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
-  line-height: 1.3;
 }
 
 .member-row-sub {
@@ -871,33 +1150,5 @@ onMounted(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.member-empty {
-  padding: 24px 12px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.side-foot {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.policy-list {
-  margin: 0;
-  padding-left: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.6;
-}
-
-.policy-list strong {
-  color: var(--text-primary);
 }
 </style>

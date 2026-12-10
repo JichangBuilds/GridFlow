@@ -323,6 +323,25 @@ export interface YunxiaoEnterpriseConfigDTO {
   defaultOrgName: string
 }
 
+export interface YunxiaoEnterpriseConfigItemDTO extends YunxiaoEnterpriseConfigDTO {
+  id: number
+  name: string
+  isPrimary: boolean
+  remark: string | null
+  boundUserCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface YunxiaoEnterpriseConfigUpsertPayload {
+  name: string
+  apiBaseUrl: string
+  defaultOrgId: string
+  defaultOrgName?: string
+  isPrimary?: boolean
+  remark?: string | null
+}
+
 export interface YunxiaoUserProfileDTO {
   id: string
   username: string

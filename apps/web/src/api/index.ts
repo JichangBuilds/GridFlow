@@ -15,6 +15,8 @@ import type {
   SprintDTO,
   SprintPagedResponse,
   SprintStatus,
+  StorageObsConfigItemDTO,
+  StorageObsConfigUpsertPayload,
   UploadedImageDTO,
   UserDTO,
   UserRole,
@@ -29,6 +31,8 @@ import type {
   YunxiaoCodeGroupDTO,
   YunxiaoCommitDTO,
   YunxiaoEnterpriseConfigDTO,
+  YunxiaoEnterpriseConfigItemDTO,
+  YunxiaoEnterpriseConfigUpsertPayload,
   YunxiaoOrganizationDTO,
   YunxiaoPipelineDetailDTO,
   YunxiaoPipelineDTO,
@@ -578,6 +582,34 @@ export const yunxiaoApi = {
     )
     return data.config
   },
+  async listConfigs() {
+    const { data } = await apiClient.get<{ items: YunxiaoEnterpriseConfigItemDTO[] }>('/yunxiao/configs')
+    return data.items
+  },
+  async createConfig(payload: YunxiaoEnterpriseConfigUpsertPayload) {
+    const { data } = await apiClient.post<{ item: YunxiaoEnterpriseConfigItemDTO }>(
+      '/yunxiao/configs',
+      payload
+    )
+    return data.item
+  },
+  async updateConfigItem(id: number, payload: Partial<YunxiaoEnterpriseConfigUpsertPayload>) {
+    const { data } = await apiClient.patch<{ item: YunxiaoEnterpriseConfigItemDTO }>(
+      `/yunxiao/configs/${id}`,
+      payload
+    )
+    return data.item
+  },
+  async setPrimaryConfig(id: number) {
+    const { data } = await apiClient.post<{ item: YunxiaoEnterpriseConfigItemDTO }>(
+      `/yunxiao/configs/${id}/set-primary`
+    )
+    return data.item
+  },
+  async deleteConfigItem(id: number) {
+    const { data } = await apiClient.delete<{ message: string }>(`/yunxiao/configs/${id}`)
+    return data
+  },
   async verifyBinding(token: string) {
     const { data } = await apiClient.post<{
       profile: YunxiaoUserProfileDTO
@@ -775,6 +807,41 @@ export const yunxiaoApi = {
 
 // Huawei OBS Object Storage & Image Upload
 export const storageApi = {
+  async listObsConfigs() {
+    const { data } = await apiClient.get<{ items: StorageObsConfigItemDTO[] }>('/storage/obs/configs')
+    return data.items
+  },
+  async createObsConfig(payload: StorageObsConfigUpsertPayload) {
+    const { data } = await apiClient.post<{ item: StorageObsConfigItemDTO }>(
+      '/storage/obs/configs',
+      payload
+    )
+    return data.item
+  },
+  async updateObsConfigItem(id: number, payload: Partial<StorageObsConfigUpsertPayload>) {
+    const { data } = await apiClient.patch<{ item: StorageObsConfigItemDTO }>(
+      `/storage/obs/configs/${id}`,
+      payload
+    )
+    return data.item
+  },
+  async setPrimaryObsConfig(id: number) {
+    const { data } = await apiClient.post<{ item: StorageObsConfigItemDTO }>(
+      `/storage/obs/configs/${id}/set-primary`
+    )
+    return data.item
+  },
+  async testObsConfigItem(id: number) {
+    const { data } = await apiClient.post<{
+      result: HuaweiObsTestResultDTO
+      item: StorageObsConfigItemDTO
+    }>(`/storage/obs/configs/${id}/test`, {}, { timeout: 30000 })
+    return data
+  },
+  async deleteObsConfigItem(id: number) {
+    const { data } = await apiClient.delete<{ message: string }>(`/storage/obs/configs/${id}`)
+    return data
+  },
   async getObsConfig() {
     const { data } = await apiClient.get<{ config: HuaweiObsConfigDTO }>('/storage/obs/config')
     return data.config
@@ -790,6 +857,7 @@ export const storageApi = {
     return data.config
   },
   async testObsConfig(payload: {
+    configId?: number
     endpoint?: string
     bucket?: string
     pathPrefix?: string

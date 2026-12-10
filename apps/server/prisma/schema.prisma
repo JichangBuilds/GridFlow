@@ -77,6 +77,49 @@ model SystemSetting {
   @@map("system_settings")
 }
 
+model YunxiaoEnterpriseConfig {
+  id             Int      @id @default(autoincrement())
+  name           String   @db.VarChar(100)
+  apiBaseUrl     String   @map("api_base_url") @db.VarChar(255)
+  defaultOrgId   String   @map("default_org_id") @db.VarChar(64)
+  defaultOrgName String   @default("") @map("default_org_name") @db.VarChar(128)
+  isPrimary      Boolean  @default(false) @map("is_primary")
+  remark         String?  @db.Text
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([isPrimary])
+  @@map("yunxiao_enterprise_configs")
+}
+
+model StorageObsConfig {
+  id              Int       @id @default(autoincrement())
+  name            String    @db.VarChar(100)
+  provider        String    @default("华为云 OBS") @db.VarChar(32)
+  enabled         Boolean   @default(true)
+  isPrimary       Boolean   @default(false) @map("is_primary")
+  endpoint        String    @db.VarChar(255)
+  bucket          String    @db.VarChar(128)
+  pathPrefix      String    @default("gridflow/work-items") @map("path_prefix") @db.VarChar(180)
+  customDomain    String    @default("") @map("custom_domain") @db.VarChar(255)
+  acl             String    @default("none") @db.VarChar(32)
+  accessMode      String    @default("public") @map("access_mode") @db.VarChar(16)
+  accessKeyIdEnc  String?   @map("access_key_id_enc") @db.Text
+  accessKeyIdMask String?   @map("access_key_id_mask") @db.VarChar(64)
+  secretKeyEnc    String?   @map("secret_key_enc") @db.Text
+  secretKeyMask   String?   @map("secret_key_mask") @db.VarChar(64)
+  lastTestAt      DateTime? @map("last_test_at")
+  lastTestOk      Boolean?  @map("last_test_ok")
+  lastTestMessage String?   @map("last_test_message") @db.Text
+  remark          String?   @db.Text
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@index([isPrimary])
+  @@index([enabled])
+  @@map("storage_obs_configs")
+}
+
 model UserYunxiaoBinding {
   id              Int       @id @default(autoincrement())
   userId          Int       @unique @map("user_id")
