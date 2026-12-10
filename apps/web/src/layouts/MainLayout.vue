@@ -11,6 +11,7 @@ import {
   Connection,
   DataAnalysis,
   Expand,
+  Files,
   Fold,
   FolderOpened,
   Key,
@@ -18,13 +19,16 @@ import {
   List,
   Management,
   Monitor,
+  MostlyCloudy,
   Operation,
   Promotion,
   Search,
   Setting,
+  Share,
   SwitchButton,
   Tickets,
-  Tools
+  Tools,
+  User
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -131,8 +135,16 @@ const navGroups = computed<NavGroup[]>(() => [
     label: '系统管理',
     icon: Tools,
     children: [
-      { name: 'settings', path: '/settings', label: '基础管理', icon: Setting },
-      ...(auth.isAdmin ? [{ name: 'system-login-logs', path: '/system/login-logs', label: '登录日志', icon: Tickets }] : [])
+      ...(auth.isAdmin
+        ? [
+            { name: 'system-projects', path: '/system/projects', label: '项目与客户线', icon: Files },
+            { name: 'system-users', path: '/system/users', label: '团队成员', icon: User },
+            { name: 'system-yunxiao', path: '/system/yunxiao', label: '云效企业配置', icon: Share },
+            { name: 'system-storage', path: '/system/storage', label: '对象存储', icon: MostlyCloudy },
+            { name: 'system-login-logs', path: '/system/login-logs', label: '登录日志', icon: Tickets }
+          ]
+        : []),
+      { name: 'system-profile', path: '/system/profile', label: '个人设置', icon: Setting }
     ]
   }
 ])
@@ -217,9 +229,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleSidebarShortcut)
 })
 
-function goToSettings() {
+function goToProfile() {
   userPopoverOpen.value = false
-  router.push('/settings')
+  router.push('/system/profile')
 }
 
 function handleLogout() {
@@ -411,7 +423,7 @@ function handleLogout() {
               </div>
             </div>
             <div class="collapsed-user-actions">
-              <button type="button" class="collapsed-menu-btn" @click="goToSettings">
+              <button type="button" class="collapsed-menu-btn" @click="goToProfile">
                 <el-icon :size="14"><Setting /></el-icon>
                 <span>个人设置</span>
               </button>
@@ -423,14 +435,21 @@ function handleLogout() {
           </div>
         </el-popover>
 
-        <div v-else class="user-chip" :title="`${auth.user?.realName} (${auth.user?.username})`">
-          <div class="user-avatar">
-            {{ (auth.user?.realName || 'U').slice(0, 1) }}
-          </div>
-          <div class="user-meta">
-            <div class="user-name">{{ auth.user?.realName || '用户' }}</div>
-            <div class="user-role">{{ auth.isAdmin ? '管理员' : '研发成员' }}</div>
-          </div>
+        <div v-else class="user-chip">
+          <button
+            type="button"
+            class="user-profile-link"
+            :title="`${auth.user?.realName} (${auth.user?.username}) · 点击进入个人设置`"
+            @click="goToProfile"
+          >
+            <div class="user-avatar">
+              {{ (auth.user?.realName || 'U').slice(0, 1) }}
+            </div>
+            <div class="user-meta">
+              <div class="user-name">{{ auth.user?.realName || '用户' }}</div>
+              <div class="user-role">{{ auth.isAdmin ? '管理员' : '研发成员' }}</div>
+            </div>
+          </button>
           <el-popconfirm
             title="确定退出当前账号吗？"
             confirm-button-text="退出登录"
@@ -850,9 +869,29 @@ function handleLogout() {
 .user-chip {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
+  gap: 6px;
+  padding: 4px 6px;
   border-radius: 8px;
+}
+
+.user-profile-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-out-expo);
+}
+
+.user-profile-link:hover {
+  background: oklch(0.935 0.012 250);
 }
 
 .user-chip-trigger {

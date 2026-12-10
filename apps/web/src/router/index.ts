@@ -17,7 +17,11 @@ const routeLoaders = {
   'sprint-manage': () => import('@/views/SprintManageView.vue'),
   requirements: () => import('@/views/RequirementsView.vue'),
   analytics: () => import('@/views/AnalyticsView.vue'),
-  settings: () => import('@/views/SettingsView.vue'),
+  'system-projects': () => import('@/views/system/ProjectsManageView.vue'),
+  'system-users': () => import('@/views/system/UsersManageView.vue'),
+  'system-yunxiao': () => import('@/views/system/YunxiaoConfigView.vue'),
+  'system-storage': () => import('@/views/system/StorageConfigView.vue'),
+  'system-profile': () => import('@/views/system/ProfileView.vue'),
   'system-login-logs': () => import('@/views/system/LoginLogsView.vue'),
   'code-repos': () => import('@/views/CodeReposView.vue'),
   deployments: () => import('@/views/DeploymentsView.vue')
@@ -116,8 +120,50 @@ const router = createRouter({
         {
           path: 'settings',
           name: 'settings',
-          component: routeLoaders.settings,
-          meta: { title: '基础管理' }
+          redirect: (to) => {
+            const tab = String(to.query.tab || '')
+            const tabMap: Record<string, string> = {
+              projects: '/system/projects',
+              users: '/system/users',
+              yunxiao: '/system/yunxiao',
+              obs: '/system/storage',
+              profile: '/system/profile'
+            }
+            const auth = useAuthStore()
+            const target = (tab && tabMap[tab]) || (auth.isAdmin ? '/system/projects' : '/system/profile')
+            const { tab: _ignored, ...restQuery } = to.query
+            return { path: target, query: restQuery }
+          }
+        },
+        {
+          path: 'system/projects',
+          name: 'system-projects',
+          component: routeLoaders['system-projects'],
+          meta: { title: '项目与客户线', requiresAdmin: true }
+        },
+        {
+          path: 'system/users',
+          name: 'system-users',
+          component: routeLoaders['system-users'],
+          meta: { title: '团队成员', requiresAdmin: true }
+        },
+        {
+          path: 'system/yunxiao',
+          name: 'system-yunxiao',
+          component: routeLoaders['system-yunxiao'],
+          meta: { title: '云效企业配置', requiresAdmin: true }
+        },
+        {
+          path: 'system/storage',
+          name: 'system-storage',
+          component: routeLoaders['system-storage'],
+          meta: { title: '对象存储 (OBS)', requiresAdmin: true }
+        },
+        {
+          path: 'system/profile',
+          name: 'system-profile',
+          component: routeLoaders['system-profile'],
+          meta: { title: '个人设置' }
         },
         {
           path: 'system/login-logs',
@@ -153,7 +199,9 @@ router.beforeEach((to, from) => {
   }
   if (to.meta.requiresAdmin && !auth.isAdmin) {
     ElMessage.warning(`仅管理员可查看「${String(to.meta.title || '该页面')}」`)
-    return to.path.startsWith('/assets') ? { name: 'assets-servers' } : { name: 'sprints' }
+    if (to.path.startsWith('/assets')) return { name: 'assets-servers' }
+    if (to.path.startsWith('/system')) return { name: 'system-profile' }
+    return { name: 'sprints' }
   }
   if (to.name === 'login' && auth.isAuthenticated) {
     return { name: 'sprints' }

@@ -7,17 +7,21 @@ import {
   Collection,
   Connection,
   DataAnalysis,
+  Files,
   FolderOpened,
   Key,
   Link,
   List,
   Monitor,
+  MostlyCloudy,
   Operation,
   Promotion,
   Refresh,
   Search,
   Setting,
-  Tickets
+  Share,
+  Tickets,
+  User
 } from '@element-plus/icons-vue'
 import { getSprintStatusMeta, getStatusMeta, type WorkItemDTO } from '@proj-manager/shared'
 import { workItemApi } from '@/api'
@@ -72,30 +76,78 @@ const navEntries = computed<CommandEntry[]>(() => {
     { id: 'nav-servers', group: '页面导航', label: '服务器与面板', sub: '资源台账 · 主机 IP / SSH / 面板凭据', icon: Monitor, keywords: 'servers 主机 服务器 ssh 面板 1panel 宝塔', action: () => void router.push('/assets/servers') },
     { id: 'nav-services', group: '页面导航', label: '服务与端口', sub: '资源台账 · 端口分布与 Redis 槽位图', icon: Connection, keywords: 'services 端口 服务 redis 槽位', action: () => void router.push('/assets/services') },
     { id: 'nav-miniprograms', group: '页面导航', label: '微信小程序', sub: '资源台账 · AppID / 密钥 / 年审提醒', icon: Cellphone, keywords: 'miniprograms 小程序 微信 年审 appid', action: () => void router.push('/assets/miniprograms') },
-    { id: 'nav-domains', group: '页面导航', label: '域名与解析', sub: '资源台账 · 阿里云多主体 DNS 管理', icon: Link, keywords: 'domains dns 域名 解析 阿里云', action: () => void router.push('/assets/domains') },
-    { id: 'nav-settings', group: '页面导航', label: auth.isAdmin ? '基础管理' : '个人设置', sub: '系统管理 · 项目字典 / 成员 / 个人安全', icon: Setting, keywords: 'settings 设置 个人 密码 云效 obs', action: () => void router.push('/settings') }
+    { id: 'nav-domains', group: '页面导航', label: '域名与解析', sub: '资源台账 · 阿里云多主体 DNS 管理', icon: Link, keywords: 'domains dns 域名 解析 阿里云', action: () => void router.push('/assets/domains') }
   ]
 
   if (auth.isAdmin) {
-    list.splice(11, 0, {
-      id: 'nav-cloud-accounts',
-      group: '页面导航',
-      label: '云账号',
-      sub: '资源台账 · 控制台凭据与 OpenAPI 接入',
-      icon: Key,
-      keywords: 'cloud accounts 云账号 ram aliyun 阿里云 华为云',
-      action: () => void router.push('/assets/cloud-accounts')
-    })
-    list.push({
-      id: 'nav-login-logs',
-      group: '页面导航',
-      label: '登录日志',
-      sub: '系统管理 · 登录记录与全站操作审计',
-      icon: Tickets,
-      keywords: 'logs audit 登录日志 操作审计',
-      action: () => void router.push('/system/login-logs')
-    })
+    list.push(
+      {
+        id: 'nav-cloud-accounts',
+        group: '页面导航',
+        label: '云账号',
+        sub: '资源台账 · 控制台凭据与 OpenAPI 接入',
+        icon: Key,
+        keywords: 'cloud accounts 云账号 ram aliyun 阿里云 华为云',
+        action: () => void router.push('/assets/cloud-accounts')
+      },
+      {
+        id: 'nav-system-projects',
+        group: '页面导航',
+        label: '项目与客户线',
+        sub: '系统管理 · 标准产品 / 客户产线字典与钉钉通知',
+        icon: Files,
+        keywords: 'projects 项目 客户线 产线 字典 标识色 钉钉 webhook',
+        action: () => void router.push('/system/projects')
+      },
+      {
+        id: 'nav-system-users',
+        group: '页面导航',
+        label: '团队成员',
+        sub: '系统管理 · 成员账号、权限角色与云效绑定',
+        icon: User,
+        keywords: 'users members 团队 成员 账号 角色 权限 密码 重置',
+        action: () => void router.push('/system/users')
+      },
+      {
+        id: 'nav-system-yunxiao',
+        group: '页面导航',
+        label: '云效企业配置',
+        sub: '系统管理 · 阿里云效 OpenAPI 与默认组织配置',
+        icon: Share,
+        keywords: 'yunxiao devops codeup flow 云效 企业 配置 组织 openapi',
+        action: () => void router.push('/system/yunxiao')
+      },
+      {
+        id: 'nav-system-storage',
+        group: '页面导航',
+        label: '对象存储 (OBS)',
+        sub: '系统管理 · 华为云 OBS 截图上传与连通测试',
+        icon: MostlyCloudy,
+        keywords: 'obs storage 华为云 对象存储 图片 截图 bucket ak sk',
+        action: () => void router.push('/system/storage')
+      },
+      {
+        id: 'nav-login-logs',
+        group: '页面导航',
+        label: '登录日志',
+        sub: '系统管理 · 登录记录与全站操作审计',
+        icon: Tickets,
+        keywords: 'logs audit 登录日志 操作审计',
+        action: () => void router.push('/system/login-logs')
+      }
+    )
   }
+
+  list.push({
+    id: 'nav-system-profile',
+    group: '页面导航',
+    label: '个人设置',
+    sub: '系统管理 · 个人资料、登录密码与云效 PAT 绑定',
+    icon: Setting,
+    keywords: 'profile settings 个人 设置 资料 密码 安全 云效 pat 令牌',
+    action: () => void router.push('/system/profile')
+  })
+
   return list
 })
 

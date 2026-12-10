@@ -117,7 +117,7 @@ async function readObsSettings(): Promise<StoredObsState> {
 
 function resolveRuntimeConfig(state: StoredObsState): HuaweiObsRuntimeConfig {
   if (!state.akEnc || !state.skEnc) {
-    throw new HuaweiObsError(422, '华为云 OBS 尚未配置 Access Key，请联系管理员前往「基础管理」配置', 'OBS_NOT_CONFIGURED')
+    throw new HuaweiObsError(422, '华为云 OBS 尚未配置 Access Key，请联系管理员前往「系统管理 → 对象存储」配置', 'OBS_NOT_CONFIGURED')
   }
   return {
     endpoint: state.dto.endpoint,
@@ -308,7 +308,7 @@ export async function storageRoutes(app: FastifyInstance) {
     if (!state.dto.enabled || !state.dto.endpoint || !state.dto.bucket || !state.dto.hasAccessKey) {
       return reply.code(422).send({
         code: 'OBS_NOT_CONFIGURED',
-        message: '尚未配置华为云 OBS，请管理员前往「基础管理 → 对象存储 (OBS)」完成配置后再上传截图'
+        message: '尚未配置华为云 OBS，请管理员前往「系统管理 → 对象存储」完成配置后再上传截图'
       })
     }
 
