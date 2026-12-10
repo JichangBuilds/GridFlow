@@ -15,6 +15,7 @@ import { userRoutes } from './modules/users/routes.js'
 import { projectRoutes } from './modules/projects/routes.js'
 import { sprintRoutes } from './modules/sprints/routes.js'
 import { workItemRoutes } from './modules/work-items/routes.js'
+import { feedbackRoutes } from './modules/feedback/routes.js'
 import { excelRoutes } from './modules/excel/routes.js'
 import { analyticsRoutes } from './modules/analytics/routes.js'
 import { yunxiaoRoutes } from './modules/yunxiao/routes.js'
@@ -80,6 +81,7 @@ export async function buildApp() {
   await projectRoutes(app)
   await sprintRoutes(app)
   await workItemRoutes(app)
+  await feedbackRoutes(app)
   await assetRoutes(app)
   await excelRoutes(app)
   await analyticsRoutes(app)

@@ -7,6 +7,8 @@ import { abortRouteRequests } from '@/api/client'
 const routeLoaders = {
   login: () => import('@/views/LoginView.vue'),
   layout: () => import('@/layouts/MainLayout.vue'),
+  'public-feedback': () => import('@/views/PublicFeedbackView.vue'),
+  'customer-feedback': () => import('@/views/CustomerFeedbackView.vue'),
   'assets-servers': () => import('@/views/assets/AssetsServersView.vue'),
   'assets-services': () => import('@/views/assets/AssetsServicesView.vue'),
   'assets-miniprograms': () => import('@/views/assets/AssetsMiniProgramsView.vue'),
@@ -53,10 +55,22 @@ const router = createRouter({
       meta: { public: true, title: '登录' }
     },
     {
+      path: '/share/feedback/:token',
+      name: 'public-feedback',
+      component: routeLoaders['public-feedback'],
+      meta: { public: true, title: '需求反馈与版本进度' }
+    },
+    {
       path: '/',
       component: routeLoaders.layout,
       redirect: '/sprints',
       children: [
+        {
+          path: 'customer-feedback',
+          name: 'customer-feedback',
+          component: routeLoaders['customer-feedback'],
+          meta: { title: '客户反馈' }
+        },
         {
           path: 'assets/servers',
           name: 'assets-servers',

@@ -10,6 +10,31 @@ export interface OperationMeta {
  * 未登记的写操作仍会记录，模块记为「其他」、动作为「METHOD 路由」，新增接口时补一行即可显示中文名称。
  */
 const CATALOG: Record<string, OperationMeta> = {
+  // 客户反馈
+  'POST /api/feedback/boards': { module: '客户反馈', action: '新建客户反馈本' },
+  'PATCH /api/feedback/boards/:id': { module: '客户反馈', action: '修改客户反馈本' },
+  'DELETE /api/feedback/boards/:id': { module: '客户反馈', action: '删除客户反馈本' },
+  'POST /api/feedback/boards/:id/reset-share-token': { module: '客户反馈', action: '重置客户分享链接' },
+  'POST /api/feedback/boards/:id/sections': { module: '客户反馈', action: '新增反馈专题' },
+  'PATCH /api/feedback/sections/:id': { module: '客户反馈', action: '修改反馈专题' },
+  'DELETE /api/feedback/sections/:id': { module: '客户反馈', action: '删除反馈专题' },
+  'POST /api/feedback/items': { module: '客户反馈', action: '新增客户反馈' },
+  'POST /api/feedback/items/batch-create': { module: '客户反馈', action: '批量新增客户反馈' },
+  'PATCH /api/feedback/items/:id': { module: '客户反馈', action: '修改客户反馈' },
+  'POST /api/feedback/items/batch-update': { module: '客户反馈', action: '批量修改客户反馈' },
+  'DELETE /api/feedback/items/:id': { module: '客户反馈', action: '删除客户反馈' },
+  'POST /api/feedback/items/batch-delete': { module: '客户反馈', action: '批量删除客户反馈' },
+  'POST /api/feedback/items/:id/convert': { module: '客户反馈', action: '客户反馈转入研发需求' },
+  'POST /api/feedback/items/batch-convert': { module: '客户反馈', action: '批量转入研发排期' },
+  'POST /api/feedback/items/:id/links': { module: '客户反馈', action: '关联研发需求' },
+  'DELETE /api/feedback/items/:id/links/:workItemId': { module: '客户反馈', action: '取消关联研发需求' },
+  'POST /api/feedback/boards/:id/releases': { module: '客户反馈', action: '发布客户版本记录' },
+  'PATCH /api/feedback/releases/:id': { module: '客户反馈', action: '修改客户版本记录' },
+  'DELETE /api/feedback/releases/:id': { module: '客户反馈', action: '删除客户版本记录' },
+  'POST /api/feedback/boards/:id/import/preview': { module: '客户反馈', action: '预览导入客户反馈表' },
+  'POST /api/feedback/boards/:id/import/commit': { module: '客户反馈', action: '导入客户反馈表' },
+  'GET /api/feedback/boards/:id/export': { module: '客户反馈', action: '导出客户反馈表' },
+
   // 需求
   'POST /api/work-items': { module: '需求', action: '新增需求' },
   'PATCH /api/work-items/:id': { module: '需求', action: '修改需求' },

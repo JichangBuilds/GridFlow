@@ -18,6 +18,7 @@ import {
 import { prisma } from '../../lib/prisma.js'
 import { generateUniqueWorkItemCode } from '../../lib/code-gen.js'
 import { formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
+import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 import type { Prisma } from '@prisma/client'
 
 const typeEnum = z.enum(['REQ', 'BUG', 'RESEARCH', 'OTHER'])
@@ -467,6 +468,17 @@ export async function workItemRoutes(app: FastifyInstance) {
     }
   })
 
+  app.get('/api/work-items/:id', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const id = Number((request.params as { id: string }).id)
+    if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效需求 ID' })
+    const item = await prisma.workItem.findUnique({
+      where: { id },
+      include: WORK_ITEM_INCLUDE
+    })
+    if (!item) return reply.code(404).send({ message: '需求不存在' })
+    return { item: formatWorkItem(item) }
+  })
+
   app.post('/api/work-items', { preHandler: [app.authenticate] }, async (request, reply) => {
     const parsed = createWorkItemSchema.safeParse(request.body)
     if (!parsed.success) {
@@ -762,6 +774,10 @@ export async function workItemRoutes(app: FastifyInstance) {
         await tx.workItemLog.createMany({ data: logs })
       }
 
+      if (patch.status !== undefined || patch.sprintId !== undefined) {
+        await syncFeedbackStatusesByWorkItems(tx, [id], request.user.id, request.user.realName)
+      }
+
       return next
     })
 
@@ -853,6 +869,14 @@ export async function workItemRoutes(app: FastifyInstance) {
           })
 
           results.push(formatWorkItem(next))
+        }
+        if (data.status !== undefined || data.sprintId !== undefined) {
+          await syncFeedbackStatusesByWorkItems(
+            tx,
+            existingItems.map((i) => i.id),
+            request.user.id,
+            request.user.realName
+          )
         }
         return results
       })

@@ -17,6 +17,7 @@ export const LOGIN_FAIL_REASON_LABELS: Record<LoginFailReason, string> = {
 
 /** 操作日志模块（服务端路由对照表与前端筛选共用） */
 export const OPERATION_LOG_MODULES = [
+  '客户反馈',
   '需求',
   '迭代',
   '项目',

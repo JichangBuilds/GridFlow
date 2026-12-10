@@ -1202,6 +1202,19 @@ defineExpose({
                     clickable
                     @click="emit('open-detail', row.item)"
                   />
+                  <button
+                    v-if="row.item.feedbackRefs && row.item.feedbackRefs.length > 0"
+                    type="button"
+                    class="fb-origin-badge font-mono-code"
+                    :title="
+                      row.item.feedbackRefs
+                        .map((f) => `${f.boardName} ${f.displayCode}（${f.reporterName || '客户'}）`)
+                        .join('、')
+                    "
+                    @click="emit('open-detail', row.item)"
+                  >
+                    客·{{ row.item.feedbackRefs[0].displayCode }}{{ row.item.feedbackRefs.length > 1 ? `+${row.item.feedbackRefs.length - 1}` : '' }}
+                  </button>
                 </div>
               </td>
 
@@ -2375,5 +2388,23 @@ defineExpose({
 
 .grid-container.density-compact .quick-add-footer {
   padding: 5px 0;
+}
+
+.fb-origin-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fb-origin-badge:hover {
+  background: #dbeafe;
 }
 </style>

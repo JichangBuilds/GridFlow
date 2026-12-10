@@ -330,6 +330,10 @@ function serializeWorkItemParams(params: WorkItemQueryParams) {
 }
 
 export const workItemApi = {
+  async get(id: number) {
+    const { data } = await apiClient.get<{ item: WorkItemDTO }>(`/work-items/${id}`)
+    return data.item
+  },
   async list(params: WorkItemQueryParams = {}) {
     const query = serializeWorkItemParams(params)
     const { data } = await apiClient.get<{ items: WorkItemDTO[] }>('/work-items', { params: query })

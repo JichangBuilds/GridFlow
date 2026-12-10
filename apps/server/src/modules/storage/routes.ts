@@ -292,6 +292,67 @@ function detectImageType(buffer: Buffer): { ext: string; mime: string } | null {
   return null
 }
 
+export async function isPrimaryObsReady(): Promise<boolean> {
+  const primary = await getPrimaryObsRecord()
+  return Boolean(primary && primary.enabled && isRecordComplete(primary))
+}
+
+export async function uploadImageBufferToPrimaryObs(
+  buffer: Buffer,
+  filename: string,
+  subDir?: string
+): Promise<UploadedImageDTO> {
+  const primary = await getPrimaryObsRecord()
+  if (!primary || !primary.enabled || !isRecordComplete(primary)) {
+    throw new HuaweiObsError(
+      422,
+      '尚未设置并启用对象存储主配置，请联系管理员前往「系统管理 → 对象存储」配置后再上传截图',
+      'OBS_NOT_CONFIGURED'
+    )
+  }
+
+  if (buffer.length === 0) {
+    throw new HuaweiObsError(400, '图片内容为空，请重新选择', 'EMPTY_IMAGE')
+  }
+  if (buffer.length > MAX_IMAGE_BYTES) {
+    throw new HuaweiObsError(400, '单张图片大小不能超过 10MB', 'IMAGE_TOO_LARGE')
+  }
+
+  const detected = detectImageType(buffer)
+  if (!detected) {
+    throw new HuaweiObsError(
+      400,
+      '仅支持上传 PNG、JPG、GIF、WEBP、BMP 格式的截图或图片',
+      'UNSUPPORTED_IMAGE_TYPE'
+    )
+  }
+
+  const runtimeCfg = resolveRuntimeConfig(primary)
+  const basePrefix = normalizeObsPrefix(runtimeCfg.pathPrefix) || DEFAULT_PATH_PREFIX
+  const prefix = subDir ? `${basePrefix}/${subDir.replace(/^\/+|\/+$/g, '')}` : basePrefix
+  const now = dayjs()
+  const key = `${prefix}/${now.format('YYYYMM')}/${now.format('YYYYMMDD-HHmmss')}-${crypto.randomBytes(4).toString('hex')}.${detected.ext}`
+
+  await putObsObject(runtimeCfg, {
+    key,
+    body: buffer,
+    contentType: detected.mime
+  })
+
+  const url =
+    primary.accessMode === 'proxy'
+      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeURIComponent(key)}&sig=${signProxyKey(key, primary.id)}`
+      : buildObsPublicUrl(runtimeCfg, key)
+
+  return {
+    url,
+    key,
+    name: filename || `screenshot.${detected.ext}`,
+    size: buffer.length,
+    contentType: detected.mime
+  }
+}
+
 export async function storageRoutes(app: FastifyInstance) {
   // ================= Multi-Config Management (Admin) =================
 
@@ -691,63 +752,20 @@ export async function storageRoutes(app: FastifyInstance) {
 
   // 上传截图/图片到当前主配置 OBS（全员登录可用）
   app.post('/api/storage/upload-image', { preHandler: [app.authenticate] }, async (request, reply) => {
-    const primary = await getPrimaryObsRecord()
-    if (!primary || !primary.enabled || !isRecordComplete(primary)) {
-      return reply.code(422).send({
-        code: 'OBS_NOT_CONFIGURED',
-        message: '尚未设置并启用对象存储主配置，请管理员前往「系统管理 → 对象存储」配置并设为主配置后再上传截图'
-      })
-    }
-
     const file = await request.file()
     if (!file) {
       return reply.code(400).send({ message: '请选择要上传的图片文件' })
     }
-
     const buffer = await file.toBuffer()
-    if (buffer.length === 0) {
-      return reply.code(400).send({ message: '图片内容为空，请重新选择' })
-    }
-    if (buffer.length > MAX_IMAGE_BYTES) {
-      return reply.code(400).send({ message: '单张图片大小不能超过 10MB' })
-    }
-
-    const detected = detectImageType(buffer)
-    if (!detected) {
-      return reply.code(400).send({ message: '仅支持上传 PNG、JPG、GIF、WEBP、BMP 格式的截图或图片' })
-    }
-
-    const runtimeCfg = resolveRuntimeConfig(primary)
-    const prefix = normalizeObsPrefix(runtimeCfg.pathPrefix) || DEFAULT_PATH_PREFIX
-    const now = dayjs()
-    const key = `${prefix}/${now.format('YYYYMM')}/${now.format('YYYYMMDD-HHmmss')}-${crypto.randomBytes(4).toString('hex')}.${detected.ext}`
-
     try {
-      await putObsObject(runtimeCfg, {
-        key,
-        body: buffer,
-        contentType: detected.mime
-      })
+      const result = await uploadImageBufferToPrimaryObs(buffer, file.filename || '')
+      return reply.code(201).send(result)
     } catch (err) {
       if (err instanceof HuaweiObsError) {
         return reply.code(err.statusCode).send({ code: err.code, message: err.message })
       }
       throw err
     }
-
-    const url =
-      primary.accessMode === 'proxy'
-        ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeURIComponent(key)}&sig=${signProxyKey(key, primary.id)}`
-        : buildObsPublicUrl(runtimeCfg, key)
-
-    const result: UploadedImageDTO = {
-      url,
-      key,
-      name: file.filename || `screenshot.${detected.ext}`,
-      size: buffer.length,
-      contentType: detected.mime
-    }
-    return reply.code(201).send(result)
   })
 
   // 私有桶签名代理读取图片（支持 cid 多配置路由与旧链接平滑兼容）

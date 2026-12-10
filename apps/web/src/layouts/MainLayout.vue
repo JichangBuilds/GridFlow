@@ -6,6 +6,7 @@ import {
   Box,
   Calendar,
   Cellphone,
+  ChatDotRound,
   Coin,
   Collection,
   Connection,
@@ -33,6 +34,7 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useAssetsStore } from '@/stores/assets'
+import { useFeedbackStore } from '@/stores/feedback'
 import { navigatingTo, prefetchRoute } from '@/router'
 import CommandPalette from '@/components/common/CommandPalette.vue'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
@@ -95,12 +97,14 @@ watch(collapsed, (val) => {
 })
 
 const assets = useAssetsStore()
+const feedbackStore = useFeedbackStore()
 const navGroups = computed<NavGroup[]>(() => [
   {
     key: 'project',
     label: '项目管理',
     icon: Management,
     children: [
+      { name: 'customer-feedback', path: '/customer-feedback', label: '客户反馈', icon: ChatDotRound },
       { name: 'sprints', path: '/sprints', label: '双周迭代', icon: Calendar },
       { name: 'backlog', path: '/backlog', label: '产品待办', icon: Collection },
       { name: 'sprint-manage', path: '/sprint-manage', label: '迭代管理', icon: Operation },
@@ -171,6 +175,10 @@ function isGroupActive(group: NavGroup): boolean {
 }
 
 function warning(name: string) {
+  if (name === 'customer-feedback') {
+    const pending = feedbackStore.summary?.pendingCount ?? 0
+    return pending > 0 ? { count: pending, danger: false, title: `${pending} 条客户反馈待确认` } : null
+  }
   const summary = assets.summary
   const counts =
     name === 'assets-servers'
@@ -180,7 +188,13 @@ function warning(name: string) {
         : name === 'assets-domains'
           ? summary?.domains
           : null
-  return counts && { count: counts.expiringCount + counts.expiredCount, danger: counts.expiredCount > 0 }
+  return (
+    counts && {
+      count: counts.expiringCount + counts.expiredCount,
+      danger: counts.expiredCount > 0,
+      title: `${counts.expiringCount + counts.expiredCount} 项到期预警`
+    }
+  )
 }
 
 function toggleGroup(key: NavGroup['key']) {
@@ -219,7 +233,12 @@ function handleSidebarShortcut(event: KeyboardEvent) {
 onMounted(async () => {
   window.addEventListener('keydown', handleSidebarShortcut)
   try {
-    await Promise.all([auth.fetchMe(), workspace.refreshAll(), assets.refreshSummary()])
+    await Promise.all([
+      auth.fetchMe(),
+      workspace.refreshAll(),
+      assets.refreshSummary(),
+      feedbackStore.refreshSummary()
+    ])
   } catch {
     // handled by interceptor
   }
@@ -343,7 +362,7 @@ function handleLogout() {
                     v-if="warning(item.name)?.count"
                     class="nav-warn-badge font-mono-code"
                     :class="warning(item.name)?.danger ? 'is-danger' : 'is-warning'"
-                    :title="`${warning(item.name)?.count} 项到期预警`"
+                    :title="warning(item.name)?.title"
                   >
                     {{ warning(item.name)?.count }}
                   </span>

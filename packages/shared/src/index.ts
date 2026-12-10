@@ -672,6 +672,8 @@ export interface SprintPagedResponse {
   }
 }
 
+import type { WorkItemFeedbackRefDTO } from './feedback.js'
+
 export interface WorkItemDTO {
   id: number
   code: string
@@ -694,6 +696,7 @@ export interface WorkItemDTO {
   createdById: number | null
   createdAt: string
   updatedAt: string
+  feedbackRefs?: WorkItemFeedbackRefDTO[]
 }
 
 export interface WorkItemLogDTO {
@@ -725,3 +728,4 @@ export interface CarryOverRecordDTO {
 export * from './assets.js'
 export * from './storage.js'
 export * from './system-logs.js'
+export * from './feedback.js'

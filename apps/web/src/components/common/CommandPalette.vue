@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import {
   Calendar,
   Cellphone,
+  ChatDotRound,
   Collection,
   Connection,
   DataAnalysis,
@@ -66,6 +67,7 @@ interface CommandEntry {
 
 const navEntries = computed<CommandEntry[]>(() => {
   const list: CommandEntry[] = [
+    { id: 'nav-customer-feedback', group: '页面导航', label: '客户反馈', sub: '项目管理 · 各客户产线独立反馈跟踪与评估排期', icon: ChatDotRound, keywords: 'feedback 客户 反馈 评估 排期 分享 腾讯文档', action: () => void router.push('/customer-feedback') },
     { id: 'nav-sprints', group: '页面导航', label: '双周迭代', sub: '项目管理 · 表格 / 看板 / 成员负载', icon: Calendar, keywords: 'sprints 迭代 看板 排期', action: () => void router.push('/sprints') },
     { id: 'nav-backlog', group: '页面导航', label: '产品待办', sub: '项目管理 · 未排期需求池', icon: Collection, keywords: 'backlog 待办 需求池', action: () => void router.push('/backlog') },
     { id: 'nav-sprint-manage', group: '页面导航', label: '迭代管理', sub: '项目管理 · 全部双周迭代台账', icon: Operation, keywords: 'sprint manage 迭代管理 归档', action: () => void router.push('/sprint-manage') },

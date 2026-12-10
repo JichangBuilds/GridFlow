@@ -1,5 +1,9 @@
 import dayjs from 'dayjs'
 import type { Prisma } from '@prisma/client'
+import {
+  formatFeedbackDisplayCode,
+  formatRichTextSummary
+} from '@proj-manager/shared'
 
 export function formatDateOnly(d: Date | string | null | undefined): string {
   if (!d) return ''
@@ -69,7 +73,24 @@ export function formatUser(u: {
 export const WORK_ITEM_INCLUDE = {
   project: { select: { id: true, name: true, color: true, category: true } },
   owner: { select: { id: true, realName: true, username: true } },
-  sprint: { select: { id: true, name: true, status: true } }
+  sprint: { select: { id: true, name: true, status: true } },
+  feedbackLinks: {
+    select: {
+      feedback: {
+        select: {
+          id: true,
+          boardId: true,
+          seqNo: true,
+          reporterName: true,
+          status: true,
+          content: true,
+          board: {
+            select: { name: true, code: true, color: true }
+          }
+        }
+      }
+    }
+  }
 } satisfies Prisma.WorkItemInclude
 
 export type WorkItemWithRelations = Prisma.WorkItemGetPayload<{
@@ -77,6 +98,22 @@ export type WorkItemWithRelations = Prisma.WorkItemGetPayload<{
 }>
 
 export function formatWorkItem(item: WorkItemWithRelations) {
+  const feedbackRefs = (item.feedbackLinks ?? []).map((link) => {
+    const fb = link.feedback
+    return {
+      id: fb.id,
+      boardId: fb.boardId,
+      boardName: fb.board.name,
+      boardCode: fb.board.code,
+      boardColor: fb.board.color,
+      seqNo: fb.seqNo,
+      displayCode: formatFeedbackDisplayCode(fb.board.code, fb.seqNo),
+      reporterName: fb.reporterName,
+      status: fb.status,
+      contentSummary: formatRichTextSummary(fb.content, 80)
+    }
+  })
+
   return {
     id: item.id,
     code: item.code,
@@ -98,6 +135,7 @@ export function formatWorkItem(item: WorkItemWithRelations) {
     releasedAt: item.releasedAt ? item.releasedAt.toISOString() : null,
     createdById: item.createdById,
     createdAt: item.createdAt.toISOString(),
-    updatedAt: item.updatedAt.toISOString()
+    updatedAt: item.updatedAt.toISOString(),
+    ...(feedbackRefs.length > 0 ? { feedbackRefs } : {})
   }
 }
