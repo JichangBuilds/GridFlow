@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowDown,
   ArrowUp,
+  Box,
   Check,
   Close,
   CopyDocument,
@@ -17,6 +18,7 @@ import {
   Plus,
   Promotion,
   Refresh,
+  RefreshLeft,
   Search,
   Setting,
   Share,
@@ -424,6 +426,24 @@ async function handleBoardDeleted(boardId: number) {
   await Promise.all([loadBoards(), loadItems()])
 }
 
+async function handleToggleArchiveBoard(board: CustomerFeedbackBoardDTO) {
+  const nextArchived = !board.isArchived
+  if (nextArchived) {
+    try {
+      await ElMessageBox.confirm(
+        `归档后「${board.name}」将从左侧默认列表中隐藏，对外分享链接也会暂停访问，历史数据完整保留并可随时恢复。确定归档吗？`,
+        '归档客户产线',
+        { type: 'warning', confirmButtonText: '确认归档', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+  }
+  await feedbackApi.updateBoard(board.id, { isArchived: nextArchived })
+  ElMessage.success(nextArchived ? `已归档客户产线「${board.name}」` : `已恢复启用「${board.name}」`)
+  await handleBoardSaved(board.id)
+}
+
 async function handleDeleteBoard(board: CustomerFeedbackBoardDTO) {
   const itemCount = board.stats.total
   const releaseCount = board.releaseCount
@@ -747,10 +767,22 @@ async function handleImportedOrPasted() {
             <button
               type="button"
               class="rail-gear"
-              title="产线设置 / 归档 / 分享"
+              title="产线设置 / 分享"
               @click.stop="openEditBoard(b, 'basic')"
             >
               <el-icon :size="12"><Setting /></el-icon>
+            </button>
+            <button
+              type="button"
+              class="rail-gear"
+              :class="b.isArchived ? 'is-ok' : 'is-warn'"
+              :title="b.isArchived ? '恢复启用产线' : '归档产线（保留数据）'"
+              @click.stop="handleToggleArchiveBoard(b)"
+            >
+              <el-icon :size="12">
+                <RefreshLeft v-if="b.isArchived" />
+                <Box v-else />
+              </el-icon>
             </button>
             <button
               type="button"
@@ -789,6 +821,9 @@ async function handleImportedOrPasted() {
                 <span class="w-3 h-3 rounded-full shrink-0" :style="{ background: currentBoard.color }" />
                 <h1 class="fb-title">{{ currentBoard.name }}</h1>
                 <span class="code-chip font-mono-code">{{ currentBoard.code }}</span>
+                <span v-if="currentBoard.isArchived" class="meta-chip" style="background: #fef3c7; color: #b45309; border-color: #fde68a">
+                  已归档
+                </span>
                 <span v-if="currentBoard.defaultProject" class="meta-chip">
                   默认项目：{{ currentBoard.defaultProject.name }}
                 </span>
@@ -1899,6 +1934,14 @@ async function handleImportedOrPasted() {
 .rail-gear:hover {
   background: rgba(15, 23, 42, 0.08);
   color: var(--text-primary);
+}
+.rail-gear.is-warn:hover {
+  background: #fef3c7;
+  color: #b45309;
+}
+.rail-gear.is-ok:hover {
+  background: #dcfce7;
+  color: #15803d;
 }
 .rail-gear.is-danger:hover {
   background: #fee2e2;
