@@ -55,6 +55,7 @@ import FeedbackDrawer from '@/components/feedback/FeedbackDrawer.vue'
 import FeedbackConvertModal from '@/components/feedback/FeedbackConvertModal.vue'
 import FeedbackBatchConvertModal from '@/components/feedback/FeedbackBatchConvertModal.vue'
 import FeedbackImportModal from '@/components/feedback/FeedbackImportModal.vue'
+import FeedbackTencentBatchImportModal from '@/components/feedback/FeedbackTencentBatchImportModal.vue'
 import FeedbackPasteModal from '@/components/feedback/FeedbackPasteModal.vue'
 import FeedbackReleaseModal from '@/components/feedback/FeedbackReleaseModal.vue'
 
@@ -157,6 +158,7 @@ const convertTab = ref<'create' | 'link'>('create')
 
 const batchConvertVisible = ref(false)
 const importVisible = ref(false)
+const tencentBatchVisible = ref(false)
 const pasteVisible = ref(false)
 
 const releaseModalVisible = ref(false)
@@ -712,6 +714,9 @@ async function handleImportedOrPasted() {
         <el-button size="small" type="primary" :icon="Plus" class="w-full" @click="openCreateBoard">
           新建客户反馈本
         </el-button>
+        <el-button size="small" plain :icon="Link" class="w-full !ml-0" @click="tencentBatchVisible = true">
+          腾讯文档一键导入
+        </el-button>
         <label class="rail-archive-toggle">
           <input v-model="includeArchived" type="checkbox" />
           <span>显示已归档反馈本</span>
@@ -773,7 +778,7 @@ async function handleImportedOrPasted() {
                 粘贴建行
               </el-button>
               <el-button v-if="isAdmin" size="small" :icon="Upload" @click="importVisible = true">
-                导入 Excel
+                导入 / 同步
               </el-button>
               <el-dropdown trigger="click" @command="(cmd: 'customer' | 'internal') => handleExport(cmd)">
                 <el-button size="small" :icon="Download">
@@ -813,6 +818,9 @@ async function handleImportedOrPasted() {
                 @click="showHealthCards = !showHealthCards"
               >
                 {{ showHealthCards ? '收起客户概览' : '展开客户概览' }}
+              </el-button>
+              <el-button v-if="isAdmin" size="small" type="primary" plain :icon="Link" @click="tencentBatchVisible = true">
+                腾讯文档导入
               </el-button>
               <el-button v-if="isAdmin" size="small" type="primary" :icon="Plus" @click="openCreateBoard">
                 新建客户本
@@ -1243,13 +1251,37 @@ async function handleImportedOrPasted() {
               <tbody>
                 <tr v-if="items.length === 0">
                   <td :colspan="isAdmin ? (currentBoard ? 11 : 12) : (currentBoard ? 10 : 11)" class="empty-td">
-                    <div class="text-sm font-medium text-slate-600">当前筛选条件下暂无客户反馈</div>
-                    <div class="mt-1.5 flex items-center justify-center gap-2">
+                    <div class="text-sm font-medium text-slate-600">
+                      {{
+                        !currentBoard && boards.length === 0
+                          ? '暂无客户反馈数据，可直接粘贴腾讯文档链接一键分析并建本导入'
+                          : '当前筛选条件下暂无客户反馈'
+                      }}
+                    </div>
+                    <div class="mt-2 flex items-center justify-center gap-2 flex-wrap">
                       <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="clearFilters">
                         重置筛选
                       </el-button>
+                      <el-button
+                        v-if="!currentBoard && boards.length === 0 && isAdmin"
+                        size="small"
+                        type="primary"
+                        :icon="Link"
+                        @click="tencentBatchVisible = true"
+                      >
+                        腾讯文档链接一键导入
+                      </el-button>
+                      <el-button
+                        v-if="!currentBoard && boards.length === 0 && isAdmin"
+                        size="small"
+                        plain
+                        :icon="Plus"
+                        @click="openCreateBoard"
+                      >
+                        手动新建客户本
+                      </el-button>
                       <el-button v-if="currentBoard && isAdmin" size="small" type="primary" plain :icon="Upload" @click="importVisible = true">
-                        导入历史 Excel
+                        腾讯文档 / Excel 导入
                       </el-button>
                     </div>
                   </td>
@@ -1585,6 +1617,13 @@ async function handleImportedOrPasted() {
       v-model="importVisible"
       :board-id="currentBoard?.id ?? null"
       :board-name="currentBoard?.name || ''"
+      :external-doc-url="currentBoard?.externalDocUrl ?? null"
+      @imported="handleImportedOrPasted"
+    />
+
+    <FeedbackTencentBatchImportModal
+      v-model="tencentBatchVisible"
+      :existing-boards="boards"
       @imported="handleImportedOrPasted"
     />
 

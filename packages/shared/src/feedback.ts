@@ -429,7 +429,36 @@ export interface PublicFeedbackPortalResponse {
   releases?: PublicCustomerReleaseDTO[]
 }
 
-// ==================== Excel Import DTOs ====================
+// ==================== Excel & Tencent Docs Import DTOs ====================
+
+export interface TencentDocsAuthStatusDTO {
+  configured: boolean
+  source: 'db' | 'env' | 'none'
+  tokenMask: string | null
+  boundAt: string | null
+  boundBy: string | null
+}
+
+export interface TencentDocsAuthStartDTO {
+  code: string
+  authUrl: string
+  expiresInSeconds: number
+}
+
+export interface TencentDocsAuthPollDTO {
+  status: 'pending' | 'ready' | 'expired' | 'error'
+  message?: string
+  authStatus?: TencentDocsAuthStatusDTO
+}
+
+export interface FeedbackImportSheetAnalysisDTO {
+  sheetName: string
+  kind: 'feedback' | 'release' | 'skipped'
+  headerRow: number | null
+  itemCount: number
+  columns: Record<string, string>
+  note?: string
+}
 
 export interface FeedbackImportPreviewItemDTO {
   tempKey: string
@@ -441,6 +470,7 @@ export interface FeedbackImportPreviewItemDTO {
   type: FeedbackType
   priority: WorkItemPriority
   status: FeedbackStatus
+  plannedReleaseHint?: string | null
   customerReply: string | null
   internalNote: string | null
   isDuplicate: boolean
@@ -456,6 +486,11 @@ export interface FeedbackImportPreviewReleaseDTO {
 
 export interface FeedbackImportPreviewResponse {
   fileName: string
+  sourceType?: 'excel' | 'tencent_doc'
+  docTitle?: string
+  docUrl?: string
+  docType?: string
+  sheetAnalyses?: FeedbackImportSheetAnalysisDTO[]
   sections: Array<{ name: string; exists: boolean; itemCount: number }>
   items: FeedbackImportPreviewItemDTO[]
   releases: FeedbackImportPreviewReleaseDTO[]
@@ -467,4 +502,70 @@ export interface FeedbackImportPreviewResponse {
     newSectionCount: number
   }
   warnings: string[]
+}
+
+export interface TencentDocsBatchAnalyzeDocDTO {
+  inputUrl: string
+  canonicalUrl: string
+  fileId: string
+  docTitle: string
+  docType: string
+  suggestedBoardName: string
+  matchedBoard: { id: number; name: string; code: string } | null
+  error: string | null
+  preview: FeedbackImportPreviewResponse | null
+}
+
+export interface TencentDocsBatchAnalyzeResponse {
+  totalUrls: number
+  successCount: number
+  failedCount: number
+  docs: TencentDocsBatchAnalyzeDocDTO[]
+}
+
+export interface TencentDocsBatchCommitBoardInput {
+  mode: 'create' | 'append'
+  boardId?: number | null
+  boardName?: string
+  defaultProjectId?: number | null
+  autoReleaseOnWorkItemsDone?: boolean
+  externalDocUrl?: string | null
+  conflictStrategy: 'skip' | 'overwrite'
+  items: Array<{
+    sectionName: string
+    moduleName: string
+    reporterName: string
+    content: string
+    reportedAt: string
+    type: FeedbackType
+    priority: WorkItemPriority
+    status: FeedbackStatus
+    plannedReleaseHint?: string | null
+    customerReply?: string | null
+    internalNote?: string | null
+  }>
+  releases: Array<{ version: string; releasedAt: string; summary: string }>
+}
+
+export interface TencentDocsBatchCommitResultItemDTO {
+  boardId: number
+  boardName: string
+  boardCode: string
+  createdBoard: boolean
+  createdSections: number
+  createdItems: number
+  updatedItems: number
+  skippedItems: number
+  createdReleases: number
+  skippedReleases: number
+}
+
+export interface TencentDocsBatchCommitResponse {
+  totalBoardsCreated: number
+  totalBoardsUpdated: number
+  totalItemsCreated: number
+  totalItemsUpdated: number
+  totalItemsSkipped: number
+  totalReleasesCreated: number
+  results: TencentDocsBatchCommitResultItemDTO[]
 }

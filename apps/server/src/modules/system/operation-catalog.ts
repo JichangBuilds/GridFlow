@@ -32,7 +32,14 @@ const CATALOG: Record<string, OperationMeta> = {
   'PATCH /api/feedback/releases/:id': { module: '客户反馈', action: '修改客户版本记录' },
   'DELETE /api/feedback/releases/:id': { module: '客户反馈', action: '删除客户版本记录' },
   'POST /api/feedback/boards/:id/import/preview': { module: '客户反馈', action: '预览导入客户反馈表' },
+  'POST /api/feedback/boards/:id/import/tencent-doc/preview': { module: '客户反馈', action: '解析腾讯文档反馈表' },
   'POST /api/feedback/boards/:id/import/commit': { module: '客户反馈', action: '导入客户反馈表' },
+  'POST /api/feedback/import/tencent-docs/analyze': { module: '客户反馈', action: '批量解析腾讯文档反馈表' },
+  'POST /api/feedback/import/tencent-docs/commit': { module: '客户反馈', action: '批量导入腾讯文档反馈表' },
+  'POST /api/feedback/tencent-docs/auth/start': { module: '客户反馈', action: '发起腾讯文档扫码授权' },
+  'POST /api/feedback/tencent-docs/auth/poll': { module: '客户反馈', action: '验证腾讯文档扫码授权' },
+  'PUT /api/feedback/tencent-docs/auth/token': { module: '客户反馈', action: '保存腾讯文档授权令牌' },
+  'DELETE /api/feedback/tencent-docs/auth/token': { module: '客户反馈', action: '解除腾讯文档授权绑定' },
   'GET /api/feedback/boards/:id/export': { module: '客户反馈', action: '导出客户反馈表' },
 
   // 需求

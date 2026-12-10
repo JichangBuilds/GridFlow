@@ -13,6 +13,12 @@ import type {
   FeedbackType,
   PublicFeedbackItemDTO,
   PublicFeedbackPortalResponse,
+  TencentDocsAuthPollDTO,
+  TencentDocsAuthStartDTO,
+  TencentDocsAuthStatusDTO,
+  TencentDocsBatchAnalyzeResponse,
+  TencentDocsBatchCommitBoardInput,
+  TencentDocsBatchCommitResponse,
   UploadedImageDTO,
   WorkItemDTO,
   WorkItemPriority,
@@ -350,13 +356,73 @@ export const feedbackApi = {
     await apiClient.delete(`/feedback/releases/${id}`)
   },
 
+  async tencentDocsAuthStatus() {
+    const { data } = await apiClient.get<{ authStatus: TencentDocsAuthStatusDTO }>(
+      '/feedback/tencent-docs/auth/status'
+    )
+    return data.authStatus
+  },
+
+  async startTencentDocsAuth() {
+    const { data } = await apiClient.post<TencentDocsAuthStartDTO>('/feedback/tencent-docs/auth/start')
+    return data
+  },
+
+  async pollTencentDocsAuth(code: string) {
+    const { data } = await apiClient.post<TencentDocsAuthPollDTO>(
+      '/feedback/tencent-docs/auth/poll',
+      { code },
+      { silentError: true }
+    )
+    return data
+  },
+
+  async saveTencentDocsToken(token: string) {
+    const { data } = await apiClient.put<{ authStatus: TencentDocsAuthStatusDTO }>(
+      '/feedback/tencent-docs/auth/token',
+      { token }
+    )
+    return data.authStatus
+  },
+
+  async clearTencentDocsToken() {
+    await apiClient.delete('/feedback/tencent-docs/auth/token')
+  },
+
+  async previewTencentDocImport(boardId: number, url?: string) {
+    const { data } = await apiClient.post<FeedbackImportPreviewResponse>(
+      `/feedback/boards/${boardId}/import/tencent-doc/preview`,
+      { url: url?.trim() || undefined },
+      { timeout: 120000 }
+    )
+    return data
+  },
+
+  async analyzeTencentDocsBatch(payload: { text?: string; urls?: string[] }) {
+    const { data } = await apiClient.post<TencentDocsBatchAnalyzeResponse>(
+      '/feedback/import/tencent-docs/analyze',
+      payload,
+      { timeout: 120000 }
+    )
+    return data
+  },
+
+  async commitTencentDocsBatch(boards: TencentDocsBatchCommitBoardInput[]) {
+    const { data } = await apiClient.post<TencentDocsBatchCommitResponse>(
+      '/feedback/import/tencent-docs/commit',
+      { boards },
+      { timeout: 120000 }
+    )
+    return data
+  },
+
   async previewImport(boardId: number, file: File) {
     const form = new FormData()
     form.append('file', file)
     const { data } = await apiClient.post<FeedbackImportPreviewResponse>(
       `/feedback/boards/${boardId}/import/preview`,
       form,
-      { headers: { 'Content-Type': 'multipart/form-data' } }
+      { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 60000 }
     )
     return data
   },
@@ -365,6 +431,7 @@ export const feedbackApi = {
     boardId: number,
     payload: {
       conflictStrategy: 'skip' | 'overwrite'
+      externalDocUrl?: string | null
       items: Array<{
         sectionName: string
         moduleName: string
@@ -374,6 +441,7 @@ export const feedbackApi = {
         type: FeedbackType
         priority: WorkItemPriority
         status: FeedbackStatus
+        plannedReleaseHint?: string | null
         customerReply?: string | null
         internalNote?: string | null
       }>
@@ -389,7 +457,7 @@ export const feedbackApi = {
         createdReleases: number
         skippedReleases: number
       }
-    }>(`/feedback/boards/${boardId}/import/commit`, payload)
+    }>(`/feedback/boards/${boardId}/import/commit`, payload, { timeout: 120000 })
     return data.summary
   },
 

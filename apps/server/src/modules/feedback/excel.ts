@@ -9,11 +9,20 @@ import {
   type FeedbackImportPreviewItemDTO,
   type FeedbackImportPreviewReleaseDTO,
   type FeedbackImportPreviewResponse,
+  type FeedbackImportSheetAnalysisDTO,
   type FeedbackStatus,
   type FeedbackType,
   type WorkItemPriority
 } from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
+
+export interface RawSheetTable {
+  name: string
+  /** 0-based 二维单元格文本矩阵（合并单元格已预先展开） */
+  rows: string[][]
+  /** 当前工作表是否存在合并单元格（决定是否启用模块/提出人向下继承） */
+  hasMerges: boolean
+}
 
 function extractCellText(cell: ExcelJS.Cell | undefined): string {
   if (!cell) return ''
@@ -52,7 +61,7 @@ function extractCellText(cell: ExcelJS.Cell | undefined): string {
   return String(val).trim()
 }
 
-function buildMergeLookup(ws: ExcelJS.Worksheet): Map<string, string> {
+function buildExcelMergeLookup(ws: ExcelJS.Worksheet): Map<string, string> {
   const lookup = new Map<string, string>()
   const merges = (ws.model as { merges?: string[] }).merges || []
   for (const rangeStr of merges) {
@@ -74,20 +83,60 @@ function buildMergeLookup(ws: ExcelJS.Worksheet): Map<string, string> {
   return lookup
 }
 
-function getExpandedCellText(
-  ws: ExcelJS.Worksheet,
-  mergeLookup: Map<string, string>,
-  row: number,
-  col: number
-): string {
-  const merged = mergeLookup.get(`${row}:${col}`)
-  if (merged !== undefined && merged !== '') return merged
-  return extractCellText(ws.getCell(row, col))
+function excelWorksheetToRawTable(ws: ExcelJS.Worksheet): RawSheetTable {
+  const mergeLookup = buildExcelMergeLookup(ws)
+  const rowCount = ws.rowCount
+  const colCount = Math.max(ws.columnCount, ws.actualColumnCount, 1)
+  const rows: string[][] = []
+
+  for (let r = 1; r <= rowCount; r++) {
+    const rowVals: string[] = []
+    let lastNonEmpty = -1
+    for (let c = 1; c <= colCount; c++) {
+      const merged = mergeLookup.get(`${r}:${c}`)
+      const text = merged !== undefined && merged !== '' ? merged : extractCellText(ws.getCell(r, c))
+      rowVals.push(text)
+      if (text) lastNonEmpty = c - 1
+    }
+    rows.push(lastNonEmpty >= 0 ? rowVals.slice(0, lastNonEmpty + 1) : [])
+  }
+
+  return {
+    name: ws.name.trim(),
+    rows,
+    hasMerges: mergeLookup.size > 0
+  }
 }
 
 /**
- * 兼容 7 份客户文档中出现的各种脏日期格式：
- * 2026/12/10、2026.11.24、2026.11/27、2026-10.19、10 月 12 日、12月10日、Excel 序列号
+ * 根据文档标题自动推导简洁的客户反馈本名称，例如：
+ * "某某需求问题跟踪矩阵" -> "某某"
+ * "某某信息化软件试用反馈" -> "某某"
+ */
+export function deriveBoardNameFromDocTitle(title: string): string {
+  const cleaned = title
+    .trim()
+    .replace(/^【[^】]+】\s*/, '')
+    .replace(/\.(xlsx|xls|csv)$/i, '')
+    .trim()
+
+  if (!cleaned) return '未命名客户'
+
+  const stripped = cleaned
+    .replace(
+      /(?:[-_\s·]+)?(?:信息化软件|信息系统|管理平台|管理系统|软件系统)?(?:试用|使用|需求|问题|客户|在线|产品|项目|系统|意见|缺陷)*(?:反馈|需求|问题|跟踪|跟进|矩阵|记录|清单|台账|收集表|汇总表|跟踪表|跟进表|记录表|反馈表|需求表|表)+$/i,
+      ''
+    )
+    .replace(/[-_\s·]+$/, '')
+    .trim()
+
+  return (stripped || cleaned).slice(0, 80)
+}
+
+/**
+ * 兼容各类脏日期格式：
+ * 2026/12/10、2026.11.24、2026.11/27、2026-10.19、10 月 12 日、12月10日、
+ * Excel 序列号 (46022)、Unix 毫秒/秒级时间戳 (智能表格常用)
  */
 export function parseFlexibleDate(raw: string, fallbackYear: number, fallbackDate?: string): string {
   const cleaned = raw.trim().replace(/\s+/g, '')
@@ -95,7 +144,23 @@ export function parseFlexibleDate(raw: string, fallbackYear: number, fallbackDat
     return fallbackDate || dayjs().format('YYYY-MM-DD')
   }
 
-  // Excel serial date (e.g. 46000)
+  // Unix timestamp in milliseconds (13 digits, e.g. SmartSheet date field)
+  if (/^1\d{12}$/.test(cleaned)) {
+    const d = dayjs(Number(cleaned))
+    if (d.isValid() && d.year() >= 2020 && d.year() <= 2035) {
+      return d.format('YYYY-MM-DD')
+    }
+  }
+
+  // Unix timestamp in seconds (10 digits)
+  if (/^1\d{9}$/.test(cleaned)) {
+    const d = dayjs(Number(cleaned) * 1000)
+    if (d.isValid() && d.year() >= 2020 && d.year() <= 2035) {
+      return d.format('YYYY-MM-DD')
+    }
+  }
+
+  // Excel serial date (e.g. 46022 or 46022.5)
   if (/^\d{5}(\.\d+)?$/.test(cleaned)) {
     const serial = Number(cleaned)
     if (serial > 30000 && serial < 70000) {
@@ -105,7 +170,7 @@ export function parseFlexibleDate(raw: string, fallbackYear: number, fallbackDat
     }
   }
 
-  // Full date: YYYY[-./]M[-./]D
+  // Full date: YYYY[-./年]M[-./月]D
   const fullMatch = cleaned.match(/(20\d{2})[-./年](\d{1,2})[-./月](\d{1,2})日?/)
   if (fullMatch) {
     const y = Number(fullMatch[1])
@@ -145,14 +210,33 @@ export function parseFlexibleDate(raw: string, fallbackYear: number, fallbackDat
 
 export function normalizeFeedbackStatus(raw: string): FeedbackStatus {
   const s = raw.trim().replace(/\s+/g, '')
-  if (!s || s === '待确认' || s === '待评估' || s === '未确认') return 'PENDING'
-  if (s.includes('已上线') || s.includes('已发布') || s === '发布') return 'RELEASED'
-  if (s.includes('已完成') || s === '完成' || s.includes('待上线') || s.includes('待发布')) return 'COMPLETED'
-  if (s.includes('处理中') || s.includes('开发中') || s.includes('进行中') || s.includes('联调')) return 'IN_PROGRESS'
-  if (s.includes('已排期') || s.includes('排期')) return 'SCHEDULED'
-  if (s.includes('已确认') || s === '确认') return 'CONFIRMED'
-  if (s.includes('暂缓') || s.includes('延后') || s.includes('搁置')) return 'DEFERRED'
-  if (s.includes('不处理') || s.includes('驳回') || s.includes('拒绝') || s.includes('关闭') || s.includes('取消')) {
+  if (!s || s === '待确认' || s === '待评估' || s === '未确认' || s === '新建' || s === '待处理') return 'PENDING'
+  if (s.includes('已上线') || s.includes('已发布') || s === '发布' || s === '已交付') return 'RELEASED'
+  if (s.includes('已完成') || s === '完成' || s.includes('待上线') || s.includes('待发布') || s.includes('已解决')) {
+    return 'COMPLETED'
+  }
+  if (
+    s.includes('处理中') ||
+    s.includes('开发中') ||
+    s.includes('进行中') ||
+    s.includes('联调') ||
+    s.includes('测试中') ||
+    s.includes('修复中')
+  ) {
+    return 'IN_PROGRESS'
+  }
+  if (s.includes('已排期') || s.includes('排期') || s.includes('计划中')) return 'SCHEDULED'
+  if (s.includes('已确认') || s === '确认' || s === '已受理') return 'CONFIRMED'
+  if (s.includes('暂缓') || s.includes('延后') || s.includes('搁置') || s.includes('后续')) return 'DEFERRED'
+  if (
+    s.includes('不处理') ||
+    s.includes('驳回') ||
+    s.includes('拒绝') ||
+    s.includes('关闭') ||
+    s.includes('取消') ||
+    s.includes('无需') ||
+    s.includes('无效')
+  ) {
     return 'REJECTED'
   }
   return 'PENDING'
@@ -160,16 +244,22 @@ export function normalizeFeedbackStatus(raw: string): FeedbackStatus {
 
 export function normalizeFeedbackPriority(raw: string): WorkItemPriority {
   const p = raw.trim().toUpperCase()
-  if (p === 'P0' || p === '高' || p.includes('紧急') || p.includes('高')) return 'P0'
-  if (p === 'P2' || p === '低' || p.includes('低')) return 'P2'
+  if (p === 'P0' || p === '高' || p.includes('紧急') || p.includes('高') || p === 'CRITICAL' || p === 'HIGH') {
+    return 'P0'
+  }
+  if (p === 'P2' || p === '低' || p.includes('低') || p === 'LOW') return 'P2'
   return 'P1'
 }
 
 export function normalizeFeedbackType(raw: string): FeedbackType {
   const t = raw.trim().toUpperCase()
-  if (t.includes('缺陷') || t.includes('BUG')) return 'BUG'
-  if (t.includes('优化') || t.includes('体验')) return 'OPT'
-  if (t.includes('咨询') || t.includes('答疑') || t.includes('使用问题')) return 'CONSULT'
+  if (t.includes('缺陷') || t.includes('BUG') || t.includes('故障') || t.includes('异常') || t.includes('报错')) {
+    return 'BUG'
+  }
+  if (t.includes('优化') || t.includes('体验') || t.includes('改进') || t.includes('建议')) return 'OPT'
+  if (t.includes('咨询') || t.includes('答疑') || t.includes('使用问题') || t.includes('疑问') || t.includes('操作')) {
+    return 'CONSULT'
+  }
   return 'REQ'
 }
 
@@ -179,168 +269,448 @@ export function buildFeedbackContentFingerprint(sectionName: string, content: st
 }
 
 function isReleaseSheetName(name: string): boolean {
-  return /发布|上线|版本|release/i.test(name)
+  return /发布|上线|版本|release|changelog/i.test(name)
 }
 
-function findFeedbackHeaderIndexes(ws: ExcelJS.Worksheet): {
-  headerRow: number
-  cols: Record<string, number>
-} | null {
-  const maxScan = Math.min(5, ws.rowCount)
-  for (let r = 1; r <= maxScan; r++) {
-    const row = ws.getRow(r)
-    const map: Record<string, number> = {}
-    row.eachCell((cell, colNumber) => {
-      const label = extractCellText(cell).replace(/\s+/g, '').toLowerCase()
-      if (!label) return
-      if (label === '模块' || label === '功能模块' || label === '所属功能' || label === '功能') {
-        map.module = colNumber
-      } else if (label === '提出人' || label === '反馈人' || label === '提交人' || label === '客户联系人') {
-        map.reporter = colNumber
-      } else if (
-        label.includes('需求/问题') ||
-        label.includes('问题描述') ||
-        label.includes('需求描述') ||
-        label.includes('反馈内容') ||
-        label === '描述' ||
-        label === '内容'
+interface DetectedHeaderResult {
+  headerRow: number // 0-based
+  cols: Record<string, number> // field -> 0-based col index
+  colLabels: Record<string, string> // field -> original header cell label
+  inferredContent: boolean
+}
+
+function classifyHeaderCell(rawLabel: string): string | null {
+  const label = rawLabel.replace(/\s+/g, '').toLowerCase()
+  if (!label) return null
+
+  if (
+    label === '模块' ||
+    label === '功能模块' ||
+    label === '所属功能' ||
+    label === '所属模块' ||
+    label === '业务模块' ||
+    label === '系统模块' ||
+    label === '菜单/模块' ||
+    label === '页面/模块' ||
+    label === '功能点' ||
+    label === '功能' ||
+    label === 'module'
+  ) {
+    return 'module'
+  }
+
+  if (
+    label === '提出人' ||
+    label === '反馈人' ||
+    label === '提交人' ||
+    label === '提报人' ||
+    label === '报告人' ||
+    label === '客户联系人' ||
+    label === '反馈人员' ||
+    label === '对接人' ||
+    label === 'reporter'
+  ) {
+    return 'reporter'
+  }
+
+  if (
+    label.includes('需求/问题') ||
+    label.includes('问题/需求') ||
+    label.includes('问题描述') ||
+    label.includes('需求描述') ||
+    label.includes('反馈内容') ||
+    label.includes('反馈描述') ||
+    label.includes('具体描述') ||
+    label.includes('需求详情') ||
+    label.includes('问题详情') ||
+    label.includes('问题现象') ||
+    label.includes('事项描述') ||
+    label === '需求内容' ||
+    label === '问题内容' ||
+    label === '描述' ||
+    label === '内容' ||
+    label === 'description' ||
+    label === 'content'
+  ) {
+    return 'content'
+  }
+
+  if (
+    label.includes('提交日期') ||
+    label.includes('反馈日期') ||
+    label.includes('提出日期') ||
+    label.includes('提报日期') ||
+    label.includes('提交时间') ||
+    label.includes('反馈时间') ||
+    label.includes('提出时间') ||
+    label.includes('创建日期') ||
+    label === '日期' ||
+    label === '时间' ||
+    label === 'date'
+  ) {
+    return 'reportedAt'
+  }
+
+  if (
+    label.includes('预计排期') ||
+    label.includes('计划排期') ||
+    label.includes('计划上线') ||
+    label.includes('预计上线') ||
+    label.includes('目标版本') ||
+    label.includes('计划版本') ||
+    label === '排期'
+  ) {
+    return 'plannedReleaseHint'
+  }
+
+  if (
+    label.includes('当前状态') ||
+    label.includes('处理状态') ||
+    label.includes('解决状态') ||
+    label.includes('完成情况') ||
+    label.includes('处理进度') ||
+    label === '状态' ||
+    label === '进度' ||
+    label === 'status'
+  ) {
+    return 'status'
+  }
+
+  if (
+    label === '优先级' ||
+    label === '紧急程度' ||
+    label === '重要程度' ||
+    label === '严重程度' ||
+    label === '级别' ||
+    label === 'priority'
+  ) {
+    return 'priority'
+  }
+
+  if (
+    label === '类型' ||
+    label === '反馈类型' ||
+    label === '问题类型' ||
+    label === '需求类型' ||
+    label === '分类' ||
+    label === 'type'
+  ) {
+    return 'type'
+  }
+
+  if (
+    label.includes('研发备注') ||
+    label.includes('内部备注') ||
+    label.includes('开发备注') ||
+    label.includes('技术备注') ||
+    label.includes('内部评估')
+  ) {
+    return 'internalNote'
+  }
+
+  if (
+    label === '备注' ||
+    label.includes('回复') ||
+    label.includes('处理说明') ||
+    label.includes('进展说明') ||
+    label.includes('对外说明') ||
+    label.includes('答复') ||
+    label.includes('解决方案') ||
+    label.includes('处理结果') ||
+    label.includes('说明') ||
+    label === 'remark'
+  ) {
+    return 'customerReply'
+  }
+
+  return null
+}
+
+function findFeedbackHeaderIndexes(rows: string[][]): DetectedHeaderResult | null {
+  const maxScan = Math.min(8, rows.length)
+  let bestCandidate: {
+    rowIdx: number
+    cols: Record<string, number>
+    colLabels: Record<string, string>
+    score: number
+  } | null = null
+
+  for (let r = 0; r < maxScan; r++) {
+    const row = rows[r] || []
+    if (row.length === 0) continue
+
+    const cols: Record<string, number> = {}
+    const colLabels: Record<string, string> = {}
+
+    for (let c = 0; c < row.length; c++) {
+      const rawLabel = (row[c] || '').trim()
+      if (!rawLabel) continue
+      const field = classifyHeaderCell(rawLabel)
+      if (!field) continue
+      // Don't overwrite already-matched primary columns with duplicate/secondary columns
+      if (cols[field] === undefined) {
+        cols[field] = c
+        colLabels[field] = rawLabel
+      }
+    }
+
+    if (cols.content !== undefined) {
+      return { headerRow: r, cols, colLabels, inferredContent: false }
+    }
+
+    // Track best partial match (e.g., has status/reporter/date but content column has an unusual name)
+    const matchedCount = Object.keys(cols).length
+    if (matchedCount >= 2 && (!bestCandidate || matchedCount > bestCandidate.score)) {
+      bestCandidate = { rowIdx: r, cols, colLabels, score: matchedCount }
+    }
+  }
+
+  // Heuristic fallback: if we found a header row with ≥ 2 known metadata columns, infer content column
+  if (bestCandidate) {
+    const headerRow = rows[bestCandidate.rowIdx] || []
+    const usedCols = new Set(Object.values(bestCandidate.cols))
+
+    // 1) Look for looser keyword header among unused columns
+    for (let c = 0; c < headerRow.length; c++) {
+      if (usedCols.has(c)) continue
+      const rawLabel = (headerRow[c] || '').trim()
+      const label = rawLabel.replace(/\s+/g, '').toLowerCase()
+      if (
+        label &&
+        /需求|问题|建议|事项|bug|反馈|标题|名称|功能|详情|内容|描述/i.test(label) &&
+        !/编号|序号|id|日期|时间|状态|人/.test(label)
       ) {
-        map.content = colNumber
-      } else if (label.includes('提交日期') || label.includes('反馈日期') || label === '日期' || label === '时间') {
-        map.reportedAt = colNumber
-      } else if (label.includes('当前状态') || label === '状态' || label === '处理状态') {
-        map.status = colNumber
-      } else if (label === '优先级' || label === '紧急程度') {
-        map.priority = colNumber
-      } else if (label === '类型' || label === '反馈类型' || label === '问题类型') {
-        map.type = colNumber
-      } else if (label.includes('研发备注') || label.includes('内部备注') || label.includes('开发备注')) {
-        map.internalNote = colNumber
-      } else if (label === '备注' || label.includes('回复') || label.includes('说明') || label.includes('答复')) {
-        if (!map.customerReply) map.customerReply = colNumber
+        return {
+          headerRow: bestCandidate.rowIdx,
+          cols: { ...bestCandidate.cols, content: c },
+          colLabels: { ...bestCandidate.colLabels, content: rawLabel },
+          inferredContent: true
+        }
       }
-    })
-    if (map.content) {
-      return { headerRow: r, cols: map }
+    }
+
+    // 2) Score unused columns by average text length across the next 30 rows
+    let bestCol = -1
+    let bestAvgLen = 0
+    for (let c = 0; c < headerRow.length; c++) {
+      if (usedCols.has(c)) continue
+      let sumLen = 0
+      let nonEmpty = 0
+      const limit = Math.min(rows.length, bestCandidate.rowIdx + 31)
+      for (let r = bestCandidate.rowIdx + 1; r < limit; r++) {
+        const val = (rows[r]?.[c] || '').trim()
+        if (val) {
+          sumLen += val.length
+          nonEmpty++
+        }
+      }
+      if (nonEmpty >= 1) {
+        const avg = sumLen / nonEmpty
+        if (avg > bestAvgLen && avg >= 4) {
+          bestAvgLen = avg
+          bestCol = c
+        }
+      }
+    }
+
+    if (bestCol >= 0) {
+      const label = (headerRow[bestCol] || '').trim() || `第 ${bestCol + 1} 列`
+      return {
+        headerRow: bestCandidate.rowIdx,
+        cols: { ...bestCandidate.cols, content: bestCol },
+        colLabels: { ...bestCandidate.colLabels, content: label },
+        inferredContent: true
+      }
     }
   }
+
   return null
 }
 
-function findReleaseHeaderIndexes(ws: ExcelJS.Worksheet): {
+function findReleaseHeaderIndexes(rows: string[][]): {
   headerRow: number
   cols: Record<string, number>
+  colLabels: Record<string, string>
 } | null {
-  const maxScan = Math.min(5, ws.rowCount)
-  for (let r = 1; r <= maxScan; r++) {
-    const row = ws.getRow(r)
-    const map: Record<string, number> = {}
-    row.eachCell((cell, colNumber) => {
-      const label = extractCellText(cell).replace(/\s+/g, '').toLowerCase()
-      if (!label) return
-      if (label.includes('版本')) map.version = colNumber
-      else if (label.includes('时间') || label.includes('日期')) map.releasedAt = colNumber
-      else if (label.includes('内容') || label.includes('说明') || label.includes('摘要')) map.summary = colNumber
-    })
-    if (map.version || map.summary) {
-      return { headerRow: r, cols: map }
+  const maxScan = Math.min(6, rows.length)
+  for (let r = 0; r < maxScan; r++) {
+    const row = rows[r] || []
+    const cols: Record<string, number> = {}
+    const colLabels: Record<string, string> = {}
+    for (let c = 0; c < row.length; c++) {
+      const rawLabel = (row[c] || '').trim()
+      const label = rawLabel.replace(/\s+/g, '').toLowerCase()
+      if (!label) continue
+      if (label.includes('版本') && cols.version === undefined) {
+        cols.version = c
+        colLabels.version = rawLabel
+      } else if ((label.includes('时间') || label.includes('日期')) && cols.releasedAt === undefined) {
+        cols.releasedAt = c
+        colLabels.releasedAt = rawLabel
+      } else if (
+        (label.includes('内容') || label.includes('说明') || label.includes('摘要')) &&
+        cols.summary === undefined
+      ) {
+        cols.summary = c
+        colLabels.summary = rawLabel
+      }
+    }
+    if (cols.version !== undefined || cols.summary !== undefined) {
+      return { headerRow: r, cols, colLabels }
     }
   }
   return null
 }
 
-export async function parseFeedbackExcelBuffer(
-  buffer: Buffer,
-  fileName: string,
-  boardId: number
+function isTableCompletelyEmpty(rows: string[][]): boolean {
+  for (const row of rows) {
+    for (const cell of row) {
+      if (cell && cell.trim()) return false
+    }
+  }
+  return true
+}
+
+export async function analyzeFeedbackSheets(
+  tables: RawSheetTable[],
+  options: {
+    fileName: string
+    boardId?: number | null
+    sourceType?: 'excel' | 'tencent_doc'
+    docTitle?: string
+    docUrl?: string
+    docType?: string
+  }
 ): Promise<FeedbackImportPreviewResponse> {
-  const wb = new ExcelJS.Workbook()
-  await wb.xlsx.load(buffer as unknown as ArrayBuffer)
+  const existingSectionNames = new Set<string>()
+  const existingFingerprints = new Set<string>()
+  const existingVersions = new Set<string>()
 
-  const [existingSections, existingItems, existingReleases] = await Promise.all([
-    prisma.customerFeedbackSection.findMany({
-      where: { boardId },
-      select: { id: true, name: true }
-    }),
-    prisma.customerFeedbackItem.findMany({
-      where: { boardId },
-      select: {
-        content: true,
-        section: { select: { name: true } }
-      }
-    }),
-    prisma.customerRelease.findMany({
-      where: { boardId },
-      select: { version: true }
-    })
-  ])
+  if (options.boardId) {
+    const [existingSections, existingItems, existingReleases] = await Promise.all([
+      prisma.customerFeedbackSection.findMany({
+        where: { boardId: options.boardId },
+        select: { id: true, name: true }
+      }),
+      prisma.customerFeedbackItem.findMany({
+        where: { boardId: options.boardId },
+        select: {
+          content: true,
+          section: { select: { name: true } }
+        }
+      }),
+      prisma.customerRelease.findMany({
+        where: { boardId: options.boardId },
+        select: { version: true }
+      })
+    ])
 
-  const existingSectionNames = new Set(existingSections.map((s) => s.name))
-  const existingFingerprints = new Set(
-    existingItems.map((i) => buildFeedbackContentFingerprint(i.section?.name || '', i.content))
-  )
-  const existingVersions = new Set(existingReleases.map((r) => r.version.trim().toLowerCase()))
+    for (const s of existingSections) existingSectionNames.add(s.name)
+    for (const i of existingItems) {
+      existingFingerprints.add(buildFeedbackContentFingerprint(i.section?.name || '', i.content))
+    }
+    for (const r of existingReleases) existingVersions.add(r.version.trim().toLowerCase())
+  }
 
   const sectionCounts = new Map<string, number>()
   const parsedItems: FeedbackImportPreviewItemDTO[] = []
   const parsedReleases: FeedbackImportPreviewReleaseDTO[] = []
+  const sheetAnalyses: FeedbackImportSheetAnalysisDTO[] = []
   const warnings: string[] = []
   const seenInUpload = new Set<string>()
   const defaultYear = dayjs().year()
 
-  for (const ws of wb.worksheets) {
-    const sheetName = ws.name.trim()
+  for (const table of tables) {
+    const sheetName = table.name.trim()
     if (!sheetName) continue
 
+    if (isTableCompletelyEmpty(table.rows)) {
+      sheetAnalyses.push({
+        sheetName,
+        kind: 'skipped',
+        headerRow: null,
+        itemCount: 0,
+        columns: {},
+        note: '空工作表，已忽略'
+      })
+      continue
+    }
+
     if (isReleaseSheetName(sheetName)) {
-      const relHeader = findReleaseHeaderIndexes(ws)
-      if (!relHeader) continue
-      const mergeLookup = buildMergeLookup(ws)
-      for (let r = relHeader.headerRow + 1; r <= ws.rowCount; r++) {
-        const version = relHeader.cols.version
-          ? getExpandedCellText(ws, mergeLookup, r, relHeader.cols.version)
-          : ''
-        const summary = relHeader.cols.summary
-          ? getExpandedCellText(ws, mergeLookup, r, relHeader.cols.summary)
-          : ''
-        const rawDate = relHeader.cols.releasedAt
-          ? getExpandedCellText(ws, mergeLookup, r, relHeader.cols.releasedAt)
-          : ''
+      const relHeader = findReleaseHeaderIndexes(table.rows)
+      if (!relHeader) {
+        sheetAnalyses.push({
+          sheetName,
+          kind: 'skipped',
+          headerRow: null,
+          itemCount: 0,
+          columns: {},
+          note: '未识别到版本发布表头'
+        })
+        continue
+      }
+
+      let relCount = 0
+      for (let r = relHeader.headerRow + 1; r < table.rows.length; r++) {
+        const row = table.rows[r] || []
+        const version = relHeader.cols.version !== undefined ? (row[relHeader.cols.version] || '').trim() : ''
+        const summary = relHeader.cols.summary !== undefined ? (row[relHeader.cols.summary] || '').trim() : ''
+        const rawDate = relHeader.cols.releasedAt !== undefined ? (row[relHeader.cols.releasedAt] || '').trim() : ''
         if (!version && !summary) continue
         const normalizedVersion = version || `V-${parsedReleases.length + 1}`
         const releasedAt = parseFlexibleDate(rawDate, defaultYear)
         parsedReleases.push({
-          tempKey: `REL::${sheetName}::${r}`,
+          tempKey: `REL::${sheetName}::${r + 1}`,
           version: normalizedVersion,
           releasedAt,
           summary: summary || normalizedVersion,
           isDuplicate: existingVersions.has(normalizedVersion.toLowerCase())
         })
+        relCount++
       }
+
+      sheetAnalyses.push({
+        sheetName,
+        kind: 'release',
+        headerRow: relHeader.headerRow + 1,
+        itemCount: relCount,
+        columns: relHeader.colLabels,
+        note: relCount === 0 ? '暂无发布记录行' : undefined
+      })
       continue
     }
 
-    const fbHeader = findFeedbackHeaderIndexes(ws)
+    const fbHeader = findFeedbackHeaderIndexes(table.rows)
     if (!fbHeader) {
       warnings.push(`跳过工作表「${sheetName}」：未识别到「需求/问题描述」列`)
+      sheetAnalyses.push({
+        sheetName,
+        kind: 'skipped',
+        headerRow: null,
+        itemCount: 0,
+        columns: {},
+        note: '未识别到「需求/问题描述」列'
+      })
       continue
     }
 
-    const mergeLookup = buildMergeLookup(ws)
+    if (fbHeader.inferredContent) {
+      warnings.push(
+        `工作表「${sheetName}」未匹配到标准「需求/问题描述」表头，已智能推断「${fbHeader.colLabels.content}」列为描述内容，请在下方预览确认`
+      )
+    }
+
     let lastModule = ''
     let lastReporter = ''
     let contextYear = defaultYear
     let lastValidDate = dayjs().format('YYYY-MM-DD')
     let countForSheet = 0
 
-    for (let r = fbHeader.headerRow + 1; r <= ws.rowCount; r++) {
-      const content = getExpandedCellText(ws, mergeLookup, r, fbHeader.cols.content)
-      const rawModule = fbHeader.cols.module
-        ? getExpandedCellText(ws, mergeLookup, r, fbHeader.cols.module)
-        : ''
-      const rawReporter = fbHeader.cols.reporter
-        ? getExpandedCellText(ws, mergeLookup, r, fbHeader.cols.reporter)
-        : ''
+    for (let r = fbHeader.headerRow + 1; r < table.rows.length; r++) {
+      const row = table.rows[r] || []
+      const content = (row[fbHeader.cols.content] || '').trim()
+      const rawModule = fbHeader.cols.module !== undefined ? (row[fbHeader.cols.module] || '').trim() : ''
+      const rawReporter = fbHeader.cols.reporter !== undefined ? (row[fbHeader.cols.reporter] || '').trim() : ''
 
       if (!content) {
         if (rawModule) lastModule = rawModule
@@ -348,44 +718,40 @@ export async function parseFeedbackExcelBuffer(
         continue
       }
 
-      // Only carry forward module/reporter if the sheet actually uses merged cells on those columns
-      const hasMerges = mergeLookup.size > 0
       if (rawModule) lastModule = rawModule
       if (rawReporter) lastReporter = rawReporter
 
-      const moduleName = rawModule || (hasMerges ? lastModule : '')
-      const reporterName = rawReporter || (hasMerges ? lastReporter : '')
+      const moduleName = rawModule || (table.hasMerges ? lastModule : '')
+      const reporterName = rawReporter || (table.hasMerges ? lastReporter : '')
 
-      const rawDate = fbHeader.cols.reportedAt
-        ? getExpandedCellText(ws, mergeLookup, r, fbHeader.cols.reportedAt)
-        : ''
+      const rawDate = fbHeader.cols.reportedAt !== undefined ? (row[fbHeader.cols.reportedAt] || '').trim() : ''
       const yearHint = rawDate.match(/(20\d{2})/)
       if (yearHint) contextYear = Number(yearHint[1])
       const reportedAt = parseFlexibleDate(rawDate, contextYear, lastValidDate)
-      if (rawDate) lastValidDate = reportedAt
+      if (rawDate) {
+        lastValidDate = reportedAt
+        const parsedYear = Number(reportedAt.slice(0, 4))
+        if (parsedYear >= 2020 && parsedYear <= 2035) contextYear = parsedYear
+      }
 
-      const rawStatus = fbHeader.cols.status
-        ? getExpandedCellText(ws, mergeLookup, r, fbHeader.cols.status)
-        : ''
-      const rawPriority = fbHeader.cols.priority
-        ? getExpandedCellText(ws, mergeLookup, r, fbHeader.cols.priority)
-        : ''
-      const rawType = fbHeader.cols.type
-        ? getExpandedCellText(ws, mergeLookup, r, fbHeader.cols.type)
-        : ''
-      const customerReply = fbHeader.cols.customerReply
-        ? getExpandedCellText(ws, mergeLookup, r, fbHeader.cols.customerReply) || null
-        : null
-      const internalNote = fbHeader.cols.internalNote
-        ? getExpandedCellText(ws, mergeLookup, r, fbHeader.cols.internalNote) || null
-        : null
+      const rawStatus = fbHeader.cols.status !== undefined ? (row[fbHeader.cols.status] || '').trim() : ''
+      const rawPriority = fbHeader.cols.priority !== undefined ? (row[fbHeader.cols.priority] || '').trim() : ''
+      const rawType = fbHeader.cols.type !== undefined ? (row[fbHeader.cols.type] || '').trim() : ''
+      const plannedReleaseHint =
+        fbHeader.cols.plannedReleaseHint !== undefined
+          ? (row[fbHeader.cols.plannedReleaseHint] || '').trim() || null
+          : null
+      const customerReply =
+        fbHeader.cols.customerReply !== undefined ? (row[fbHeader.cols.customerReply] || '').trim() || null : null
+      const internalNote =
+        fbHeader.cols.internalNote !== undefined ? (row[fbHeader.cols.internalNote] || '').trim() || null : null
 
       const fp = buildFeedbackContentFingerprint(sheetName, content)
       const isDuplicate = existingFingerprints.has(fp) || seenInUpload.has(fp)
       seenInUpload.add(fp)
 
       parsedItems.push({
-        tempKey: `FB::${sheetName}::${r}`,
+        tempKey: `FB::${sheetName}::${r + 1}`,
         sectionName: sheetName,
         moduleName,
         reporterName,
@@ -394,12 +760,22 @@ export async function parseFeedbackExcelBuffer(
         type: normalizeFeedbackType(rawType),
         priority: normalizeFeedbackPriority(rawPriority),
         status: normalizeFeedbackStatus(rawStatus),
+        plannedReleaseHint,
         customerReply,
         internalNote,
         isDuplicate
       })
       countForSheet++
     }
+
+    sheetAnalyses.push({
+      sheetName,
+      kind: 'feedback',
+      headerRow: fbHeader.headerRow + 1,
+      itemCount: countForSheet,
+      columns: fbHeader.colLabels,
+      note: fbHeader.inferredContent ? `已推断「${fbHeader.colLabels.content}」为描述列` : undefined
+    })
 
     if (countForSheet > 0) {
       sectionCounts.set(sheetName, (sectionCounts.get(sheetName) ?? 0) + countForSheet)
@@ -413,7 +789,12 @@ export async function parseFeedbackExcelBuffer(
   }))
 
   return {
-    fileName,
+    fileName: options.fileName,
+    sourceType: options.sourceType ?? 'excel',
+    docTitle: options.docTitle,
+    docUrl: options.docUrl,
+    docType: options.docType,
+    sheetAnalyses,
     sections,
     items: parsedItems,
     releases: parsedReleases,
@@ -426,6 +807,21 @@ export async function parseFeedbackExcelBuffer(
     },
     warnings
   }
+}
+
+export async function parseFeedbackExcelBuffer(
+  buffer: Buffer,
+  fileName: string,
+  boardId: number
+): Promise<FeedbackImportPreviewResponse> {
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(buffer as unknown as ArrayBuffer)
+  const tables = wb.worksheets.map(excelWorksheetToRawTable)
+  return analyzeFeedbackSheets(tables, {
+    fileName,
+    boardId,
+    sourceType: 'excel'
+  })
 }
 
 // ==================== Excel Exporter ====================
