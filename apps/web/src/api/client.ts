@@ -1,0 +1,76 @@
+import axios from 'axios'
+import { ElMessage } from 'element-plus'
+
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    /** 静默错误：抑制全局拦截器自动弹出的 Error Toast（用于后台轮询或已有内联错误态的弹窗） */
+    silentError?: boolean
+  }
+}
+
+export const apiClient = axios.create({
+  baseURL: '/api',
+  timeout: 30000
+})
+
+/**
+ * 路由级请求取消控制器：切换菜单时自动中止上一页面的在途 GET 请求，
+ * 避免慢接口（如云效 OpenAPI / 大列表）占满浏览器同源 HTTP/1.1 并发连接，阻塞新路由 chunk 加载。
+ */
+let routeAbortController = new AbortController()
+
+const GLOBAL_GET_PATHS = new Set([
+  '/auth/me',
+  '/projects',
+  '/projects/modules',
+  '/users',
+  '/sprints',
+  '/assets/summary'
+])
+
+export function abortRouteRequests() {
+  routeAbortController.abort()
+  routeAbortController = new AbortController()
+}
+
+export function isRequestCanceled(error: unknown): boolean {
+  return axios.isCancel(error) || (typeof error === 'object' && error !== null && (error as { code?: string }).code === 'ERR_CANCELED')
+}
+
+apiClient.interceptors.request.use((config) => {
+  const token = localStorage.getItem('pm_token')
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+
+  const method = (config.method || 'get').toLowerCase()
+  const pathname = (config.url || '').split('?')[0]
+  if (method === 'get' && !config.signal && !GLOBAL_GET_PATHS.has(pathname)) {
+    config.signal = routeAbortController.signal
+  }
+
+  return config
+})
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (isRequestCanceled(error)) {
+      return Promise.reject(error)
+    }
+
+    const status = error.response?.status
+    const message = error.response?.data?.message || error.message || '请求失败，请稍后重试'
+
+    if (status === 401 && !window.location.pathname.startsWith('/login')) {
+      localStorage.removeItem('pm_token')
+      localStorage.removeItem('pm_user')
+      ElMessage.warning(message)
+      window.location.href = '/login'
+    } else if (status !== 401 && !error.config?.silentError) {
+      ElMessage.error(message)
+    }
+
+    return Promise.reject(error)
+  }
+)

@@ -1,0 +1,455 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  MEMBER
+}
+
+enum ProjectCategory {
+  PRODUCT
+  CUSTOMER
+}
+
+enum SprintStatus {
+  PLANNED
+  ACTIVE
+  CLOSED
+}
+
+enum WorkItemType {
+  REQ
+  BUG
+  RESEARCH
+  OTHER
+}
+
+enum WorkItemPriority {
+  P0
+  P1
+  P2
+}
+
+enum WorkItemStatus {
+  UNSCHEDULED
+  NOT_STARTED
+  IN_PROGRESS
+  INTEGRATING
+  COMPLETED
+  PENDING_RELEASE
+  RELEASED
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  username     String   @unique @db.VarChar(64)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  realName     String   @map("real_name") @db.VarChar(64)
+  role         UserRole @default(MEMBER)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  assetAuditLogs AssetAuditLog[]
+  ownedItems       WorkItem[]              @relation("WorkItemOwner")
+  createdItems     WorkItem[]              @relation("WorkItemCreator")
+  logs             WorkItemLog[]
+  carryOverRecords SprintCarryOverRecord[]
+  yunxiaoBinding   UserYunxiaoBinding?
+  loginLogs        LoginLog[]
+  operationLogs    OperationLog[]
+
+  @@map("users")
+}
+
+model SystemSetting {
+  key       String   @id @db.VarChar(100)
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
+
+model UserYunxiaoBinding {
+  id              Int       @id @default(autoincrement())
+  userId          Int       @unique @map("user_id")
+  orgId           String    @map("org_id") @db.VarChar(64)
+  orgName         String?   @map("org_name") @db.VarChar(128)
+  yunxiaoUserId   String?   @map("yunxiao_user_id") @db.VarChar(64)
+  yunxiaoUsername String?   @map("yunxiao_username") @db.VarChar(128)
+  yunxiaoName     String?   @map("yunxiao_name") @db.VarChar(128)
+  yunxiaoEmail    String?   @map("yunxiao_email") @db.VarChar(128)
+  tokenEncrypted  String    @map("token_encrypted") @db.Text
+  tokenMask       String    @map("token_mask") @db.VarChar(64)
+  lastVerifiedAt  DateTime? @map("last_verified_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_yunxiao_bindings")
+}
+
+model Project {
+  id              Int             @id @default(autoincrement())
+  name            String          @unique @db.VarChar(100)
+  category        ProjectCategory @default(CUSTOMER)
+  color           String          @default("#2563eb") @db.VarChar(20)
+  sortOrder       Int             @default(0) @map("sort_order")
+  isArchived      Boolean         @default(false) @map("is_archived")
+  dingtalkWebhook String?         @map("dingtalk_webhook") @db.VarChar(512)
+  dingtalkSecret  String?         @map("dingtalk_secret") @db.VarChar(255)
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  assetServers      AssetServer[]
+  assetServices     AssetService[]
+  assetMiniPrograms AssetMiniProgram[]
+  assetDomains      AssetDomain[]
+  workItems         WorkItem[]
+
+  @@map("projects")
+}
+
+model Sprint {
+  id        Int          @id @default(autoincrement())
+  name      String       @unique @db.VarChar(100)
+  startDate DateTime     @map("start_date") @db.Date
+  endDate   DateTime     @map("end_date") @db.Date
+  status    SprintStatus @default(PLANNED)
+  goal      String?      @db.VarChar(500)
+  closedAt  DateTime?    @map("closed_at")
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+
+  workItems       WorkItem[]
+  carriedOutItems SprintCarryOverRecord[] @relation("CarryFromSprint")
+  carriedInItems  SprintCarryOverRecord[] @relation("CarryToSprint")
+
+  @@map("sprints")
+}
+
+model WorkItem {
+  id             Int              @id @default(autoincrement())
+  code           String           @unique @db.VarChar(64)
+  projectId      Int              @map("project_id")
+  moduleName     String           @default("") @map("module_name") @db.VarChar(100)
+  type           WorkItemType     @default(REQ)
+  description    String           @db.Text
+  priority       WorkItemPriority @default(P1)
+  ownerId        Int?             @map("owner_id")
+  sprintId       Int?             @map("sprint_id")
+  status         WorkItemStatus   @default(UNSCHEDULED)
+  carryOverCount Int              @default(0) @map("carry_over_count")
+  remark         String?          @db.Text
+  sortOrder      Int              @default(0) @map("sort_order")
+  releaseVersion String?          @map("release_version") @db.VarChar(64)
+  releasedAt     DateTime?        @map("released_at")
+  createdById    Int?             @map("created_by_id")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  project          Project                 @relation(fields: [projectId], references: [id])
+  owner            User?                   @relation("WorkItemOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  sprint           Sprint?                 @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+  createdBy        User?                   @relation("WorkItemCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  logs             WorkItemLog[]
+  carryOverRecords SprintCarryOverRecord[]
+
+  @@index([projectId])
+  @@index([sprintId])
+  @@index([ownerId])
+  @@index([status])
+  @@index([sortOrder])
+  @@map("work_items")
+}
+
+model WorkItemLog {
+  id         Int      @id @default(autoincrement())
+  workItemId Int      @map("work_item_id")
+  operatorId Int?     @map("operator_id")
+  action     String   @db.VarChar(64)
+  fieldName  String?  @map("field_name") @db.VarChar(64)
+  oldValue   String?  @map("old_value") @db.Text
+  newValue   String?  @map("new_value") @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  workItem WorkItem @relation(fields: [workItemId], references: [id], onDelete: Cascade)
+  operator User?    @relation(fields: [operatorId], references: [id], onDelete: SetNull)
+
+  @@index([workItemId, createdAt])
+  @@map("work_item_logs")
+}
+
+model SprintCarryOverRecord {
+  id            Int            @id @default(autoincrement())
+  workItemId    Int            @map("work_item_id")
+  fromSprintId  Int            @map("from_sprint_id")
+  toSprintId    Int            @map("to_sprint_id")
+  statusAtCarry WorkItemStatus @map("status_at_carry")
+  operatorId    Int?           @map("operator_id")
+  carriedAt     DateTime       @default(now()) @map("carried_at")
+
+  workItem   WorkItem @relation(fields: [workItemId], references: [id], onDelete: Cascade)
+  fromSprint Sprint   @relation("CarryFromSprint", fields: [fromSprintId], references: [id], onDelete: Cascade)
+  toSprint   Sprint   @relation("CarryToSprint", fields: [toSprintId], references: [id], onDelete: Cascade)
+  operator   User?    @relation(fields: [operatorId], references: [id], onDelete: SetNull)
+
+  @@index([fromSprintId])
+  @@index([toSprintId])
+  @@index([workItemId])
+  @@map("sprint_carry_over_records")
+}
+
+enum AssetEnv {
+  PROD
+  STAGING
+  TEST
+  GRAY
+}
+
+enum AssetServerStatus {
+  ACTIVE
+  DEPRECATED
+}
+
+enum AssetPanelType {
+  ONE_PANEL
+  BT
+  NONE
+}
+
+enum AssetAuditTargetType {
+  SERVER
+  SERVICE
+  MINI_PROGRAM
+  CLOUD_ACCOUNT
+  DOMAIN
+  DNS_RECORD
+  LEDGER
+}
+
+enum AssetDomainSource {
+  BOTH
+  ALIDNS_ONLY
+  DOMAIN_ONLY
+  MANUAL
+}
+
+enum AssetDomainSyncStatus {
+  ACTIVE
+  REMOVED
+}
+
+model AssetCloudAccount {
+  id                  Int       @id @default(autoincrement())
+  provider            String    @db.VarChar(32)
+  entityName          String    @map("entity_name") @db.VarChar(128)
+  consoleUrl          String?   @map("console_url") @db.VarChar(512)
+  account             String    @db.VarChar(128)
+  passwordEncrypted   String?   @map("password_encrypted") @db.Text
+  passwordMask        String?   @map("password_mask") @db.VarChar(64)
+  contact             String?   @db.VarChar(128)
+  apiEnabled          Boolean   @default(false) @map("api_enabled")
+  apiAccessKeyIdEnc   String?   @map("api_access_key_id_enc") @db.Text
+  apiAccessKeyIdMask  String?   @map("api_access_key_id_mask") @db.VarChar(64)
+  apiAccessKeySecEnc  String?   @map("api_access_key_sec_enc") @db.Text
+  apiAccessKeySecMask String?   @map("api_access_key_sec_mask") @db.VarChar(64)
+  apiDnsReadOnly      Boolean   @default(false) @map("api_dns_read_only")
+  apiLastSyncAt       DateTime? @map("api_last_sync_at")
+  apiLastSyncStatus   String?   @map("api_last_sync_status") @db.VarChar(32)
+  apiLastSyncError    String?   @map("api_last_sync_error") @db.Text
+  remark              String?   @db.Text
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  servers AssetServer[]
+  domains AssetDomain[]
+
+  @@unique([provider, account])
+  @@index([provider])
+  @@map("asset_cloud_accounts")
+}
+
+model AssetDomain {
+  id               Int                   @id @default(autoincrement())
+  cloudAccountId   Int?                  @map("cloud_account_id")
+  provider         String                @default("阿里云") @db.VarChar(32)
+  domainName       String                @map("domain_name") @db.VarChar(191)
+  punycode         String?               @db.VarChar(191)
+  source           AssetDomainSource     @default(MANUAL)
+  syncStatus       AssetDomainSyncStatus @default(ACTIVE) @map("sync_status")
+  alidnsDomainId   String?               @map("alidns_domain_id") @db.VarChar(64)
+  domainInstanceId String?               @map("domain_instance_id") @db.VarChar(64)
+  dnsServersJson   String?               @map("dns_servers_json") @db.Text
+  recordCount      Int                   @default(0) @map("record_count")
+  versionCode      String?               @map("version_code") @db.VarChar(64)
+  registerAt       DateTime?             @map("register_at") @db.Date
+  expireAt         DateTime?             @map("expire_at") @db.Date
+  domainStatus     String?               @map("domain_status") @db.VarChar(64)
+  isReadOnly       Boolean               @default(false) @map("is_read_only")
+  projectId        Int?                  @map("project_id")
+  remark           String?               @db.Text
+  lastSyncedAt     DateTime?             @map("last_synced_at")
+  createdAt        DateTime              @default(now()) @map("created_at")
+  updatedAt        DateTime              @updatedAt @map("updated_at")
+
+  cloudAccount AssetCloudAccount? @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
+  project      Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@unique([cloudAccountId, domainName])
+  @@index([domainName])
+  @@index([expireAt])
+  @@index([projectId])
+  @@index([syncStatus])
+  @@map("asset_domains")
+}
+
+model AssetServer {
+  id                     Int               @id @default(autoincrement())
+  name                   String            @db.VarChar(100)
+  provider               String            @db.VarChar(32)
+  ip                     String            @unique @db.VarChar(64)
+  env                    AssetEnv          @default(PROD)
+  purpose                String            @default("") @db.VarChar(255)
+  status                 AssetServerStatus @default(ACTIVE)
+  expireAt               DateTime?         @map("expire_at") @db.Date
+  sshPort                Int               @default(22) @map("ssh_port")
+  sshAccount             String?           @map("ssh_account") @db.VarChar(64)
+  sshPasswordEncrypted   String?           @map("ssh_password_encrypted") @db.Text
+  sshPasswordMask        String?           @map("ssh_password_mask") @db.VarChar(64)
+  panelType              AssetPanelType    @default(NONE) @map("panel_type")
+  panelUrl               String?           @map("panel_url") @db.VarChar(512)
+  panelAccount           String?           @map("panel_account") @db.VarChar(64)
+  panelPasswordEncrypted String?           @map("panel_password_encrypted") @db.Text
+  panelPasswordMask      String?           @map("panel_password_mask") @db.VarChar(64)
+  projectId              Int?              @map("project_id")
+  cloudAccountId         Int?              @map("cloud_account_id")
+  remark                 String?           @db.Text
+  createdAt              DateTime          @default(now()) @map("created_at")
+  updatedAt              DateTime          @updatedAt @map("updated_at")
+
+  project      Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  cloudAccount AssetCloudAccount? @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
+  services     AssetService[]
+
+  @@index([env])
+  @@index([status])
+  @@index([expireAt])
+  @@index([projectId])
+  @@index([cloudAccountId])
+  @@map("asset_servers")
+}
+
+model AssetService {
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(128)
+  systemModule String   @default("") @map("system_module") @db.VarChar(128)
+  serverId     Int?     @map("server_id")
+  hostIp       String   @map("host_ip") @db.VarChar(64)
+  port         Int
+  redisHost    String?  @map("redis_host") @db.VarChar(64)
+  redisDb      Int?     @map("redis_db")
+  env          AssetEnv @default(PROD)
+  projectId    Int?     @map("project_id")
+  remark       String?  @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  server  AssetServer? @relation(fields: [serverId], references: [id], onDelete: SetNull)
+  project Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@unique([hostIp, port])
+  @@index([serverId])
+  @@index([redisHost, redisDb])
+  @@index([env])
+  @@index([projectId])
+  @@map("asset_services")
+}
+
+model AssetMiniProgram {
+  id                 Int       @id @default(autoincrement())
+  customerName       String    @map("customer_name") @db.VarChar(128)
+  name               String    @db.VarChar(128)
+  appId              String    @unique @map("app_id") @db.VarChar(64)
+  appSecretEncrypted String?   @map("app_secret_encrypted") @db.Text
+  appSecretMask      String?   @map("app_secret_mask") @db.VarChar(64)
+  adminName          String?   @map("admin_name") @db.VarChar(64)
+  adminContact       String?   @map("admin_contact") @db.VarChar(128)
+  annualReviewDate   DateTime? @map("annual_review_date") @db.Date
+  projectId          Int?      @map("project_id")
+  remark             String?   @db.Text
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([annualReviewDate])
+  @@index([projectId])
+  @@map("asset_mini_programs")
+}
+
+model AssetAuditLog {
+  id          Int                  @id @default(autoincrement())
+  operatorId  Int?                 @map("operator_id")
+  targetType  AssetAuditTargetType @map("target_type")
+  targetId    Int?                 @map("target_id")
+  targetLabel String               @map("target_label") @db.VarChar(191)
+  action      String               @db.VarChar(64)
+  detail      String?              @db.Text
+  createdAt   DateTime             @default(now()) @map("created_at")
+
+  operator User? @relation(fields: [operatorId], references: [id], onDelete: SetNull)
+
+  @@index([targetType, createdAt])
+  @@index([operatorId, createdAt])
+  @@map("asset_audit_logs")
+}
+
+model LoginLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int?     @map("user_id")
+  username   String   @db.VarChar(64)
+  loginType  String   @default("PASSWORD") @map("login_type") @db.VarChar(16)
+  success    Boolean
+  failReason String?  @map("fail_reason") @db.VarChar(32)
+  ip         String?  @db.VarChar(64)
+  userAgent  String?  @map("user_agent") @db.VarChar(512)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@map("login_logs")
+}
+
+model OperationLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int?     @map("user_id")
+  module     String   @db.VarChar(32)
+  action     String   @db.VarChar(64)
+  method     String   @db.VarChar(10)
+  route      String   @db.VarChar(191)
+  targetId   String?  @map("target_id") @db.VarChar(64)
+  summary    String?  @db.Text
+  statusCode Int      @map("status_code")
+  durationMs Int      @map("duration_ms")
+  ip         String?  @db.VarChar(64)
+  userAgent  String?  @map("user_agent") @db.VarChar(512)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([module, createdAt])
+  @@map("operation_logs")
+}

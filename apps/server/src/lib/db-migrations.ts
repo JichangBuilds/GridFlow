@@ -1,0 +1,881 @@
+export interface DdlTableSpec {
+  name: string
+  createSql: string
+  /** Key columns verified on every startup; definitionSql is used for ALTER TABLE ADD COLUMN self-healing */
+  columns: Array<{ name: string; definitionSql: string }>
+}
+
+export interface DdlColumnSpec {
+  table: string
+  column: string
+  definitionSql: string
+}
+
+export interface DdlIndexSpec {
+  table: string
+  indexName: string
+  createSql: string
+}
+
+export interface DdlForeignKeySpec {
+  table: string
+  referencedTable: string
+  constraintName: string
+  addSql: string
+}
+
+export interface DdlColumnModifySpec {
+  table: string
+  column: string
+  /** If information_schema.COLUMNS.COLUMN_TYPE does not include this substring, modifySql will run */
+  requiredTypeToken: string
+  modifySql: string
+}
+
+export interface DdlMigration {
+  id: string
+  description: string
+  tables?: DdlTableSpec[]
+  columns?: DdlColumnSpec[]
+  columnModifications?: DdlColumnModifySpec[]
+  indexes?: DdlIndexSpec[]
+  foreignKeys?: DdlForeignKeySpec[]
+}
+
+export const MIGRATION_TABLE_NAME = '_app_schema_migrations'
+
+export const CREATE_MIGRATION_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS \`_app_schema_migrations\` (
+  \`id\` VARCHAR(100) NOT NULL,
+  \`description\` VARCHAR(255) NOT NULL,
+  \`checksum\` VARCHAR(64) NOT NULL,
+  \`executed_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+`.trim()
+
+/**
+ * 权威版本化 DDL 注册表（与 apps/server/prisma/schema.prisma 保持严格一致）。
+ * 后续若在 schema.prisma 中新增表、字段、索引或外键，只需在数组末尾追加新迁移项，
+ * 服务端启动时会自动检测库表完整性并幂等补齐缺失结构。
+ */
+export const DDL_MIGRATIONS: DdlMigration[] = [
+  {
+    id: '20261207_001_core_tables',
+    description: '初始化核心项目管理表（用户、项目、迭代、需求、操作日志、结转记录）',
+    tables: [
+      {
+        name: 'users',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`users\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`username\` VARCHAR(64) NOT NULL,
+  \`password_hash\` VARCHAR(255) NOT NULL,
+  \`real_name\` VARCHAR(64) NOT NULL,
+  \`role\` ENUM('ADMIN', 'MEMBER') NOT NULL DEFAULT 'MEMBER',
+  \`is_active\` BOOLEAN NOT NULL DEFAULT true,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  UNIQUE INDEX \`users_username_key\`(\`username\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'username', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'password_hash', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'real_name', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'role', definitionSql: "ENUM('ADMIN', 'MEMBER') NOT NULL DEFAULT 'MEMBER'" },
+          { name: 'is_active', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'projects',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`projects\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`category\` ENUM('PRODUCT', 'CUSTOMER') NOT NULL DEFAULT 'CUSTOMER',
+  \`color\` VARCHAR(20) NOT NULL DEFAULT '#2563eb',
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`is_archived\` BOOLEAN NOT NULL DEFAULT false,
+  \`dingtalk_webhook\` VARCHAR(512) NULL,
+  \`dingtalk_secret\` VARCHAR(255) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  UNIQUE INDEX \`projects_name_key\`(\`name\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'category', definitionSql: "ENUM('PRODUCT', 'CUSTOMER') NOT NULL DEFAULT 'CUSTOMER'" },
+          { name: 'color', definitionSql: "VARCHAR(20) NOT NULL DEFAULT '#2563eb'" },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'is_archived', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'dingtalk_webhook', definitionSql: 'VARCHAR(512) NULL' },
+          { name: 'dingtalk_secret', definitionSql: 'VARCHAR(255) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'sprints',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`sprints\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`start_date\` DATE NOT NULL,
+  \`end_date\` DATE NOT NULL,
+  \`status\` ENUM('PLANNED', 'ACTIVE', 'CLOSED') NOT NULL DEFAULT 'PLANNED',
+  \`goal\` VARCHAR(500) NULL,
+  \`closed_at\` DATETIME(3) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  UNIQUE INDEX \`sprints_name_key\`(\`name\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'start_date', definitionSql: "DATE NOT NULL DEFAULT '2026-01-01'" },
+          { name: 'end_date', definitionSql: "DATE NOT NULL DEFAULT '2026-01-14'" },
+          { name: 'status', definitionSql: "ENUM('PLANNED', 'ACTIVE', 'CLOSED') NOT NULL DEFAULT 'PLANNED'" },
+          { name: 'goal', definitionSql: 'VARCHAR(500) NULL' },
+          { name: 'closed_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'work_items',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`work_items\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`code\` VARCHAR(64) NOT NULL,
+  \`project_id\` INTEGER NOT NULL,
+  \`module_name\` VARCHAR(100) NOT NULL DEFAULT '',
+  \`type\` ENUM('REQ', 'BUG', 'RESEARCH', 'OTHER') NOT NULL DEFAULT 'REQ',
+  \`description\` TEXT NOT NULL,
+  \`priority\` ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1',
+  \`owner_id\` INTEGER NULL,
+  \`sprint_id\` INTEGER NULL,
+  \`status\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'UNSCHEDULED',
+  \`carry_over_count\` INTEGER NOT NULL DEFAULT 0,
+  \`remark\` TEXT NULL,
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`release_version\` VARCHAR(64) NULL,
+  \`released_at\` DATETIME(3) NULL,
+  \`created_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  UNIQUE INDEX \`work_items_code_key\`(\`code\`),
+  INDEX \`work_items_project_id_idx\`(\`project_id\`),
+  INDEX \`work_items_sprint_id_idx\`(\`sprint_id\`),
+  INDEX \`work_items_owner_id_idx\`(\`owner_id\`),
+  INDEX \`work_items_status_idx\`(\`status\`),
+  INDEX \`work_items_sort_order_idx\`(\`sort_order\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'code', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'project_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'module_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'type', definitionSql: "ENUM('REQ', 'BUG', 'RESEARCH', 'OTHER') NOT NULL DEFAULT 'REQ'" },
+          { name: 'description', definitionSql: 'TEXT NOT NULL' },
+          { name: 'priority', definitionSql: "ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1'" },
+          { name: 'owner_id', definitionSql: 'INTEGER NULL' },
+          { name: 'sprint_id', definitionSql: 'INTEGER NULL' },
+          {
+            name: 'status',
+            definitionSql:
+              "ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'UNSCHEDULED'"
+          },
+          { name: 'carry_over_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'release_version', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'released_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'work_item_logs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`work_item_logs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`work_item_id\` INTEGER NOT NULL,
+  \`operator_id\` INTEGER NULL,
+  \`action\` VARCHAR(64) NOT NULL,
+  \`field_name\` VARCHAR(64) NULL,
+  \`old_value\` TEXT NULL,
+  \`new_value\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`work_item_logs_work_item_id_created_at_idx\`(\`work_item_id\`, \`created_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'work_item_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'operator_id', definitionSql: 'INTEGER NULL' },
+          { name: 'action', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'field_name', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'old_value', definitionSql: 'TEXT NULL' },
+          { name: 'new_value', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'sprint_carry_over_records',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`sprint_carry_over_records\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`work_item_id\` INTEGER NOT NULL,
+  \`from_sprint_id\` INTEGER NOT NULL,
+  \`to_sprint_id\` INTEGER NOT NULL,
+  \`status_at_carry\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL,
+  \`operator_id\` INTEGER NULL,
+  \`carried_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`sprint_carry_over_records_from_sprint_id_idx\`(\`from_sprint_id\`),
+  INDEX \`sprint_carry_over_records_to_sprint_id_idx\`(\`to_sprint_id\`),
+  INDEX \`sprint_carry_over_records_work_item_id_idx\`(\`work_item_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'work_item_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'from_sprint_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'to_sprint_id', definitionSql: 'INTEGER NOT NULL' },
+          {
+            name: 'status_at_carry',
+            definitionSql:
+              "ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'NOT_STARTED'"
+          },
+          { name: 'operator_id', definitionSql: 'INTEGER NULL' },
+          { name: 'carried_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'work_items',
+        referencedTable: 'projects',
+        constraintName: 'work_items_project_id_fkey',
+        addSql:
+          'ALTER TABLE `work_items` ADD CONSTRAINT `work_items_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE'
+      },
+      {
+        table: 'work_items',
+        referencedTable: 'users',
+        constraintName: 'work_items_owner_id_fkey',
+        addSql:
+          'ALTER TABLE `work_items` ADD CONSTRAINT `work_items_owner_id_fkey` FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'work_items',
+        referencedTable: 'sprints',
+        constraintName: 'work_items_sprint_id_fkey',
+        addSql:
+          'ALTER TABLE `work_items` ADD CONSTRAINT `work_items_sprint_id_fkey` FOREIGN KEY (`sprint_id`) REFERENCES `sprints`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'work_items',
+        referencedTable: 'users',
+        constraintName: 'work_items_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `work_items` ADD CONSTRAINT `work_items_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'work_item_logs',
+        referencedTable: 'work_items',
+        constraintName: 'work_item_logs_work_item_id_fkey',
+        addSql:
+          'ALTER TABLE `work_item_logs` ADD CONSTRAINT `work_item_logs_work_item_id_fkey` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'work_item_logs',
+        referencedTable: 'users',
+        constraintName: 'work_item_logs_operator_id_fkey',
+        addSql:
+          'ALTER TABLE `work_item_logs` ADD CONSTRAINT `work_item_logs_operator_id_fkey` FOREIGN KEY (`operator_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'sprint_carry_over_records',
+        referencedTable: 'work_items',
+        constraintName: 'sprint_carry_over_records_work_item_id_fkey',
+        addSql:
+          'ALTER TABLE `sprint_carry_over_records` ADD CONSTRAINT `sprint_carry_over_records_work_item_id_fkey` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'sprint_carry_over_records',
+        referencedTable: 'sprints',
+        constraintName: 'sprint_carry_over_records_from_sprint_id_fkey',
+        addSql:
+          'ALTER TABLE `sprint_carry_over_records` ADD CONSTRAINT `sprint_carry_over_records_from_sprint_id_fkey` FOREIGN KEY (`from_sprint_id`) REFERENCES `sprints`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'sprint_carry_over_records',
+        referencedTable: 'sprints',
+        constraintName: 'sprint_carry_over_records_to_sprint_id_fkey',
+        addSql:
+          'ALTER TABLE `sprint_carry_over_records` ADD CONSTRAINT `sprint_carry_over_records_to_sprint_id_fkey` FOREIGN KEY (`to_sprint_id`) REFERENCES `sprints`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'sprint_carry_over_records',
+        referencedTable: 'users',
+        constraintName: 'sprint_carry_over_records_operator_id_fkey',
+        addSql:
+          'ALTER TABLE `sprint_carry_over_records` ADD CONSTRAINT `sprint_carry_over_records_operator_id_fkey` FOREIGN KEY (`operator_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261207_002_yunxiao_tables',
+    description: '初始化系统配置与阿里云效账号绑定表',
+    tables: [
+      {
+        name: 'system_settings',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`system_settings\` (
+  \`key\` VARCHAR(100) NOT NULL,
+  \`value\` TEXT NOT NULL,
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  PRIMARY KEY (\`key\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'key', definitionSql: 'VARCHAR(100) NOT NULL' },
+          { name: 'value', definitionSql: 'TEXT NOT NULL' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'user_yunxiao_bindings',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`user_yunxiao_bindings\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`user_id\` INTEGER NOT NULL,
+  \`org_id\` VARCHAR(64) NOT NULL,
+  \`org_name\` VARCHAR(128) NULL,
+  \`yunxiao_user_id\` VARCHAR(64) NULL,
+  \`yunxiao_username\` VARCHAR(128) NULL,
+  \`yunxiao_name\` VARCHAR(128) NULL,
+  \`yunxiao_email\` VARCHAR(128) NULL,
+  \`token_encrypted\` TEXT NOT NULL,
+  \`token_mask\` VARCHAR(64) NOT NULL,
+  \`last_verified_at\` DATETIME(3) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  UNIQUE INDEX \`user_yunxiao_bindings_user_id_key\`(\`user_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'user_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'org_id', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'org_name', definitionSql: 'VARCHAR(128) NULL' },
+          { name: 'yunxiao_user_id', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'yunxiao_username', definitionSql: 'VARCHAR(128) NULL' },
+          { name: 'yunxiao_name', definitionSql: 'VARCHAR(128) NULL' },
+          { name: 'yunxiao_email', definitionSql: 'VARCHAR(128) NULL' },
+          { name: 'token_encrypted', definitionSql: 'TEXT NOT NULL' },
+          { name: 'token_mask', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'last_verified_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'user_yunxiao_bindings',
+        referencedTable: 'users',
+        constraintName: 'user_yunxiao_bindings_user_id_fkey',
+        addSql:
+          'ALTER TABLE `user_yunxiao_bindings` ADD CONSTRAINT `user_yunxiao_bindings_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261208_003_asset_ledger_tables',
+    description: '新增资源台账模块 5 张表（云账号、服务器与面板、服务与端口、微信小程序、资产审计日志）',
+    tables: [
+      {
+        name: 'asset_cloud_accounts',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_cloud_accounts\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`provider\` VARCHAR(32) NOT NULL,
+  \`entity_name\` VARCHAR(128) NOT NULL,
+  \`console_url\` VARCHAR(512) NULL,
+  \`account\` VARCHAR(128) NOT NULL,
+  \`password_encrypted\` TEXT NULL,
+  \`password_mask\` VARCHAR(64) NULL,
+  \`contact\` VARCHAR(128) NULL,
+  \`remark\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  INDEX \`asset_cloud_accounts_provider_idx\`(\`provider\`),
+  UNIQUE INDEX \`asset_cloud_accounts_provider_account_key\`(\`provider\`, \`account\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'provider', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'entity_name', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'console_url', definitionSql: 'VARCHAR(512) NULL' },
+          { name: 'account', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'password_encrypted', definitionSql: 'TEXT NULL' },
+          { name: 'password_mask', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'contact', definitionSql: 'VARCHAR(128) NULL' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'asset_servers',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_servers\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`provider\` VARCHAR(32) NOT NULL,
+  \`ip\` VARCHAR(64) NOT NULL,
+  \`env\` ENUM('PROD', 'STAGING', 'TEST', 'GRAY') NOT NULL DEFAULT 'PROD',
+  \`purpose\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`status\` ENUM('ACTIVE', 'DEPRECATED') NOT NULL DEFAULT 'ACTIVE',
+  \`expire_at\` DATE NULL,
+  \`ssh_port\` INTEGER NOT NULL DEFAULT 22,
+  \`ssh_account\` VARCHAR(64) NULL,
+  \`ssh_password_encrypted\` TEXT NULL,
+  \`ssh_password_mask\` VARCHAR(64) NULL,
+  \`panel_type\` ENUM('ONE_PANEL', 'BT', 'NONE') NOT NULL DEFAULT 'NONE',
+  \`panel_url\` VARCHAR(512) NULL,
+  \`panel_account\` VARCHAR(64) NULL,
+  \`panel_password_encrypted\` TEXT NULL,
+  \`panel_password_mask\` VARCHAR(64) NULL,
+  \`project_id\` INTEGER NULL,
+  \`cloud_account_id\` INTEGER NULL,
+  \`remark\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  UNIQUE INDEX \`asset_servers_ip_key\`(\`ip\`),
+  INDEX \`asset_servers_env_idx\`(\`env\`),
+  INDEX \`asset_servers_status_idx\`(\`status\`),
+  INDEX \`asset_servers_expire_at_idx\`(\`expire_at\`),
+  INDEX \`asset_servers_project_id_idx\`(\`project_id\`),
+  INDEX \`asset_servers_cloud_account_id_idx\`(\`cloud_account_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'provider', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'ip', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'env', definitionSql: "ENUM('PROD', 'STAGING', 'TEST', 'GRAY') NOT NULL DEFAULT 'PROD'" },
+          { name: 'purpose', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'status', definitionSql: "ENUM('ACTIVE', 'DEPRECATED') NOT NULL DEFAULT 'ACTIVE'" },
+          { name: 'expire_at', definitionSql: 'DATE NULL' },
+          { name: 'ssh_port', definitionSql: 'INTEGER NOT NULL DEFAULT 22' },
+          { name: 'ssh_account', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'ssh_password_encrypted', definitionSql: 'TEXT NULL' },
+          { name: 'ssh_password_mask', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'panel_type', definitionSql: "ENUM('ONE_PANEL', 'BT', 'NONE') NOT NULL DEFAULT 'NONE'" },
+          { name: 'panel_url', definitionSql: 'VARCHAR(512) NULL' },
+          { name: 'panel_account', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'panel_password_encrypted', definitionSql: 'TEXT NULL' },
+          { name: 'panel_password_mask', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'cloud_account_id', definitionSql: 'INTEGER NULL' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'asset_services',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_services\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(128) NOT NULL,
+  \`system_module\` VARCHAR(128) NOT NULL DEFAULT '',
+  \`server_id\` INTEGER NULL,
+  \`host_ip\` VARCHAR(64) NOT NULL,
+  \`port\` INTEGER NOT NULL,
+  \`redis_host\` VARCHAR(64) NULL,
+  \`redis_db\` INTEGER NULL,
+  \`env\` ENUM('PROD', 'STAGING', 'TEST', 'GRAY') NOT NULL DEFAULT 'PROD',
+  \`project_id\` INTEGER NULL,
+  \`remark\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  INDEX \`asset_services_server_id_idx\`(\`server_id\`),
+  INDEX \`asset_services_redis_host_redis_db_idx\`(\`redis_host\`, \`redis_db\`),
+  INDEX \`asset_services_env_idx\`(\`env\`),
+  INDEX \`asset_services_project_id_idx\`(\`project_id\`),
+  UNIQUE INDEX \`asset_services_host_ip_port_key\`(\`host_ip\`, \`port\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'system_module', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'server_id', definitionSql: 'INTEGER NULL' },
+          { name: 'host_ip', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'port', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'redis_host', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'redis_db', definitionSql: 'INTEGER NULL' },
+          { name: 'env', definitionSql: "ENUM('PROD', 'STAGING', 'TEST', 'GRAY') NOT NULL DEFAULT 'PROD'" },
+          { name: 'project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'asset_mini_programs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_mini_programs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`customer_name\` VARCHAR(128) NOT NULL,
+  \`name\` VARCHAR(128) NOT NULL,
+  \`app_id\` VARCHAR(64) NOT NULL,
+  \`app_secret_encrypted\` TEXT NULL,
+  \`app_secret_mask\` VARCHAR(64) NULL,
+  \`admin_name\` VARCHAR(64) NULL,
+  \`admin_contact\` VARCHAR(128) NULL,
+  \`annual_review_date\` DATE NULL,
+  \`project_id\` INTEGER NULL,
+  \`remark\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  UNIQUE INDEX \`asset_mini_programs_app_id_key\`(\`app_id\`),
+  INDEX \`asset_mini_programs_annual_review_date_idx\`(\`annual_review_date\`),
+  INDEX \`asset_mini_programs_project_id_idx\`(\`project_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'customer_name', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'name', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'app_id', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'app_secret_encrypted', definitionSql: 'TEXT NULL' },
+          { name: 'app_secret_mask', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'admin_name', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'admin_contact', definitionSql: 'VARCHAR(128) NULL' },
+          { name: 'annual_review_date', definitionSql: 'DATE NULL' },
+          { name: 'project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'asset_audit_logs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_audit_logs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`operator_id\` INTEGER NULL,
+  \`target_type\` ENUM('SERVER', 'SERVICE', 'MINI_PROGRAM', 'CLOUD_ACCOUNT', 'LEDGER') NOT NULL,
+  \`target_id\` INTEGER NULL,
+  \`target_label\` VARCHAR(191) NOT NULL,
+  \`action\` VARCHAR(64) NOT NULL,
+  \`detail\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`asset_audit_logs_target_type_created_at_idx\`(\`target_type\`, \`created_at\`),
+  INDEX \`asset_audit_logs_operator_id_created_at_idx\`(\`operator_id\`, \`created_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'operator_id', definitionSql: 'INTEGER NULL' },
+          {
+            name: 'target_type',
+            definitionSql:
+              "ENUM('SERVER', 'SERVICE', 'MINI_PROGRAM', 'CLOUD_ACCOUNT', 'LEDGER') NOT NULL DEFAULT 'LEDGER'"
+          },
+          { name: 'target_id', definitionSql: 'INTEGER NULL' },
+          { name: 'target_label', definitionSql: "VARCHAR(191) NOT NULL DEFAULT ''" },
+          { name: 'action', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'detail', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'asset_servers',
+        referencedTable: 'projects',
+        constraintName: 'asset_servers_project_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_servers` ADD CONSTRAINT `asset_servers_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_servers',
+        referencedTable: 'asset_cloud_accounts',
+        constraintName: 'asset_servers_cloud_account_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_servers` ADD CONSTRAINT `asset_servers_cloud_account_id_fkey` FOREIGN KEY (`cloud_account_id`) REFERENCES `asset_cloud_accounts`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_services',
+        referencedTable: 'asset_servers',
+        constraintName: 'asset_services_server_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_services` ADD CONSTRAINT `asset_services_server_id_fkey` FOREIGN KEY (`server_id`) REFERENCES `asset_servers`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_services',
+        referencedTable: 'projects',
+        constraintName: 'asset_services_project_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_services` ADD CONSTRAINT `asset_services_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_mini_programs',
+        referencedTable: 'projects',
+        constraintName: 'asset_mini_programs_project_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_mini_programs` ADD CONSTRAINT `asset_mini_programs_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_audit_logs',
+        referencedTable: 'users',
+        constraintName: 'asset_audit_logs_operator_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_audit_logs` ADD CONSTRAINT `asset_audit_logs_operator_id_fkey` FOREIGN KEY (`operator_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261208_004_aliyun_domain_dns',
+    description: '新增多主体阿里云域名台账表、云账号 OpenAPI 凭据字段及审计枚举扩展',
+    tables: [
+      {
+        name: 'asset_domains',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_domains\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`cloud_account_id\` INTEGER NULL,
+  \`provider\` VARCHAR(32) NOT NULL DEFAULT '阿里云',
+  \`domain_name\` VARCHAR(191) NOT NULL,
+  \`punycode\` VARCHAR(191) NULL,
+  \`source\` ENUM('BOTH', 'ALIDNS_ONLY', 'DOMAIN_ONLY', 'MANUAL') NOT NULL DEFAULT 'MANUAL',
+  \`sync_status\` ENUM('ACTIVE', 'REMOVED') NOT NULL DEFAULT 'ACTIVE',
+  \`alidns_domain_id\` VARCHAR(64) NULL,
+  \`domain_instance_id\` VARCHAR(64) NULL,
+  \`dns_servers_json\` TEXT NULL,
+  \`record_count\` INTEGER NOT NULL DEFAULT 0,
+  \`version_code\` VARCHAR(64) NULL,
+  \`register_at\` DATE NULL,
+  \`expire_at\` DATE NULL,
+  \`domain_status\` VARCHAR(64) NULL,
+  \`is_read_only\` BOOLEAN NOT NULL DEFAULT false,
+  \`project_id\` INTEGER NULL,
+  \`remark\` TEXT NULL,
+  \`last_synced_at\` DATETIME(3) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  INDEX \`asset_domains_domain_name_idx\`(\`domain_name\`),
+  INDEX \`asset_domains_expire_at_idx\`(\`expire_at\`),
+  INDEX \`asset_domains_project_id_idx\`(\`project_id\`),
+  INDEX \`asset_domains_sync_status_idx\`(\`sync_status\`),
+  UNIQUE INDEX \`asset_domains_cloud_account_id_domain_name_key\`(\`cloud_account_id\`, \`domain_name\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'cloud_account_id', definitionSql: 'INTEGER NULL' },
+          { name: 'provider', definitionSql: "VARCHAR(32) NOT NULL DEFAULT '阿里云'" },
+          { name: 'domain_name', definitionSql: "VARCHAR(191) NOT NULL DEFAULT ''" },
+          { name: 'punycode', definitionSql: 'VARCHAR(191) NULL' },
+          { name: 'source', definitionSql: "ENUM('BOTH', 'ALIDNS_ONLY', 'DOMAIN_ONLY', 'MANUAL') NOT NULL DEFAULT 'MANUAL'" },
+          { name: 'sync_status', definitionSql: "ENUM('ACTIVE', 'REMOVED') NOT NULL DEFAULT 'ACTIVE'" },
+          { name: 'alidns_domain_id', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'domain_instance_id', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'dns_servers_json', definitionSql: 'TEXT NULL' },
+          { name: 'record_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'version_code', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'register_at', definitionSql: 'DATE NULL' },
+          { name: 'expire_at', definitionSql: 'DATE NULL' },
+          { name: 'domain_status', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'is_read_only', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'last_synced_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    columns: [
+      { table: 'asset_cloud_accounts', column: 'api_enabled', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+      { table: 'asset_cloud_accounts', column: 'api_access_key_id_enc', definitionSql: 'TEXT NULL' },
+      { table: 'asset_cloud_accounts', column: 'api_access_key_id_mask', definitionSql: 'VARCHAR(64) NULL' },
+      { table: 'asset_cloud_accounts', column: 'api_access_key_sec_enc', definitionSql: 'TEXT NULL' },
+      { table: 'asset_cloud_accounts', column: 'api_access_key_sec_mask', definitionSql: 'VARCHAR(64) NULL' },
+      { table: 'asset_cloud_accounts', column: 'api_dns_read_only', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+      { table: 'asset_cloud_accounts', column: 'api_last_sync_at', definitionSql: 'DATETIME(3) NULL' },
+      { table: 'asset_cloud_accounts', column: 'api_last_sync_status', definitionSql: 'VARCHAR(32) NULL' },
+      { table: 'asset_cloud_accounts', column: 'api_last_sync_error', definitionSql: 'TEXT NULL' }
+    ],
+    columnModifications: [
+      {
+        table: 'asset_audit_logs',
+        column: 'target_type',
+        requiredTypeToken: "'DNS_RECORD'",
+        modifySql:
+          "ALTER TABLE `asset_audit_logs` MODIFY COLUMN `target_type` ENUM('SERVER', 'SERVICE', 'MINI_PROGRAM', 'CLOUD_ACCOUNT', 'DOMAIN', 'DNS_RECORD', 'LEDGER') NOT NULL"
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'asset_domains',
+        referencedTable: 'asset_cloud_accounts',
+        constraintName: 'asset_domains_cloud_account_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_domains` ADD CONSTRAINT `asset_domains_cloud_account_id_fkey` FOREIGN KEY (`cloud_account_id`) REFERENCES `asset_cloud_accounts`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_domains',
+        referencedTable: 'projects',
+        constraintName: 'asset_domains_project_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_domains` ADD CONSTRAINT `asset_domains_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261208_006_login_operation_logs',
+    description: '新增登录日志与操作日志表（系统管理 · 登录日志）',
+    tables: [
+      {
+        name: 'login_logs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`login_logs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`user_id\` INTEGER NULL,
+  \`username\` VARCHAR(64) NOT NULL,
+  \`success\` BOOLEAN NOT NULL,
+  \`fail_reason\` VARCHAR(32) NULL,
+  \`ip\` VARCHAR(64) NULL,
+  \`user_agent\` VARCHAR(512) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`login_logs_created_at_idx\`(\`created_at\`),
+  INDEX \`login_logs_user_id_created_at_idx\`(\`user_id\`, \`created_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'user_id', definitionSql: 'INTEGER NULL' },
+          { name: 'username', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'success', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'fail_reason', definitionSql: 'VARCHAR(32) NULL' },
+          { name: 'ip', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'user_agent', definitionSql: 'VARCHAR(512) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'operation_logs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`operation_logs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`user_id\` INTEGER NULL,
+  \`module\` VARCHAR(32) NOT NULL,
+  \`action\` VARCHAR(64) NOT NULL,
+  \`method\` VARCHAR(10) NOT NULL,
+  \`route\` VARCHAR(191) NOT NULL,
+  \`target_id\` VARCHAR(64) NULL,
+  \`summary\` TEXT NULL,
+  \`status_code\` INTEGER NOT NULL,
+  \`duration_ms\` INTEGER NOT NULL,
+  \`ip\` VARCHAR(64) NULL,
+  \`user_agent\` VARCHAR(512) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`operation_logs_created_at_idx\`(\`created_at\`),
+  INDEX \`operation_logs_user_id_created_at_idx\`(\`user_id\`, \`created_at\`),
+  INDEX \`operation_logs_module_created_at_idx\`(\`module\`, \`created_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'user_id', definitionSql: 'INTEGER NULL' },
+          { name: 'module', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'action', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'method', definitionSql: "VARCHAR(10) NOT NULL DEFAULT ''" },
+          { name: 'route', definitionSql: "VARCHAR(191) NOT NULL DEFAULT ''" },
+          { name: 'target_id', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'summary', definitionSql: 'TEXT NULL' },
+          { name: 'status_code', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'duration_ms', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'ip', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'user_agent', definitionSql: 'VARCHAR(512) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'login_logs',
+        referencedTable: 'users',
+        constraintName: 'login_logs_user_id_fkey',
+        addSql:
+          'ALTER TABLE `login_logs` ADD CONSTRAINT `login_logs_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'operation_logs',
+        referencedTable: 'users',
+        constraintName: 'operation_logs_user_id_fkey',
+        addSql:
+          'ALTER TABLE `operation_logs` ADD CONSTRAINT `operation_logs_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261209_007_login_log_type',
+    description: '登录日志表新增登录方式字段（区分密码登录与会话续登）',
+    columns: [
+      {
+        table: 'login_logs',
+        column: 'login_type',
+        definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'PASSWORD'"
+      }
+    ]
+  }
+]

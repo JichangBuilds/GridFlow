@@ -1,0 +1,27 @@
+services:
+  proj-manager:
+    build:
+      context: .
+      dockerfile: ${DOCKERFILE:-Dockerfile}
+      network: host
+      args:
+        ALPINE_MIRROR: ${ALPINE_MIRROR:-https://mirrors.aliyun.com/alpine}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+    image: proj-manager:latest
+    container_name: proj-manager
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3001}:3001"
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      HOST: 0.0.0.0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"

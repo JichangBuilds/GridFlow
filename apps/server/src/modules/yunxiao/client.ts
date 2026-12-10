@@ -1,0 +1,1602 @@
+import type {
+  YunxiaoBranchDTO,
+  YunxiaoChangeRequestDTO,
+  YunxiaoCodeGroupDTO,
+  YunxiaoCommitDTO,
+  YunxiaoOrganizationDTO,
+  YunxiaoPipelineDetailDTO,
+  YunxiaoPipelineDTO,
+  YunxiaoPipelineGlobalParamDTO,
+  YunxiaoPipelineGroupDTO,
+  YunxiaoPipelineJobDTO,
+  YunxiaoPipelineJobLogDTO,
+  YunxiaoPipelineJobStepDTO,
+  YunxiaoPipelineRunDetailDTO,
+  YunxiaoPipelineRunSummaryDTO,
+  YunxiaoPipelineSourceDTO,
+  YunxiaoPipelineStageDTO,
+  YunxiaoRepoDTO,
+  YunxiaoUserProfileDTO,
+  YunxiaoVMDeployMachineDTO,
+  YunxiaoVMDeploySummaryDTO
+} from '@proj-manager/shared'
+
+export class YunxiaoApiError extends Error {
+  statusCode: number
+  code: string
+  upstreamStatus?: number
+
+  constructor(statusCode: number, message: string, code = 'YUNXIAO_API_ERROR', upstreamStatus?: number) {
+    super(message)
+    this.name = 'YunxiaoApiError'
+    this.statusCode = statusCode
+    this.code = code
+    this.upstreamStatus = upstreamStatus
+  }
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  query?: Record<string, string | number | boolean | undefined | null>
+  body?: unknown
+  timeoutMs?: number
+}
+
+interface RawResponse<T> {
+  data: T
+  headers: Headers
+}
+
+function normalizeBaseUrl(apiBaseUrl: string): string {
+  const trimmed = (apiBaseUrl || 'https://openapi-rdc.aliyuncs.com').trim()
+  return trimmed.replace(/\/+$/, '')
+}
+
+function isCentralDomain(apiBaseUrl: string): boolean {
+  const normalized = normalizeBaseUrl(apiBaseUrl)
+  return normalized.includes('openapi-rdc.aliyuncs.com')
+}
+
+function buildOrgPrefix(apiBaseUrl: string, product: 'codeup' | 'flow', orgId: string): string {
+  if (orgId && isCentralDomain(apiBaseUrl)) {
+    return `/oapi/v1/${product}/organizations/${encodeURIComponent(orgId)}`
+  }
+  return `/oapi/v1/${product}`
+}
+
+async function yunxiaoRequest<T>(
+  apiBaseUrl: string,
+  token: string,
+  pathname: string,
+  options: RequestOptions = {}
+): Promise<RawResponse<T>> {
+  const base = normalizeBaseUrl(apiBaseUrl)
+  const url = new URL(`${base}${pathname}`)
+
+  if (options.query) {
+    for (const [key, val] of Object.entries(options.query)) {
+      if (val !== undefined && val !== null && val !== '') {
+        url.searchParams.set(key, String(val))
+      }
+    }
+  }
+
+  let response: Response
+  try {
+    response = await fetch(url.toString(), {
+      method: options.method || 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-yunxiao-token': token.trim()
+      },
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(options.timeoutMs ?? 15000)
+    })
+  } catch (err) {
+    const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+    throw new YunxiaoApiError(
+      502,
+      isTimeout ? '连接阿里云效 OpenAPI 超时，请稍后重试' : '无法连接到阿里云效 OpenAPI，请检查网络或接入点域名',
+      'YUNXIAO_NETWORK_ERROR'
+    )
+  }
+
+  const rawText = await response.text()
+  let parsed: unknown = null
+  if (rawText) {
+    try {
+      parsed = JSON.parse(rawText)
+    } catch {
+      parsed = rawText
+    }
+  }
+
+  if (!response.ok) {
+    const errObj = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>
+    const upstreamMsg =
+      asString(errObj.errorMessage) ||
+      asString(errObj.message) ||
+      asString(errObj.error_description) ||
+      asString(errObj.error) ||
+      (typeof parsed === 'string' && parsed.trim().slice(0, 200)) ||
+      ''
+
+    // IMPORTANT: Never return HTTP 401 to our frontend, otherwise the axios interceptor logs the user out of ProjManager!
+    if (response.status === 401) {
+      throw new YunxiaoApiError(
+        422,
+        `云效令牌鉴权失败，请检查 PAT 是否有效或已过期${upstreamMsg ? `（${upstreamMsg}）` : ''}`,
+        'YUNXIAO_AUTH_FAILED',
+        response.status
+      )
+    }
+    if (response.status === 403) {
+      throw new YunxiaoApiError(
+        422,
+        `云效令牌缺少当前接口权限，请在云效个人设置中为 PAT 勾选对应只读/读写权限${upstreamMsg ? `（${upstreamMsg}）` : ''}`,
+        'YUNXIAO_FORBIDDEN',
+        response.status
+      )
+    }
+    if (response.status === 404) {
+      throw new YunxiaoApiError(
+        404,
+        `云效资源不存在或组织 ID 无效${upstreamMsg ? `（${upstreamMsg}）` : ''}`,
+        'YUNXIAO_NOT_FOUND',
+        response.status
+      )
+    }
+    if (response.status === 429) {
+      throw new YunxiaoApiError(429, '云效 OpenAPI 调用过于频繁，请稍后再试', 'YUNXIAO_RATE_LIMITED', response.status)
+    }
+
+    throw new YunxiaoApiError(
+      502,
+      `云效接口返回异常（HTTP ${response.status}）${upstreamMsg ? `：${upstreamMsg}` : ''}`,
+      'YUNXIAO_UPSTREAM_ERROR',
+      response.status
+    )
+  }
+
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const obj = parsed as Record<string, unknown>
+    if (obj.success === false) {
+      const msg = asString(obj.errorMessage) || asString(obj.message) || '云效接口执行失败'
+      throw new YunxiaoApiError(422, msg, 'YUNXIAO_BUSINESS_ERROR')
+    }
+  }
+
+  return { data: parsed as T, headers: response.headers }
+}
+
+function asString(val: unknown): string | null {
+  if (typeof val === 'string') {
+    const t = val.trim()
+    return t.length > 0 ? t : null
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) return String(val)
+  return null
+}
+
+function asNumber(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val
+  if (typeof val === 'string' && val.trim() !== '' && Number.isFinite(Number(val))) {
+    return Number(val)
+  }
+  return null
+}
+
+function asRecord(val: unknown): Record<string, unknown> {
+  return val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : {}
+}
+
+function extractArray(data: unknown, candidateKeys: string[]): Record<string, unknown>[] {
+  if (Array.isArray(data)) {
+    return data.map(asRecord)
+  }
+  const obj = asRecord(data)
+  for (const key of candidateKeys) {
+    if (Array.isArray(obj[key])) {
+      return (obj[key] as unknown[]).map(asRecord)
+    }
+  }
+  return []
+}
+
+function extractTotal(data: unknown, headers: Headers, fallbackLength: number): number {
+  const headerTotal =
+    asNumber(headers.get('x-total')) ??
+    asNumber(headers.get('x-total-count')) ??
+    asNumber(headers.get('x-page-total'))
+  if (headerTotal !== null) return headerTotal
+
+  const obj = asRecord(data)
+  const bodyTotal = asNumber(obj.totalCount) ?? asNumber(obj.total) ?? asNumber(obj.count)
+  if (bodyTotal !== null) return bodyTotal
+
+  return fallbackLength
+}
+
+function parsePipelineSources(rawSources: unknown): YunxiaoPipelineSourceDTO[] {
+  if (!Array.isArray(rawSources)) return []
+  return rawSources.map((s) => {
+    const item = asRecord(s)
+    const data = asRecord(item.data)
+    return {
+      sign: asString(item.sign) || '',
+      name: asString(item.name) || asString(data.label) || '代码源',
+      type: asString(item.type) || 'Codeup',
+      repo: asString(data.repo) || asString(item.repo),
+      branch: asString(data.branch) || asString(item.branch),
+      isBranchMode: Boolean(data.isBranchMode),
+      label: asString(data.label)
+    }
+  })
+}
+
+function parseGlobalParams(rawParams: unknown): YunxiaoPipelineGlobalParamDTO[] {
+  if (!Array.isArray(rawParams)) return []
+  return rawParams
+    .map((p): YunxiaoPipelineGlobalParamDTO | null => {
+      const item = asRecord(p)
+      const key = asString(item.key) || asString(item.name)
+      if (!key) return null
+      return {
+        key,
+        value: typeof item.value === 'string' ? item.value : String(item.value ?? ''),
+        encrypted: Boolean(item.encrypted)
+      }
+    })
+    .filter((v): v is YunxiaoPipelineGlobalParamDTO => v !== null)
+}
+
+export async function getYunxiaoCurrentUser(
+  apiBaseUrl: string,
+  token: string
+): Promise<YunxiaoUserProfileDTO> {
+  const { data } = await yunxiaoRequest<Record<string, unknown>>(
+    apiBaseUrl,
+    token,
+    '/oapi/v1/platform/user'
+  )
+  const obj = asRecord(asRecord(data).result && typeof asRecord(data).result === 'object' ? asRecord(data).result : data)
+  return {
+    id: asString(obj.id) || asString(obj.userId) || '',
+    username: asString(obj.username) || asString(obj.account) || asString(obj.name) || '',
+    name: asString(obj.name) || asString(obj.nickName) || asString(obj.username) || '',
+    email: asString(obj.email),
+    lastOrganization: asString(obj.lastOrganization)
+  }
+}
+
+export async function listYunxiaoOrganizations(
+  apiBaseUrl: string,
+  token: string
+): Promise<YunxiaoOrganizationDTO[]> {
+  const { data } = await yunxiaoRequest<unknown>(apiBaseUrl, token, '/oapi/v1/platform/organizations')
+  const rows = extractArray(data, ['organizations', 'result', 'data', 'items'])
+  return rows
+    .map((row) => ({
+      organizationId: asString(row.organizationId) || asString(row.id) || '',
+      organizationName:
+        asString(row.organizationName) || asString(row.name) || asString(row.organizationAlias) || '未命名组织',
+      organizationRole: asString(row.organizationRole),
+      accessLevel: asNumber(row.accessLevel)
+    }))
+    .filter((o) => Boolean(o.organizationId))
+}
+
+function parseRepoGroupMeta(
+  orgId: string,
+  pathWithNamespace: string,
+  nameWithNamespace: string
+): { groupPath: string; groupName: string } {
+  const pathSegs = pathWithNamespace
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const nameSegs = nameWithNamespace
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  // Drop leading org segment (if present) and trailing repo segment
+  const midPathSegs = pathSegs.length >= 3 ? pathSegs.slice(1, -1) : []
+  const midNameSegs = nameSegs.length >= 3 ? nameSegs.slice(1, -1) : midPathSegs
+
+  const groupPath = midPathSegs.join('/')
+  const groupName = midNameSegs.join(' / ') || (groupPath ? groupPath : '组织根目录')
+
+  // Guard if pathWithNamespace didn't include orgId prefix (rare Region setups)
+  if (!groupPath && pathSegs.length === 2 && pathSegs[0] !== orgId && nameSegs.length === 2) {
+    // Only treat as root when first segment looks like orgId (24 hex chars) or matches orgId
+    const looksLikeOrg = pathSegs[0] === orgId || /^[a-f0-9]{24}$/i.test(pathSegs[0])
+    if (!looksLikeOrg) {
+      return { groupPath: pathSegs[0], groupName: nameSegs[0] }
+    }
+  }
+
+  return { groupPath, groupName }
+}
+
+function normalizeVisibility(r: Record<string, unknown>): string {
+  const direct = asString(r.visibility)
+  if (direct) return direct
+  const level = asNumber(r.visibilityLevel)
+  if (level === 0) return 'private'
+  if (level === 10) return 'internal'
+  if (level === 20) return 'public'
+  if (r.privateFlag === true) return 'private'
+  return 'private'
+}
+
+function normalizeRepoRow(r: Record<string, unknown>, orgId: string): YunxiaoRepoDTO {
+  const pathWithNamespace = asString(r.pathWithNamespace) || asString(r.path) || ''
+  const nameWithNamespace = asString(r.nameWithNamespace) || pathWithNamespace
+  const webUrl =
+    asString(r.webUrl) ||
+    (pathWithNamespace ? `https://codeup.aliyun.com/${pathWithNamespace}` : 'https://codeup.aliyun.com/')
+  const rawHttp =
+    asString(r.httpUrlToRepo) || asString(r.http_url_to_repo) || asString(r.httpUrl)
+  const httpUrl = rawHttp
+    ? rawHttp.endsWith('.git')
+      ? rawHttp
+      : `${rawHttp.replace(/\/$/, '')}.git`
+    : webUrl.startsWith('http')
+      ? `${webUrl.replace(/\/$/, '')}.git`
+      : null
+  const nsObj = asRecord(r.namespace)
+  const namespaceId = asString(r.namespaceId) || asString(nsObj.id)
+  const { groupPath, groupName } = parseRepoGroupMeta(orgId, pathWithNamespace, nameWithNamespace)
+
+  return {
+    id: asString(r.id) || '',
+    name: asString(r.name) || pathWithNamespace.split('/').pop() || '未命名仓库',
+    path: asString(r.path) || '',
+    pathWithNamespace,
+    nameWithNamespace,
+    namespaceId,
+    groupPath,
+    groupName,
+    description: asString(r.description),
+    visibility: normalizeVisibility(r),
+    archived: Boolean(r.archived),
+    webUrl,
+    httpUrlToRepo: httpUrl,
+    sshUrlToRepo: asString(r.sshUrlToRepo) || asString(r.ssh_url_to_repo) || asString(r.sshUrl),
+    defaultBranch: asString(r.defaultBranch) || asString(r.default_branch),
+    starCount: asNumber(r.starCount) ?? 0,
+    lastActivityAt: asString(r.lastActivityAt) || asString(r.updatedAt),
+    createdAt: asString(r.createdAt),
+    updatedAt: asString(r.updatedAt)
+  }
+}
+
+export async function listYunxiaoCodeGroups(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string
+): Promise<{ items: YunxiaoCodeGroupDTO[]; source: 'api' | 'derived' }> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'codeup', orgId)
+
+  try {
+    const rawAll: Record<string, unknown>[] = []
+    const perPage = 100
+    for (let page = 1; page <= 5; page++) {
+      const { data, headers } = await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/namespaces`, {
+        query: { page, perPage }
+      })
+      const rows = extractArray(data, ['namespaces', 'groups', 'result', 'items', 'data'])
+      rawAll.push(...rows)
+      const totalPages = asNumber(headers.get('x-total-pages'))
+      const nextPage = asNumber(headers.get('x-next-page'))
+      if (rows.length < perPage || (totalPages !== null && page >= totalPages) || nextPage === 0) {
+        break
+      }
+    }
+
+    const mapped: YunxiaoCodeGroupDTO[] = []
+    const seenIds = new Set<string>()
+
+    for (const row of rawAll) {
+      const id = asString(row.id) || ''
+      if (!id || seenIds.has(id)) continue
+      const pathWithNamespace = asString(row.pathWithNamespace) || asString(row.path) || ''
+      const path = asString(row.path) || pathWithNamespace.split('/').pop() || ''
+      const name = asString(row.name) || path || `代码组 #${id}`
+
+      // Skip org root namespace entry itself
+      const segs = pathWithNamespace
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const isOrgRoot =
+        pathWithNamespace === orgId ||
+        path === orgId ||
+        (segs.length === 1 && (segs[0] === orgId || /^[a-f0-9]{24}$/i.test(segs[0])))
+      if (isOrgRoot) continue
+
+      seenIds.add(id)
+      const relSegs =
+        segs.length > 1 && (segs[0] === orgId || /^[a-f0-9]{24}$/i.test(segs[0]))
+          ? segs.slice(1)
+          : segs
+      const nameWithNs = asString(row.nameWithNamespace) || ''
+      const nameSegs = nameWithNs
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const relNameSegs = nameSegs.length > relSegs.length ? nameSegs.slice(nameSegs.length - relSegs.length) : relSegs
+      const displayPath = relNameSegs.join(' / ') || name
+      const depth = Math.max(0, relSegs.length - 1)
+      const webUrl =
+        asString(row.webUrl) ||
+        (pathWithNamespace ? `https://codeup.aliyun.com/${pathWithNamespace}` : null)
+
+      mapped.push({
+        id,
+        name,
+        path,
+        pathWithNamespace,
+        displayPath,
+        parentId: asString(row.parentId),
+        depth,
+        visibility: normalizeVisibility(row),
+        description: asString(row.description),
+        webUrl,
+        repoCount: asNumber(row.projectCount) ?? asNumber(row.repoCount) ?? undefined
+      })
+    }
+
+    mapped.sort((a, b) => a.pathWithNamespace.localeCompare(b.pathWithNamespace, 'zh-CN'))
+    if (mapped.length > 0) {
+      return { items: mapped, source: 'api' }
+    }
+  } catch {
+    // Gracefully fall back to deriving code groups from accessible repositories
+  }
+
+  // Fallback: derive groups (including intermediate parent groups) from accessible repositories
+  const repoRes = await listYunxiaoRepos(apiBaseUrl, token, orgId, { page: 1, perPage: 100 })
+  const derivedMap = new Map<string, YunxiaoCodeGroupDTO>()
+  for (const repo of repoRes.items) {
+    if (!repo.groupPath) continue
+    const pathSegs = repo.groupPath.split('/').filter(Boolean)
+    const nameSegs = repo.groupName.split(' / ').filter(Boolean)
+
+    for (let i = 0; i < pathSegs.length; i++) {
+      const subPath = pathSegs.slice(0, i + 1).join('/')
+      const isLeaf = i === pathSegs.length - 1
+      const existing = derivedMap.get(subPath)
+      if (existing) {
+        if (isLeaf) {
+          existing.repoCount = (existing.repoCount || 0) + 1
+          if (existing.derived && repo.namespaceId) {
+            existing.id = repo.namespaceId
+            existing.derived = false
+          }
+        }
+        continue
+      }
+
+      const parentPath = i > 0 ? pathSegs.slice(0, i).join('/') : null
+      const parentEntry = parentPath ? derivedMap.get(parentPath) : null
+      const segName = nameSegs[i] || pathSegs[i]
+      const segDisplayPath = (nameSegs.length >= i + 1 ? nameSegs.slice(0, i + 1) : pathSegs.slice(0, i + 1)).join(' / ')
+
+      derivedMap.set(subPath, {
+        id: isLeaf && repo.namespaceId ? repo.namespaceId : `path:${subPath}`,
+        name: segName,
+        path: pathSegs[i],
+        pathWithNamespace: `${orgId}/${subPath}`,
+        displayPath: segDisplayPath,
+        parentId: parentEntry ? parentEntry.id : null,
+        depth: i,
+        visibility: repo.visibility,
+        description: null,
+        webUrl: `https://codeup.aliyun.com/${orgId}/${subPath}`,
+        repoCount: isLeaf ? 1 : 0,
+        derived: !(isLeaf && repo.namespaceId)
+      })
+    }
+  }
+
+  const derivedItems = Array.from(derivedMap.values()).sort((a, b) =>
+    a.displayPath.localeCompare(b.displayPath, 'zh-CN')
+  )
+  return { items: derivedItems, source: 'derived' }
+}
+
+export async function listYunxiaoRepos(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  params: {
+    groupId?: string
+    groupPath?: string
+    includeSubgroups?: boolean
+    search?: string
+    archived?: boolean
+    orderBy?: string
+    sort?: string
+    page?: number
+    perPage?: number
+  } = {}
+): Promise<{ items: YunxiaoRepoDTO[]; total: number; page: number; perPage: number }> {
+  const page = params.page ?? 1
+  const perPage = params.perPage ?? 20
+  const prefix = buildOrgPrefix(apiBaseUrl, 'codeup', orgId)
+
+  const trimmedGroupId = params.groupId?.trim() || ''
+  const trimmedGroupPath = params.groupPath?.trim() || ''
+  const useGroupEndpoint = Boolean(trimmedGroupId && /^\d+$/.test(trimmedGroupId))
+
+  if (useGroupEndpoint) {
+    try {
+      const { data, headers } = await yunxiaoRequest<unknown>(
+        apiBaseUrl,
+        token,
+        `${prefix}/groups/${encodeURIComponent(trimmedGroupId)}/repositories`,
+        {
+          query: {
+            page,
+            perPage,
+            search: params.search,
+            includeSubgroups: params.includeSubgroups ?? true
+          }
+        }
+      )
+      const rows = extractArray(data, ['repositories', 'result', 'items', 'data'])
+      let items = rows.map((r) => normalizeRepoRow(r, orgId))
+      if (params.archived !== undefined) {
+        items = items.filter((repo) => repo.archived === params.archived)
+      }
+      return {
+        items,
+        total: extractTotal(data, headers, items.length),
+        page,
+        perPage
+      }
+    } catch (err) {
+      // Fall back to org-level repositories + path/namespace filtering if PAT lacks group-repo endpoint scope
+      if (!(err instanceof YunxiaoApiError && (err.statusCode === 404 || err.statusCode === 422))) {
+        throw err
+      }
+    }
+  }
+
+  const filterLocally = Boolean(trimmedGroupPath || trimmedGroupId === '__root__' || useGroupEndpoint)
+  const fetchPage = filterLocally ? 1 : page
+  const fetchPerPage = filterLocally ? 100 : perPage
+
+  const { data, headers } = await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/repositories`, {
+    query: {
+      page: fetchPage,
+      perPage: fetchPerPage,
+      orderBy: params.orderBy || 'last_activity_at',
+      sort: params.sort || 'desc',
+      search: params.search,
+      archived: params.archived
+    }
+  })
+
+  const rows = extractArray(data, ['repositories', 'result', 'items', 'data'])
+  let items: YunxiaoRepoDTO[] = rows.map((r) => normalizeRepoRow(r, orgId))
+
+  if (trimmedGroupId === '__root__') {
+    items = items.filter((r) => !r.groupPath)
+  } else if (trimmedGroupPath) {
+    const cleanTarget = trimmedGroupPath.replace(/^\/+|\/+$/g, '')
+    items = items.filter(
+      (r) =>
+        r.groupPath === cleanTarget ||
+        (params.includeSubgroups !== false && r.groupPath.startsWith(`${cleanTarget}/`))
+    )
+  } else if (useGroupEndpoint) {
+    items = items.filter((r) => r.namespaceId === trimmedGroupId)
+  }
+
+  if (filterLocally) {
+    const total = items.length
+    const start = (page - 1) * perPage
+    return {
+      items: items.slice(start, start + perPage),
+      total,
+      page,
+      perPage
+    }
+  }
+
+  return {
+    items,
+    total: extractTotal(data, headers, items.length),
+    page,
+    perPage
+  }
+}
+
+export async function listYunxiaoBranches(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  repoId: string,
+  params: { search?: string; page?: number; perPage?: number } = {}
+): Promise<YunxiaoBranchDTO[]> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'codeup', orgId)
+  const { data } = await yunxiaoRequest<unknown>(
+    apiBaseUrl,
+    token,
+    `${prefix}/repositories/${encodeURIComponent(repoId)}/branches`,
+    {
+      query: {
+        search: params.search,
+        page: params.page ?? 1,
+        perPage: params.perPage ?? 50
+      }
+    }
+  )
+
+  const rows = extractArray(data, ['branches', 'result', 'items', 'data'])
+  return rows.map((b) => {
+    const commitObj = b.commit ? asRecord(b.commit) : null
+    return {
+      name: asString(b.name) || '',
+      defaultBranch: Boolean(b.defaultBranch ?? b.default),
+      protected: Boolean(b.protected),
+      webUrl: asString(b.webUrl),
+      commit: commitObj
+        ? {
+            id: asString(commitObj.id) || '',
+            shortId: asString(commitObj.shortId) || (asString(commitObj.id) || '').slice(0, 8),
+            title: asString(commitObj.title) || asString(commitObj.message)?.split('\n')[0] || '',
+            message: asString(commitObj.message) || '',
+            authorName: asString(commitObj.authorName) || asString(commitObj.committerName) || '',
+            authorEmail: asString(commitObj.authorEmail),
+            authoredDate: asString(commitObj.authoredDate),
+            committedDate: asString(commitObj.committedDate)
+          }
+        : null
+    }
+  })
+}
+
+export async function listYunxiaoCommits(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  repoId: string,
+  params: { refName?: string; page?: number; perPage?: number } = {}
+): Promise<YunxiaoCommitDTO[]> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'codeup', orgId)
+  const { data } = await yunxiaoRequest<unknown>(
+    apiBaseUrl,
+    token,
+    `${prefix}/repositories/${encodeURIComponent(repoId)}/commits`,
+    {
+      query: {
+        refName: params.refName,
+        page: params.page ?? 1,
+        perPage: params.perPage ?? 30
+      }
+    }
+  )
+
+  const rows = extractArray(data, ['commits', 'result', 'items', 'data'])
+  return rows.map((c) => {
+    const statsObj = c.stats ? asRecord(c.stats) : null
+    return {
+      id: asString(c.id) || '',
+      shortId: asString(c.shortId) || (asString(c.id) || '').slice(0, 8),
+      title: asString(c.title) || asString(c.message)?.split('\n')[0] || '',
+      message: asString(c.message) || '',
+      authorName: asString(c.authorName) || asString(c.committerName) || '',
+      authorEmail: asString(c.authorEmail),
+      authoredDate: asString(c.authoredDate),
+      committedDate: asString(c.committedDate),
+      webUrl: asString(c.webUrl),
+      stats: statsObj
+        ? {
+            additions: asNumber(statsObj.additions) ?? 0,
+            deletions: asNumber(statsObj.deletions) ?? 0,
+            total: asNumber(statsObj.total) ?? 0
+          }
+        : null
+    }
+  })
+}
+
+export async function listYunxiaoChangeRequests(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  repoId: string,
+  params: { state?: string; page?: number; perPage?: number } = {}
+): Promise<YunxiaoChangeRequestDTO[]> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'codeup', orgId)
+  const query = {
+    projectIds: repoId,
+    state: params.state && params.state !== 'all' ? params.state : undefined,
+    page: params.page ?? 1,
+    perPage: params.perPage ?? 20
+  }
+
+  let data: unknown
+  try {
+    const res = await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/changeRequests`, { query })
+    data = res.data
+  } catch (err) {
+    if (err instanceof YunxiaoApiError && err.statusCode === 404) {
+      const res = await yunxiaoRequest<unknown>(
+        apiBaseUrl,
+        token,
+        `${prefix}/repositories/${encodeURIComponent(repoId)}/changeRequests`,
+        {
+          query: {
+            state: query.state,
+            page: query.page,
+            perPage: query.perPage
+          }
+        }
+      )
+      data = res.data
+    } else {
+      throw err
+    }
+  }
+
+  const rows = extractArray(data, ['changeRequests', 'result', 'items', 'data'])
+  return rows.map((mr) => {
+    const author = asRecord(mr.author)
+    return {
+      localId: asNumber(mr.localId),
+      mrBizId: asString(mr.mrBizId) || asString(mr.bizId) || asString(mr.id) || '',
+      title: asString(mr.title) || '未命名合并请求',
+      description: asString(mr.description),
+      state: (asString(mr.state) || asString(mr.status) || 'opened').toLowerCase(),
+      sourceBranch: asString(mr.sourceBranch) || '',
+      targetBranch: asString(mr.targetBranch) || '',
+      authorName: asString(author.name) || asString(mr.authorName),
+      ahead: asNumber(mr.ahead),
+      behind: asNumber(mr.behind),
+      webUrl: asString(mr.webUrl) || asString(mr.detailUrl),
+      createdAt: asString(mr.createdAt),
+      updatedAt: asString(mr.updatedAt)
+    }
+  })
+}
+
+async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++
+      results[idx] = await worker(items[idx])
+    }
+  })
+  await Promise.all(runners)
+  return results
+}
+
+export async function listYunxiaoPipelineGroups(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string
+): Promise<{ items: YunxiaoPipelineGroupDTO[]; total: number }> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const items: YunxiaoPipelineGroupDTO[] = []
+  const seen = new Set<number>()
+  let total = 0
+  const perPage = 30
+
+  for (let page = 1; page <= 10; page++) {
+    const { data, headers } = await yunxiaoRequest<unknown>(
+      apiBaseUrl,
+      token,
+      `${prefix}/pipelineGroups`,
+      { query: { page, perPage } }
+    )
+    const rows = extractArray(data, ['pipelineGroups', 'groups', 'result', 'items', 'data'])
+    if (page === 1) {
+      total = extractTotal(data, headers, rows.length)
+    }
+    for (const row of rows) {
+      const id = asNumber(row.id) ?? asNumber(row.groupId)
+      if (id === null || seen.has(id)) continue
+      seen.add(id)
+      items.push({
+        id,
+        name: asString(row.name) || asString(row.groupName) || `分组 #${id}`,
+        createTime: asNumber(row.createTime) ?? asNumber(row.gmtCreate)
+      })
+    }
+    const totalPages = asNumber(headers.get('x-total-pages'))
+    const nextPage = asNumber(headers.get('x-next-page'))
+    if (rows.length < perPage || (totalPages !== null && page >= totalPages) || nextPage === 0) {
+      break
+    }
+  }
+
+  return { items, total: Math.max(total, items.length) }
+}
+
+export async function listYunxiaoPipelines(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  params: {
+    groupId?: number | null
+    pipelineName?: string
+    statusList?: string
+    page?: number
+    perPage?: number
+    includeLatestRun?: boolean
+  } = {}
+): Promise<{ items: YunxiaoPipelineDTO[]; total: number; page: number; perPage: number }> {
+  const page = params.page ?? 1
+  const perPage = params.perPage ?? 20
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+
+  const filterByGroup = params.groupId !== undefined && params.groupId !== null
+  const endpoint = filterByGroup ? `${prefix}/pipelineGroups/pipelines` : `${prefix}/pipelines`
+
+  const { data, headers } = await yunxiaoRequest<unknown>(apiBaseUrl, token, endpoint, {
+    query: {
+      groupId: filterByGroup ? params.groupId! : undefined,
+      pipelineName: params.pipelineName,
+      statusList: params.statusList,
+      page,
+      perPage
+    }
+  })
+
+  const rows = extractArray(data, ['pipelines', 'result', 'items', 'data'])
+  const baseItems: YunxiaoPipelineDTO[] = rows.map((p) => {
+    const id = asString(p.id) || asString(p.pipelineId) || ''
+    const name = asString(p.name) || asString(p.pipelineName) || `流水线 #${id}`
+    const parsedGroupId = asNumber(p.groupId) ?? (filterByGroup ? params.groupId! : null)
+    return {
+      id,
+      name,
+      creatorAccountId: asString(p.creatorAccountId),
+      createTime: asNumber(p.createTime) ?? asNumber(p.gmtCreate),
+      groupId: parsedGroupId,
+      groupName: asString(p.groupName),
+      webUrl: `https://flow.aliyun.com/pipelines/${encodeURIComponent(id)}/current`,
+      latestRun: null
+    }
+  })
+
+  await runWithConcurrency(baseItems, 5, async (pipeline) => {
+    // 云效全量列表不返回分组 ID，详情接口才有该字段。
+    if (pipeline.groupId === null && pipeline.id) {
+      try {
+        const detail = await fetchYunxiaoPipeline(apiBaseUrl, token, prefix, pipeline.id, 3000)
+        pipeline.groupId = asNumber(detail.groupId)
+        pipeline.groupName ??= asString(detail.groupName)
+      } catch (err) {
+        if (!(err instanceof YunxiaoApiError)) throw err
+      }
+    }
+
+    if (params.includeLatestRun !== false) {
+      try {
+        const runRes = await listYunxiaoPipelineRuns(apiBaseUrl, token, orgId, pipeline.id, {
+          page: 1,
+          perPage: 1
+        })
+        pipeline.latestRun = runRes.items[0] || null
+      } catch {
+        pipeline.latestRun = null
+      }
+    }
+  })
+
+  return {
+    items: baseItems,
+    total: extractTotal(data, headers, baseItems.length),
+    page,
+    perPage
+  }
+}
+
+async function fetchYunxiaoPipeline(
+  apiBaseUrl: string,
+  token: string,
+  prefix: string,
+  pipelineId: string,
+  timeoutMs?: number
+): Promise<Record<string, unknown>> {
+  const { data } = await yunxiaoRequest<unknown>(
+    apiBaseUrl,
+    token,
+    `${prefix}/pipelines/${encodeURIComponent(pipelineId)}`,
+    { timeoutMs }
+  )
+  const root = asRecord(data)
+  return root.pipeline ? asRecord(root.pipeline) : root
+}
+
+export async function getYunxiaoPipeline(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  pipelineId: string
+): Promise<YunxiaoPipelineDetailDTO> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const p = await fetchYunxiaoPipeline(apiBaseUrl, token, prefix, pipelineId)
+  const config = asRecord(p.pipelineConfig)
+
+  const id = asString(p.id) || asString(p.pipelineId) || pipelineId
+  const sources = parsePipelineSources(config.sources ?? p.sources)
+  const globalParams = parseGlobalParams(config.globalParams ?? p.globalParams)
+
+  return {
+    id,
+    name: asString(p.name) || asString(p.pipelineName) || `流水线 #${id}`,
+    creatorAccountId: asString(p.creatorAccountId),
+    createTime: asNumber(p.createTime),
+    updateTime: asNumber(p.updateTime),
+    webUrl: `https://flow.aliyun.com/pipelines/${encodeURIComponent(id)}/current`,
+    sources,
+    globalParams
+  }
+}
+
+export async function getYunxiaoPipelineMemberNames(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  pipelineId: string
+): Promise<Map<string, string>> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const { data } = await yunxiaoRequest<unknown>(
+    apiBaseUrl, token,
+    `${prefix}/resourceMembers/resourceTypes/pipeline/resourceIds/${encodeURIComponent(pipelineId)}`,
+    { timeoutMs: 3000 }
+  )
+  const payload = asRecord(data).result ?? asRecord(data).data ?? data
+  const members = asRecord(payload).userId != null
+    ? [asRecord(payload)]
+    : extractArray(payload, ['members', 'items'])
+  const names = new Map<string, string>()
+  for (const member of members) {
+    const id = asString(member.userId)
+    const name = asString(member.username)
+    if (id && name && name !== id) names.set(id, name)
+  }
+  return names
+}
+
+/**
+ * 拉取企业全部成员的「云效账号 ID → 姓名」映射。
+ * 流水线运行记录只返回 creatorAccountId（creator 字段恒为 null），
+ * 组织成员接口的 userId 与之对应，name 为成员真实姓名。
+ */
+export async function listYunxiaoOrganizationMemberNames(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string
+): Promise<Map<string, string>> {
+  const names = new Map<string, string>()
+  const perPage = 100
+  const maxPages = 20
+  for (let page = 1; page <= maxPages; page++) {
+    const { data, headers } = await yunxiaoRequest<unknown>(
+      apiBaseUrl,
+      token,
+      `/oapi/v1/platform/organizations/${encodeURIComponent(orgId)}/members`,
+      { query: { page, perPage }, timeoutMs: 5000 }
+    )
+    const rows = extractArray(data, ['members', 'items', 'result', 'data'])
+    for (const member of rows) {
+      const id = asString(member.userId)
+      const name = asString(member.name)
+      if (id && name && name !== id) names.set(id, name)
+    }
+    const totalPages = Number(headers.get('x-total-pages'))
+    const done = Number.isFinite(totalPages) && totalPages > 0 ? page >= totalPages : rows.length < perPage
+    if (done) break
+  }
+  return names
+}
+
+export async function listYunxiaoPipelineRuns(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  pipelineId: string,
+  params: { page?: number; perPage?: number; status?: string; triggerMode?: number } = {}
+): Promise<{ items: YunxiaoPipelineRunSummaryDTO[]; total: number; page: number; perPage: number }> {
+  const page = params.page ?? 1
+  const perPage = params.perPage ?? 15
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const { data, headers } = await yunxiaoRequest<unknown>(
+    apiBaseUrl,
+    token,
+    `${prefix}/pipelines/${encodeURIComponent(pipelineId)}/runs`,
+    {
+      query: {
+        page,
+        perPage,
+        status: params.status,
+        triggerMode: params.triggerMode
+      }
+    }
+  )
+
+  const rows = extractArray(data, ['pipelineRuns', 'runs', 'result', 'items', 'data'])
+  const items: YunxiaoPipelineRunSummaryDTO[] = rows.map((r) => ({
+    pipelineId: asString(r.pipelineId) || pipelineId,
+    pipelineRunId: asString(r.pipelineRunId) || asString(r.id) || '',
+    status: (asString(r.status) || 'UNKNOWN').toUpperCase(),
+    triggerMode: asNumber(r.triggerMode),
+    startTime: asNumber(r.startTime) ?? asNumber(r.createTime),
+    endTime: asNumber(r.endTime),
+    creatorAccountId: asString(r.creatorAccountId),
+    creatorName: null
+  }))
+
+  return {
+    items,
+    total: extractTotal(data, headers, items.length),
+    page,
+    perPage
+  }
+}
+
+export async function getYunxiaoPipelineRun(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  pipelineId: string,
+  runId: string
+): Promise<YunxiaoPipelineRunDetailDTO> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const { data } = await yunxiaoRequest<unknown>(
+    apiBaseUrl,
+    token,
+    `${prefix}/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}`
+  )
+  const root = asRecord(data)
+  const run = root.pipelineRun ? asRecord(root.pipelineRun) : root
+
+  const rawStages = Array.isArray(run.stages) ? run.stages : []
+  const stages: YunxiaoPipelineStageDTO[] = rawStages.map((s, idx) => {
+    const stageObj = asRecord(s)
+    const info = asRecord(stageObj.stageInfo)
+    const rawJobs = Array.isArray(info.jobs)
+      ? info.jobs
+      : Array.isArray(stageObj.jobs)
+        ? stageObj.jobs
+        : []
+
+    const jobs: YunxiaoPipelineJobDTO[] = rawJobs.map((j) => {
+      const jobObj = asRecord(j)
+      const rawActions = Array.isArray(jobObj.actions) ? jobObj.actions : []
+      return {
+        id: asString(jobObj.id) || '',
+        jobSign: asString(jobObj.jobSign),
+        name: asString(jobObj.name) || '任务',
+        status: (asString(jobObj.status) || 'INIT').toUpperCase(),
+        startTime: asNumber(jobObj.startTime),
+        endTime: asNumber(jobObj.endTime),
+        deployOrderId: extractDeployOrderIdFromActions(rawActions),
+        actions: rawActions.map((a) => {
+          const act = asRecord(a)
+          return {
+            name: asString(act.name) || '',
+            title: asString(act.title) || asString(act.name) || '',
+            type: asString(act.type) || '',
+            displayType: asString(act.displayType),
+            disable: Boolean(act.disable)
+          }
+        })
+      }
+    })
+
+    return {
+      index: asString(stageObj.index) || `stage-${idx}`,
+      name: asString(stageObj.name) || asString(info.name) || `阶段 ${idx + 1}`,
+      status: (asString(info.status) || asString(stageObj.status) || 'INIT').toUpperCase(),
+      startTime: asNumber(info.startTime) ?? asNumber(stageObj.startTime),
+      endTime: asNumber(info.endTime) ?? asNumber(stageObj.endTime),
+      jobs
+    }
+  })
+
+  const resolvedRunId = asString(run.pipelineRunId) || runId
+  return {
+    pipelineId: asString(run.pipelineId) || pipelineId,
+    pipelineRunId: resolvedRunId,
+    status: (asString(run.status) || 'UNKNOWN').toUpperCase(),
+    triggerMode: asNumber(run.triggerMode),
+    creatorAccountId: asString(run.creatorAccountId),
+    creatorName: null,
+    createTime: asNumber(run.createTime) ?? asNumber(run.startTime),
+    updateTime: asNumber(run.updateTime) ?? asNumber(run.endTime),
+    webUrl: `https://flow.aliyun.com/pipelines/${encodeURIComponent(pipelineId)}/builds/${encodeURIComponent(resolvedRunId)}`,
+    sources: parsePipelineSources(run.sources),
+    stages
+  }
+}
+
+export async function createYunxiaoPipelineRun(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  pipelineId: string,
+  payload: {
+    runningBranchs?: Record<string, string>
+    runningTags?: Record<string, string>
+    branchModeBranchs?: string[]
+    envs?: Record<string, string>
+    comment?: string
+  } = {}
+): Promise<{ pipelineRunId: string }> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const paramsObj: Record<string, unknown> = {}
+  if (payload.runningBranchs && Object.keys(payload.runningBranchs).length > 0) {
+    paramsObj.runningBranchs = payload.runningBranchs
+  }
+  if (payload.runningTags && Object.keys(payload.runningTags).length > 0) {
+    paramsObj.runningTags = payload.runningTags
+  }
+  if (payload.branchModeBranchs && payload.branchModeBranchs.length > 0) {
+    paramsObj.branchModeBranchs = payload.branchModeBranchs
+  }
+  if (payload.envs && Object.keys(payload.envs).length > 0) {
+    paramsObj.envs = payload.envs
+  }
+  if (payload.comment && payload.comment.trim()) {
+    paramsObj.comment = payload.comment.trim()
+  }
+
+  const body = Object.keys(paramsObj).length > 0 ? { params: JSON.stringify(paramsObj) } : {}
+  const { data } = await yunxiaoRequest<unknown>(
+    apiBaseUrl,
+    token,
+    `${prefix}/pipelines/${encodeURIComponent(pipelineId)}/runs`,
+    {
+      method: 'POST',
+      body
+    }
+  )
+
+  if (typeof data === 'number' || typeof data === 'string') {
+    return { pipelineRunId: String(data) }
+  }
+  const obj = asRecord(data)
+  return {
+    pipelineRunId:
+      asString(obj.pipelineRunId) ||
+      asString(obj.id) ||
+      asString(obj.result) ||
+      ''
+  }
+}
+
+export async function stopYunxiaoPipelineRun(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  pipelineId: string,
+  runId: string
+): Promise<boolean> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  await yunxiaoRequest<unknown>(
+    apiBaseUrl,
+    token,
+    `${prefix}/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}`,
+    {
+      method: 'PUT'
+    }
+  )
+  return true
+}
+
+function stripAnsi(text: string): string {
+  return text.replace(/\u001b\[[0-9;]*[a-zA-Z]/g, '').replace(/\r\n/g, '\n')
+}
+
+function extractDeployOrderIdFromActions(rawActions: unknown[]): number | null {
+  for (const raw of rawActions) {
+    const act = asRecord(raw)
+    const paramsObj = asRecord(act.params)
+    const fromParams = asNumber(paramsObj.deployOrderId)
+    if (fromParams !== null) return fromParams
+
+    if (typeof act.data === 'string' && act.data.trim().startsWith('{')) {
+      try {
+        const parsedData = asRecord(JSON.parse(act.data))
+        const fromData = asNumber(parsedData.deployOrderId)
+        if (fromData !== null) return fromData
+      } catch {
+        // ignore non-JSON data
+      }
+    } else if (act.data && typeof act.data === 'object') {
+      const fromData = asNumber(asRecord(act.data).deployOrderId)
+      if (fromData !== null) return fromData
+    }
+  }
+  return null
+}
+
+function parseJobStepsResponse(rawData: unknown): YunxiaoPipelineJobStepDTO[] {
+  const containers: Record<string, unknown>[] = Array.isArray(rawData)
+    ? rawData.map(asRecord)
+    : (() => {
+        const root = asRecord(rawData)
+        if (Array.isArray(root.buildProcessNodes) || Array.isArray(root.steps)) {
+          return [root]
+        }
+        return extractArray(rawData, ['result', 'items', 'data'])
+      })()
+
+  const steps: YunxiaoPipelineJobStepDTO[] = []
+  const seen = new Set<string>()
+
+  for (const entry of containers) {
+    const entryBuildId = asNumber(entry.buildId)
+    const nestedNodes = Array.isArray(entry.buildProcessNodes)
+      ? entry.buildProcessNodes
+      : Array.isArray(entry.steps)
+        ? entry.steps
+        : null
+
+    if (nestedNodes && nestedNodes.length > 0) {
+      nestedNodes.forEach((rawNode, idx) => {
+        const node = asRecord(rawNode)
+        const stepIndex = asNumber(node.stepIndex) ?? asNumber(node.nodeIndex) ?? asNumber(node.index) ?? idx
+        const buildId = asNumber(node.buildId) ?? entryBuildId
+        const dedupKey = `${buildId ?? ''}:${stepIndex}`
+        if (seen.has(dedupKey)) return
+        seen.add(dedupKey)
+        steps.push({
+          stepIndex,
+          name:
+            asString(node.stepName) ||
+            asString(node.nodeName) ||
+            asString(node.name) ||
+            `步骤 ${stepIndex + 1}`,
+          status: asString(node.status),
+          buildId
+        })
+      })
+    } else {
+      const stepIndex = asNumber(entry.stepIndex) ?? asNumber(entry.nodeIndex) ?? asNumber(entry.index)
+      const explicitName = asString(entry.stepName) || asString(entry.nodeName) || asString(entry.name)
+      if (stepIndex !== null || explicitName || entryBuildId !== null) {
+        const resolvedIndex = stepIndex ?? steps.length
+        const dedupKey = `${entryBuildId ?? ''}:${resolvedIndex}`
+        if (seen.has(dedupKey)) continue
+        seen.add(dedupKey)
+        steps.push({
+          stepIndex: resolvedIndex,
+          name: explicitName || asString(entry.actionName) || `步骤 ${resolvedIndex + 1}`,
+          status: asString(entry.status),
+          buildId: entryBuildId
+        })
+      }
+    }
+  }
+
+  return steps
+}
+
+function pickDefaultStep(steps: YunxiaoPipelineJobStepDTO[]): YunxiaoPipelineJobStepDTO | undefined {
+  if (steps.length === 0) return undefined
+  const failed = steps.find((s) => {
+    const st = (s.status || '').toUpperCase()
+    return st === 'FAIL' || st === 'FAILED' || st === 'ERROR'
+  })
+  if (failed) return failed
+  const running = steps.find((s) => (s.status || '').toUpperCase() === 'RUNNING')
+  if (running) return running
+  return steps[0]
+}
+
+function pickDefaultMachine(machines: YunxiaoVMDeployMachineDTO[]): YunxiaoVMDeployMachineDTO | undefined {
+  if (machines.length === 0) return undefined
+  const failed = machines.find((m) => {
+    const st = m.status.toUpperCase()
+    return st === 'FAIL' || st === 'FAILED' || st === 'ERROR'
+  })
+  if (failed) return failed
+  const running = machines.find((m) => {
+    const st = m.status.toUpperCase()
+    return st === 'RUNNING' || st === 'DEPLOYING'
+  })
+  if (running) return running
+  return machines[0]
+}
+
+async function getYunxiaoVMDeployLog(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  pipelineId: string,
+  deployOrderId: number,
+  preferredMachineSn?: string
+): Promise<YunxiaoPipelineJobLogDTO> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  let orderRaw: Record<string, unknown>
+
+  try {
+    const orderRes = await yunxiaoRequest<unknown>(
+      apiBaseUrl,
+      token,
+      `${prefix}/pipelines/${encodeURIComponent(pipelineId)}/deploy/${encodeURIComponent(String(deployOrderId))}`
+    )
+    const root = asRecord(orderRes.data)
+    orderRaw = root.deployOrder ? asRecord(root.deployOrder) : root
+  } catch (err) {
+    if (
+      err instanceof YunxiaoApiError &&
+      (err.statusCode === 404 ||
+        err.statusCode === 422 ||
+        err.upstreamStatus === 400 ||
+        err.upstreamStatus === 404)
+    ) {
+      return {
+        logType: 'vm_deploy',
+        steps: [],
+        activeStepIndex: 0,
+        logs: '',
+        more: false,
+        last: null,
+        vmDeploy: null,
+        hint: `暂无法获取主机部署单 #${deployOrderId} 详情（${err.message}），请确认云效 PAT 已勾选「主机部署只读」权限，或点击右上角「云效完整日志」查看。`
+      }
+    }
+    throw err
+  }
+
+  const machineInfo = asRecord(orderRaw.deployMachineInfo)
+  const rawMachines = Array.isArray(machineInfo.deployMachines) ? machineInfo.deployMachines : []
+  const machines: YunxiaoVMDeployMachineDTO[] = rawMachines
+    .map((m): YunxiaoVMDeployMachineDTO | null => {
+      const obj = asRecord(m)
+      const machineSn = asString(obj.machineSn)
+      if (!machineSn) return null
+      return {
+        machineSn,
+        hostName: asString(obj.hostName),
+        ip: asString(obj.ip),
+        status: (asString(obj.status) || 'UNKNOWN').toUpperCase(),
+        clientStatus: asString(obj.clientStatus),
+        batchNum: asNumber(obj.batchNum),
+        osArch: asString(obj.machineOsArch),
+        createTime: asNumber(obj.createTime),
+        updateTime: asNumber(obj.updateTime)
+      }
+    })
+    .filter((m): m is YunxiaoVMDeployMachineDTO => m !== null)
+
+  const orderStatus = (asString(orderRaw.status) || 'UNKNOWN').toUpperCase()
+  const currentBatch = asNumber(orderRaw.currentBatch)
+  const totalBatch = asNumber(orderRaw.totalBatch)
+
+  const chosenMachine =
+    (preferredMachineSn ? machines.find((m) => m.machineSn === preferredMachineSn) : undefined) ||
+    pickDefaultMachine(machines)
+
+  const vmDeployBase: YunxiaoVMDeploySummaryDTO = {
+    deployOrderId,
+    status: orderStatus,
+    currentBatch,
+    totalBatch,
+    machines,
+    activeMachineSn: chosenMachine?.machineSn ?? null,
+    deployLogPath: null
+  }
+
+  if (!chosenMachine) {
+    return {
+      logType: 'vm_deploy',
+      steps: [],
+      activeStepIndex: 0,
+      logs: '',
+      more: false,
+      last: null,
+      vmDeploy: vmDeployBase,
+      hint: '当前主机部署单尚未分配或无可查看的目标主机记录，请稍后刷新或前往云效查看。'
+    }
+  }
+
+  try {
+    const logRes = await yunxiaoRequest<unknown>(
+      apiBaseUrl,
+      token,
+      `${prefix}/pipelines/${encodeURIComponent(pipelineId)}/deploy/${encodeURIComponent(String(deployOrderId))}/machine/${encodeURIComponent(chosenMachine.machineSn)}/log`
+    )
+    const root = asRecord(logRes.data)
+    const logObj = root.deployMachineLog ? asRecord(root.deployMachineLog) : root
+    const rawLogs =
+      typeof logRes.data === 'string'
+        ? logRes.data
+        : typeof logObj.deployLog === 'string'
+          ? logObj.deployLog
+          : typeof logObj.logs === 'string'
+            ? logObj.logs
+            : ''
+    const deployLogPath = asString(logObj.deployLogPath)
+
+    return {
+      logType: 'vm_deploy',
+      steps: [],
+      activeStepIndex: 0,
+      logs: stripAnsi(rawLogs),
+      more: false,
+      last: null,
+      vmDeploy: {
+        ...vmDeployBase,
+        deployLogPath
+      },
+      hint: rawLogs ? null : '该目标主机当前暂无部署日志输出（可能正在初始化或等待执行），请稍后刷新。'
+    }
+  } catch (err) {
+    if (
+      err instanceof YunxiaoApiError &&
+      (err.statusCode === 404 ||
+        err.statusCode === 422 ||
+        err.upstreamStatus === 400 ||
+        err.upstreamStatus === 404)
+    ) {
+      return {
+        logType: 'vm_deploy',
+        steps: [],
+        activeStepIndex: 0,
+        logs: '',
+        more: false,
+        last: null,
+        vmDeploy: vmDeployBase,
+        hint: `暂无法获取主机 ${chosenMachine.hostName || chosenMachine.ip || chosenMachine.machineSn} 的部署日志（${err.message}），请稍后刷新或点击右上角「云效完整日志」查看。`
+      }
+    }
+    throw err
+  }
+}
+
+export async function getYunxiaoPipelineJobLog(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  pipelineId: string,
+  runId: string,
+  jobId: string,
+  params: {
+    stepIndex?: number
+    buildId?: number
+    offset?: number
+    limit?: number
+    deployOrderId?: number
+    machineSn?: string
+  } = {}
+): Promise<YunxiaoPipelineJobLogDTO> {
+  if (params.deployOrderId !== undefined && Number.isFinite(params.deployOrderId)) {
+    return getYunxiaoVMDeployLog(apiBaseUrl, token, orgId, pipelineId, params.deployOrderId, params.machineSn)
+  }
+
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  let steps: YunxiaoPipelineJobStepDTO[] = []
+
+  try {
+    const stepRes = await yunxiaoRequest<unknown>(
+      apiBaseUrl,
+      token,
+      `${prefix}/pipelines/${encodeURIComponent(pipelineId)}/pipelineRuns/${encodeURIComponent(runId)}/jobs/${encodeURIComponent(jobId)}/steps`
+    )
+    steps = parseJobStepsResponse(stepRes.data)
+  } catch {
+    steps = []
+  }
+
+  const chosenStep =
+    params.stepIndex !== undefined
+      ? steps.find(
+          (s) => s.stepIndex === params.stepIndex && (params.buildId === undefined || s.buildId === params.buildId)
+        ) ||
+        steps.find((s) => s.stepIndex === params.stepIndex) || {
+          stepIndex: params.stepIndex,
+          name: `步骤 ${params.stepIndex + 1}`,
+          status: null,
+          buildId: params.buildId ?? null
+        }
+      : pickDefaultStep(steps) || { stepIndex: 0, name: '执行日志', status: null, buildId: params.buildId ?? null }
+
+  const activeStepIndex = chosenStep.stepIndex
+  const buildId = params.buildId ?? chosenStep.buildId ?? undefined
+
+  if (buildId === undefined) {
+    // Fallback: inspect pipeline run detail to check whether this job is a VM deploy job
+    try {
+      const runDetail = await getYunxiaoPipelineRun(apiBaseUrl, token, orgId, pipelineId, runId)
+      const matchedJob = runDetail.stages.flatMap((s) => s.jobs).find((j) => j.id === String(jobId))
+      if (matchedJob?.deployOrderId) {
+        return getYunxiaoVMDeployLog(
+          apiBaseUrl,
+          token,
+          orgId,
+          pipelineId,
+          matchedJob.deployOrderId,
+          params.machineSn
+        )
+      }
+    } catch {
+      // ignore fallback error and return graceful hint below
+    }
+
+    return {
+      logType: 'unavailable',
+      steps,
+      activeStepIndex,
+      logs: '',
+      more: false,
+      last: null,
+      vmDeploy: null,
+      hint: '当前任务尚未生成可读取的步骤日志（可能仍在等待前置阶段完成，或任务类型暂不支持步骤日志接口），请稍后刷新或点击右上角「云效完整日志」查看。'
+    }
+  }
+
+  try {
+    const logRes = await yunxiaoRequest<unknown>(
+      apiBaseUrl,
+      token,
+      `${prefix}/pipelines/${encodeURIComponent(pipelineId)}/pipelineRuns/${encodeURIComponent(runId)}/jobs/${encodeURIComponent(jobId)}/step/log`,
+      {
+        query: {
+          stepIndex: activeStepIndex,
+          buildId,
+          offset: params.offset ?? 0,
+          limit: params.limit ?? 500
+        }
+      }
+    )
+    const obj = asRecord(logRes.data)
+    const rawLogs =
+      typeof logRes.data === 'string'
+        ? logRes.data
+        : typeof obj.logs === 'string'
+          ? obj.logs
+          : typeof obj.content === 'string'
+            ? obj.content
+            : ''
+    return {
+      logType: 'step',
+      steps,
+      activeStepIndex,
+      logs: stripAnsi(rawLogs),
+      more: Boolean(obj.more),
+      last: asNumber(obj.last),
+      vmDeploy: null,
+      hint: null
+    }
+  } catch (err) {
+    // Graceful message for job/step types without step log API or invalid buildId
+    if (
+      err instanceof YunxiaoApiError &&
+      (err.statusCode === 404 ||
+        err.statusCode === 422 ||
+        err.upstreamStatus === 400 ||
+        err.upstreamStatus === 404 ||
+        err.upstreamStatus === 422)
+    ) {
+      return {
+        logType: 'unavailable',
+        steps,
+        activeStepIndex,
+        logs: '',
+        more: false,
+        last: null,
+        vmDeploy: null,
+        hint: `当前任务暂不支持直接拉取步骤日志（${err.message}），请点击右上角「云效完整日志」查看。`
+      }
+    }
+    throw err
+  }
+}

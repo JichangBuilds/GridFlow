@@ -1,0 +1,18 @@
+{
+  "name": "proj-manager-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --parallel -r dev",
+    "dev:server": "pnpm --filter @proj-manager/server dev",
+    "dev:web": "pnpm --filter @proj-manager/web dev",
+    "build": "pnpm --filter @proj-manager/shared build && pnpm --filter @proj-manager/server build && pnpm --filter @proj-manager/web build",
+    "db:generate": "pnpm --filter @proj-manager/server db:generate",
+    "db:push": "pnpm --filter @proj-manager/server db:push",
+    "db:migrate": "pnpm --filter @proj-manager/server db:migrate",
+    "db:seed": "pnpm --filter @proj-manager/server db:seed",
+    "typecheck": "pnpm --filter @proj-manager/shared typecheck && pnpm --filter @proj-manager/server typecheck && pnpm --filter @proj-manager/web typecheck",
+    "deploy:prod": "node scripts/deploy-prod.mjs"
+  },
+  "packageManager": "pnpm@11.20.0"
+}

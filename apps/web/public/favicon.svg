@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="gf-bg" x1="12" y1="8" x2="118" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="52%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="gf-arrow" x1="68" y1="60" x2="104" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#gf-bg)"/>
+  <rect x="4.5" y="4.5" width="119" height="119" rx="27.5" stroke="rgba(255,255,255,0.28)"/>
+  <!-- Precision Grid Cells (Top-Left, Bottom-Left, Bottom-Right) -->
+  <rect x="26" y="26" width="32" height="32" rx="8" fill="#FFFFFF"/>
+  <rect x="26" y="70" width="32" height="32" rx="8" fill="rgba(255,255,255,0.88)"/>
+  <rect x="70" y="70" width="32" height="32" rx="8" fill="rgba(255,255,255,0.72)"/>
+  <!-- Forward Flow Accent (Top-Right) -->
+  <path d="M72 30H98V56" stroke="url(#gf-arrow)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M68 60L97 31" stroke="url(#gf-arrow)" stroke-width="10" stroke-linecap="round"/>
+</svg>

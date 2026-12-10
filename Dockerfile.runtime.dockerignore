@@ -1,0 +1,11 @@
+.git
+.gitignore
+.DS_Store
+.env
+.env.*
+apps/server/.env
+apps/server/.env.*
+apps/web/.env.*
+*.log
+*.tgz
+*.xlsx

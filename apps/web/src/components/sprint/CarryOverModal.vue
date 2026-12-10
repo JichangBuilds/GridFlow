@@ -1,0 +1,228 @@
+<script setup lang="ts">
+import { nextTick, reactive, ref, watch } from 'vue'
+import { ElMessage, type TableInstance } from 'element-plus'
+import { getStatusMeta, type SprintDTO, type WorkItemDTO } from '@proj-manager/shared'
+import { sprintApi } from '@/api'
+
+const props = defineProps<{
+  modelValue: boolean
+  sprintId: number | null
+}>()
+
+const emit = defineEmits<{
+  (e: 'update:modelValue', v: boolean): void
+  (e: 'completed', targetSprintId: number | null): void
+}>()
+
+const loading = ref(false)
+const submitting = ref(false)
+const tableRef = ref<TableInstance | null>(null)
+const sourceSprint = ref<SprintDTO | null>(null)
+const unfinishedItems = ref<WorkItemDTO[]>([])
+const candidateSprints = ref<SprintDTO[]>([])
+const selectedIds = ref<number[]>([])
+
+const targetMode = ref<'existing' | 'new'>('new')
+const targetSprintId = ref<number | undefined>(undefined)
+const activateTarget = ref(true)
+const closeSource = ref(true)
+
+const newSprintForm = reactive({
+  name: '',
+  startDate: '',
+  endDate: '',
+  goal: ''
+})
+
+watch(
+  () => [props.modelValue, props.sprintId] as const,
+  async ([open, sid]) => {
+    if (!open || !sid) return
+    loading.value = true
+    try {
+      const data = await sprintApi.carryOverPreview(sid)
+      sourceSprint.value = data.sourceSprint
+      unfinishedItems.value = data.unfinishedItems
+      candidateSprints.value = data.candidateSprints
+      selectedIds.value = data.unfinishedItems.map((i) => i.id)
+      Object.assign(newSprintForm, { ...data.suggestedNextSprint, goal: '' })
+
+      if (data.candidateSprints.length > 0) {
+        targetMode.value = 'existing'
+        targetSprintId.value = data.candidateSprints[0].id
+      } else {
+        targetMode.value = 'new'
+        targetSprintId.value = undefined
+      }
+      await nextTick()
+      tableRef.value?.toggleAllSelection()
+    } finally {
+      loading.value = false
+    }
+  }
+)
+
+function handleSelectionChange(rows: WorkItemDTO[]) {
+  selectedIds.value = rows.map((r) => r.id)
+}
+
+async function handleExecute() {
+  if (!props.sprintId) return
+  if (selectedIds.value.length > 0 && targetMode.value === 'existing' && !targetSprintId.value) {
+    ElMessage.warning('请选择目标迭代')
+    return
+  }
+  if (selectedIds.value.length > 0 && targetMode.value === 'new' && !newSprintForm.name.trim()) {
+    ElMessage.warning('请填写下一迭代名称')
+    return
+  }
+
+  submitting.value = true
+  try {
+    const res = await sprintApi.executeCarryOver(props.sprintId, {
+      workItemIds: selectedIds.value,
+      targetSprintId: targetMode.value === 'existing' ? targetSprintId.value : undefined,
+      newSprint:
+        targetMode.value === 'new'
+          ? {
+              name: newSprintForm.name.trim(),
+              startDate: newSprintForm.startDate,
+              endDate: newSprintForm.endDate,
+              goal: newSprintForm.goal.trim() || undefined
+            }
+          : undefined,
+      activateTarget: activateTarget.value,
+      closeSource: closeSource.value
+    })
+    ElMessage.success(
+      res.movedCount > 0
+        ? `已将 ${res.movedCount} 条未完成需求结转至「${res.targetSprint?.name}」`
+        : '当前迭代已归档结束'
+    )
+    emit('update:modelValue', false)
+    emit('completed', res.targetSprint?.id ?? null)
+  } finally {
+    submitting.value = false
+  }
+}
+</script>
+
+<template>
+  <el-dialog
+    :model-value="modelValue"
+    :title="`结束并结转迭代 · ${sourceSprint?.name || ''}`"
+    width="min(760px, 94vw)"
+    :close-on-click-modal="false"
+    @update:model-value="emit('update:modelValue', $event)"
+  >
+    <el-skeleton v-if="loading" :rows="6" animated />
+
+    <div v-else class="space-y-4">
+      <div class="rounded-lg bg-blue-50 border border-blue-200 px-3.5 py-2.5 text-xs text-blue-900">
+        当前迭代共有 <strong>{{ unfinishedItems.length }}</strong> 条未闭环需求（未开始 / 开发中 / 联调中 / 待上线）。
+        结转后原迭代会完整保留结转快照，方便历史复盘。
+      </div>
+
+      <div v-if="unfinishedItems.length > 0">
+        <div class="text-xs font-semibold text-slate-600 mb-1.5">
+          勾选需要顺延到下一迭代的需求（已选 {{ selectedIds.length }} 条）
+        </div>
+        <div class="border border-slate-200 rounded-lg overflow-hidden">
+          <el-table
+            ref="tableRef"
+            :data="unfinishedItems"
+            size="small"
+            max-height="240"
+            @selection-change="handleSelectionChange"
+          >
+            <el-table-column type="selection" width="42" :selectable="() => true" />
+            <el-table-column label="项目" width="105">
+              <template #default="{ row }">{{ row.project?.name }}</template>
+            </el-table-column>
+            <el-table-column prop="description" label="详细描述" min-width="240" show-overflow-tooltip />
+            <el-table-column label="负责人" width="85">
+              <template #default="{ row }">{{ row.owner?.realName || '未分配' }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="90">
+              <template #default="{ row }">
+                <span
+                  class="pm-pill"
+                  :style="{
+                    color: getStatusMeta(row.status).color,
+                    backgroundColor: getStatusMeta(row.status).bgColor
+                  }"
+                >
+                  {{ getStatusMeta(row.status).label }}
+                </span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <div class="mt-4 p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
+          <div class="flex items-center gap-4">
+            <span class="text-xs font-semibold text-slate-700">目标迭代：</span>
+            <el-radio-group v-model="targetMode" size="small">
+              <el-radio-button value="existing" :disabled="candidateSprints.length === 0">
+                结转到已有迭代 ({{ candidateSprints.length }})
+              </el-radio-button>
+              <el-radio-button value="new">顺手新建下一双周迭代</el-radio-button>
+            </el-radio-group>
+          </div>
+
+          <div v-if="targetMode === 'existing'">
+            <el-select v-model="targetSprintId" class="w-full" placeholder="选择目标迭代">
+              <el-option
+                v-for="s in candidateSprints"
+                :key="s.id"
+                :label="`${s.name}（${s.startDate} ~ ${s.endDate}）`"
+                :value="s.id"
+              />
+            </el-select>
+          </div>
+
+          <div v-else class="grid grid-cols-3 gap-3">
+            <div>
+              <div class="text-xs text-slate-500 mb-1">新迭代名称</div>
+              <el-input v-model="newSprintForm.name" size="small" />
+            </div>
+            <div>
+              <div class="text-xs text-slate-500 mb-1">开始日期</div>
+              <el-date-picker
+                v-model="newSprintForm.startDate"
+                type="date"
+                size="small"
+                value-format="YYYY-MM-DD"
+                class="w-full"
+              />
+            </div>
+            <div>
+              <div class="text-xs text-slate-500 mb-1">结束日期</div>
+              <el-date-picker
+                v-model="newSprintForm.endDate"
+                type="date"
+                size="small"
+                value-format="YYYY-MM-DD"
+                class="w-full"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-6 pt-1">
+        <el-checkbox v-model="closeSource">将当前迭代标记为「已归档」</el-checkbox>
+        <el-checkbox v-if="unfinishedItems.length > 0" v-model="activateTarget">
+          自动激活目标迭代为「进行中」
+        </el-checkbox>
+      </div>
+    </div>
+
+    <template #footer>
+      <el-button @click="emit('update:modelValue', false)">取消</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleExecute">
+        确认执行结转
+      </el-button>
+    </template>
+  </el-dialog>
+</template>
