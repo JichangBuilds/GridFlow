@@ -22,6 +22,8 @@ import { analyticsRoutes } from './modules/analytics/routes.js'
 import { yunxiaoRoutes } from './modules/yunxiao/routes.js'
 import { storageRoutes } from './modules/storage/routes.js'
 import { systemRoutes } from './modules/system/routes.js'
+import { apiTokenRoutes } from './modules/api-tokens/routes.js'
+import { mcpRoutes } from './modules/mcp/routes.js'
 import { registerOperationLogHook } from './plugins/operation-log.js'
 import { registerLogRetention } from './lib/log-retention.js'
 
@@ -89,6 +91,8 @@ export async function buildApp() {
   await analyticsRoutes(app)
   await yunxiaoRoutes(app)
   await storageRoutes(app)
+  await apiTokenRoutes(app)
+  await mcpRoutes(app)
   await systemRoutes(app)
 
   app.setErrorHandler((error: unknown, _request, reply) => {

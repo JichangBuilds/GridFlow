@@ -10,6 +10,7 @@ import {
 import { env } from '../config/env.js'
 import { recordSessionResumeIfNeeded } from '../lib/login-session.js'
 import { resolveUserAuth } from '../lib/rbac.js'
+import { resolveTokenUser } from '../lib/api-tokens.js'
 
 export interface JwtPayload {
   id: number
@@ -53,6 +54,29 @@ export async function registerAuthPlugin(app: FastifyInstance) {
   })
 
   app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    // 1) API Token（MCP / CLI / 脚本用）：Authorization: Bearer gf_xxx
+    const header = request.headers.authorization || ''
+    const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    if (bearer.startsWith('gf_')) {
+      const principal = await resolveTokenUser(bearer)
+      if (!principal) return reply.code(401).send({ message: 'API Token 无效、已吊销或已过期' })
+      const authUser = await resolveUserAuth(principal.id)
+      if (!authUser || !authUser.isActive) {
+        return reply.code(401).send({ message: '该令牌对应的账号已停用' })
+      }
+      request.user = {
+        id: authUser.id,
+        username: authUser.username,
+        realName: authUser.realName,
+        role: authUser.role,
+        isSuperAdmin: authUser.isSuperAdmin,
+        roles: authUser.roles,
+        permissions: authUser.permissions
+      }
+      return
+    }
+
+    // 2) 常规 JWT 会话
     try {
       await request.jwtVerify()
       const authUser = await resolveUserAuth(request.user.id)
