@@ -42,15 +42,18 @@ const emit = defineEmits<{
 
 const auth = useAuthStore()
 
-const isAdmin = computed(() => auth.isAdmin)
+const canReview = computed(() => auth.can('feedback:review'))
+const canSubmit = computed(() => auth.canAny(['feedback:submit', 'feedback:review']))
 const canEditDraftFields = computed(() => {
   if (!props.item) return false
-  if (isAdmin.value) return true
+  if (canReview.value) return true
+  if (!canSubmit.value) return false
   return props.item.createdById === auth.user?.id && props.item.status === 'PENDING'
 })
 const canDeleteItem = computed(() => {
   if (!props.item) return false
-  if (isAdmin.value) return true
+  if (canReview.value) return true
+  if (!canSubmit.value) return false
   return (
     props.item.createdById === auth.user?.id &&
     props.item.status === 'PENDING' &&
@@ -79,8 +82,9 @@ const isDirty = computed(() => {
   const contentDirty =
     canEditDraftFields.value && editContent.value.trim() !== (props.item.content || '').trim()
   const replyDirty =
-    isAdmin.value && editCustomerReply.value.trim() !== (props.item.customerReply || '').trim()
-  const noteDirty = editInternalNote.value.trim() !== (props.item.internalNote || '').trim()
+    canReview.value && editCustomerReply.value.trim() !== (props.item.customerReply || '').trim()
+  const noteDirty =
+    canSubmit.value && editInternalNote.value.trim() !== (props.item.internalNote || '').trim()
   return contentDirty || replyDirty || noteDirty
 })
 
@@ -179,7 +183,7 @@ async function saveTexts() {
     if (canEditDraftFields.value) {
       payload.content = editContent.value.trim()
     }
-    if (isAdmin.value) {
+    if (canReview.value) {
       payload.customerReply = editCustomerReply.value.trim() || null
     }
     const updated = await feedbackApi.updateItem(props.item.id, payload)
@@ -192,7 +196,7 @@ async function saveTexts() {
 }
 
 async function handleUnlink(workItemId: number, code: string) {
-  if (!props.item || !isAdmin.value) return
+  if (!props.item || !canReview.value) return
   try {
     await ElMessageBox.confirm(`确定取消关联研发需求 ${code} 吗？`, '取消关联', {
       type: 'warning',
@@ -330,7 +334,7 @@ function formatTime(iso: string) {
 
     <div v-if="item" class="drawer-body">
       <!-- Editable Property Sheet (Admin) / Summary (Member) -->
-      <div v-if="isAdmin" class="prop-sheet">
+      <div v-if="canReview" class="prop-sheet">
         <label class="prop-field">
           <span class="prop-label">反馈状态</span>
           <el-select
@@ -520,7 +524,7 @@ function formatTime(iso: string) {
           <span class="text-xs font-semibold text-slate-700">
             关联研发需求与排期（{{ item.linkedWorkItems.length }}）
           </span>
-          <div v-if="isAdmin" class="flex items-center gap-1.5">
+          <div v-if="canReview" class="flex items-center gap-1.5">
             <el-button
               size="small"
               type="primary"
@@ -575,7 +579,7 @@ function formatTime(iso: string) {
               <div class="text-xs text-slate-600 truncate mt-1">{{ wi.description }}</div>
             </div>
             <el-button
-              v-if="isAdmin"
+              v-if="canReview"
               size="small"
               link
               type="danger"
@@ -610,8 +614,8 @@ function formatTime(iso: string) {
           <span class="vis-badge is-public">客户分享页可见</span>
         </div>
         <RichImageField
-          :model-value="isAdmin ? editCustomerReply : item.customerReply || ''"
-          :readonly="!isAdmin"
+          :model-value="canReview ? editCustomerReply : item.customerReply || ''"
+          :readonly="!canReview"
           :rows="3"
           placeholder="写给客户的回复、已有功能指引、不处理原因或上线说明..."
           empty-text="暂无对外答复"
@@ -626,16 +630,16 @@ function formatTime(iso: string) {
           <span class="vis-badge is-private">仅内部可见 · 对外严格隐藏</span>
         </div>
         <RichImageField
-          :model-value="editInternalNote"
-          :readonly="false"
+          :model-value="canSubmit ? editInternalNote : item.internalNote || ''"
+          :readonly="!canSubmit"
           :rows="3"
-          placeholder="记录技术评估、工作量判断、合同范围、架构方案等（全员可写，客户完全不可见）..."
+          placeholder="记录技术评估、工作量判断、合同范围、架构方案等（客户完全不可见）..."
           empty-text="暂无内部备注"
           @update:model-value="(v) => (editInternalNote = v)"
         />
       </div>
 
-      <div class="flex items-center justify-between gap-2">
+      <div v-if="canSubmit || canReview" class="flex items-center justify-between gap-2">
         <span class="text-[11.5px] text-slate-400">
           {{ isDirty ? '有未保存的文本更改，可按 ⌘/Ctrl+S 快速保存' : '上方属性修改后自动保存' }}
         </span>

@@ -400,10 +400,10 @@ function formatShortTime(iso: string) {
           >
             {{ showBreakdown ? '收起分布统计' : '查看项目/成员统计' }}
           </el-button>
-          <el-button v-if="auth.isAdmin" size="small" :icon="Upload" @click="importVisible = true">
+          <el-button v-if="auth.can('work_item:import')" size="small" :icon="Upload" @click="importVisible = true">
             导入历史 Excel
           </el-button>
-          <el-button size="small" :icon="Download" @click="exportVisible = true">
+          <el-button v-if="auth.can('work_item:export')" size="small" :icon="Download" @click="exportVisible = true">
             导出 / 汇报
           </el-button>
         </div>

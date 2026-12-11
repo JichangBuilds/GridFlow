@@ -12,6 +12,7 @@ import { getLastBootstrapSummary } from './lib/db-bootstrap.js'
 import { registerAuthPlugin } from './plugins/auth.js'
 import { authRoutes } from './modules/auth/routes.js'
 import { userRoutes } from './modules/users/routes.js'
+import { roleRoutes } from './modules/roles/routes.js'
 import { projectRoutes } from './modules/projects/routes.js'
 import { sprintRoutes } from './modules/sprints/routes.js'
 import { workItemRoutes } from './modules/work-items/routes.js'
@@ -78,6 +79,7 @@ export async function buildApp() {
 
   await authRoutes(app)
   await userRoutes(app)
+  await roleRoutes(app)
   await projectRoutes(app)
   await sprintRoutes(app)
   await workItemRoutes(app)

@@ -357,7 +357,7 @@ export async function storageRoutes(app: FastifyInstance) {
   // ================= Multi-Config Management (Admin) =================
 
   // 1) 获取全部 OBS 存储配置列表
-  app.get('/api/storage/obs/configs', { preHandler: [app.requireAdmin] }, async () => {
+  app.get('/api/storage/obs/configs', { preHandler: [app.requirePermission('system:storage:manage')] }, async () => {
     await ensureMigratedObsConfigs()
     const rows = await prisma.storageObsConfig.findMany({
       orderBy: [{ isPrimary: 'desc' }, { updatedAt: 'desc' }, { id: 'asc' }]
@@ -366,7 +366,7 @@ export async function storageRoutes(app: FastifyInstance) {
   })
 
   // 2) 新增 OBS 存储配置
-  app.post('/api/storage/obs/configs', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/storage/obs/configs', { preHandler: [app.requirePermission('system:storage:manage')] }, async (request, reply) => {
     const parsed = createObsConfigSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || 'OBS 配置参数有误' })
@@ -437,7 +437,7 @@ export async function storageRoutes(app: FastifyInstance) {
   })
 
   // 3) 更新 OBS 存储配置
-  app.patch('/api/storage/obs/configs/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.patch('/api/storage/obs/configs/:id', { preHandler: [app.requirePermission('system:storage:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效配置 ID' })
 
@@ -538,7 +538,7 @@ export async function storageRoutes(app: FastifyInstance) {
   })
 
   // 4) 设为主配置（原子切换，自动校验完整性并启用）
-  app.post('/api/storage/obs/configs/:id/set-primary', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/storage/obs/configs/:id/set-primary', { preHandler: [app.requirePermission('system:storage:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效配置 ID' })
 
@@ -566,7 +566,7 @@ export async function storageRoutes(app: FastifyInstance) {
   })
 
   // 5) 测试指定已保存配置的连通性与写入权限，并记录最近测试状态
-  app.post('/api/storage/obs/configs/:id/test', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/storage/obs/configs/:id/test', { preHandler: [app.requirePermission('system:storage:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效配置 ID' })
 
@@ -593,7 +593,7 @@ export async function storageRoutes(app: FastifyInstance) {
   })
 
   // 6) 删除指定 OBS 配置
-  app.delete('/api/storage/obs/configs/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.delete('/api/storage/obs/configs/:id', { preHandler: [app.requirePermission('system:storage:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效配置 ID' })
 
@@ -612,7 +612,7 @@ export async function storageRoutes(app: FastifyInstance) {
   // ================= Legacy Compatible & Runtime Endpoints =================
 
   // 获取当前主配置（兼容旧调用）
-  app.get('/api/storage/obs/config', { preHandler: [app.requireAdmin] }, async () => {
+  app.get('/api/storage/obs/config', { preHandler: [app.requirePermission('system:storage:manage')] }, async () => {
     const primary = await getPrimaryObsRecord()
     return { config: toLegacyDTO(primary) }
   })
@@ -628,7 +628,7 @@ export async function storageRoutes(app: FastifyInstance) {
   })
 
   // 保存当前主配置（兼容旧调用）
-  app.put('/api/storage/obs/config', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.put('/api/storage/obs/config', { preHandler: [app.requirePermission('system:storage:manage')] }, async (request, reply) => {
     const parsed = updateLegacyConfigSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || 'OBS 配置参数有误' })
@@ -715,7 +715,7 @@ export async function storageRoutes(app: FastifyInstance) {
   })
 
   // 表单内实时测试华为云 OBS 连通性与写入权限（支持按 configId 复用已加密密钥）
-  app.post('/api/storage/obs/test', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/storage/obs/test', { preHandler: [app.requirePermission('system:storage:manage')] }, async (request, reply) => {
     const parsed = testConfigSchema.safeParse(request.body ?? {})
     if (!parsed.success) {
       return reply.code(400).send({ message: '测试参数有误' })

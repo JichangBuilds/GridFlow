@@ -19,10 +19,12 @@ import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
+import UserPermissionsDrawer from '@/components/system/UserPermissionsDrawer.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
 const workspace = useWorkspaceStore()
+const myPermsOpen = ref(false)
 
 // Profile
 const profileForm = reactive({
@@ -210,15 +212,26 @@ onMounted(() => {
               <div class="identity-name-row">
                 <h2 class="identity-name">{{ auth.user?.realName || '当前用户' }}</h2>
                 <span
+                  v-for="r in auth.roles"
+                  :key="r.id"
                   class="pm-pill compact-pill"
-                  :style="
-                    auth.isAdmin
-                      ? { color: '#b91c1c', backgroundColor: '#fef2f2', borderColor: '#fecaca' }
-                      : { color: '#1d4ed8', backgroundColor: '#eff6ff', borderColor: '#bfdbfe' }
-                  "
+                  :style="{
+                    color: r.color,
+                    backgroundColor: `${r.color}14`,
+                    borderColor: `${r.color}3d`
+                  }"
                 >
-                  {{ auth.isAdmin ? '管理员' : '研发成员' }}
+                  <span class="pm-pill-dot" :style="{ background: r.color }" />
+                  {{ r.name }}
                 </span>
+                <el-button
+                  size="small"
+                  link
+                  type="primary"
+                  @click="myPermsOpen = true"
+                >
+                  查看我的权限
+                </el-button>
               </div>
               <div class="identity-meta">
                 <button
@@ -454,13 +467,26 @@ onMounted(() => {
                   </el-button>
                 </div>
 
-                <div class="quick-links mt-5">
+                <div
+                  v-if="auth.can('devops:repo:view') || auth.can('devops:deploy:view')"
+                  class="quick-links mt-5"
+                >
                   <span class="text-xs text-slate-500">快捷进入已授权模块：</span>
                   <div class="flex items-center gap-2 flex-wrap mt-2">
-                    <el-button size="small" :icon="FolderOpened" @click="router.push('/code-repos')">
+                    <el-button
+                      v-if="auth.can('devops:repo:view')"
+                      size="small"
+                      :icon="FolderOpened"
+                      @click="router.push('/code-repos')"
+                    >
                       代码管理（Codeup）
                     </el-button>
-                    <el-button size="small" :icon="Promotion" @click="router.push('/deployments')">
+                    <el-button
+                      v-if="auth.can('devops:deploy:view')"
+                      size="small"
+                      :icon="Promotion"
+                      @click="router.push('/deployments')"
+                    >
                       服务部署（Flow）
                     </el-button>
                   </div>
@@ -517,6 +543,13 @@ onMounted(() => {
       :existing-binding="auth.user?.yunxiaoBinding"
       :enterprise-config="yunxiaoConfig"
       @saved="handleYunxiaoBound"
+    />
+
+    <UserPermissionsDrawer
+      v-model="myPermsOpen"
+      :user-id="auth.user?.id ?? null"
+      :user-name="auth.user?.realName"
+      :username="auth.user?.username"
     />
   </div>
 </template>

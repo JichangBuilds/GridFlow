@@ -10,6 +10,7 @@ import {
   getFeedbackPriorityMeta,
   getFeedbackStatusMeta,
   getFeedbackTypeMeta,
+  hasPermission,
   type CustomerFeedbackBoardDTO,
   type CustomerFeedbackBoardStatsDTO,
   type CustomerFeedbackItemDTO,
@@ -554,8 +555,16 @@ function checkPublicRateLimit(key: string, maxRequests: number, windowMs: number
 }
 
 export async function feedbackRoutes(app: FastifyInstance) {
+  const canViewFeedback = { preHandler: [app.requirePermission('feedback:view')] }
+  const canSubmitFeedback = {
+    preHandler: [app.requireAnyPermission(['feedback:submit', 'feedback:review'], '客户反馈操作')]
+  }
+  const canReviewFeedback = { preHandler: [app.requirePermission('feedback:review')] }
+  const canManageBoards = { preHandler: [app.requirePermission('feedback:board:manage')] }
+  const canExportFeedback = { preHandler: [app.requirePermission('feedback:export')] }
+
   // ==================== Summary (Sidebar Badge) ====================
-  app.get('/api/feedback/summary', { preHandler: [app.authenticate] }, async () => {
+  app.get('/api/feedback/summary', canViewFeedback, async () => {
     const [boardsCount, rows] = await Promise.all([
       prisma.customerFeedbackBoard.count({ where: { isArchived: false } }),
       prisma.customerFeedbackItem.findMany({
@@ -582,10 +591,10 @@ export async function feedbackRoutes(app: FastifyInstance) {
   })
 
   // ==================== Boards ====================
-  app.get('/api/feedback/boards', { preHandler: [app.authenticate] }, async (request) => {
+  app.get('/api/feedback/boards', canViewFeedback, async (request) => {
     const q = request.query as { includeArchived?: string }
-    const isAdmin = request.user.role === 'ADMIN'
-    const includeArchived = q.includeArchived === 'true' && isAdmin
+    const canManageBoard = hasPermission(request.user, 'feedback:board:manage')
+    const includeArchived = q.includeArchived === 'true' && canManageBoard
 
     const [boards, itemRows] = await Promise.all([
       prisma.customerFeedbackBoard.findMany({
@@ -646,7 +655,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
       shareEnabled: b.shareEnabled,
       shareToken: b.shareToken,
       hasSharePasscode: Boolean(b.sharePasscode),
-      ...(isAdmin ? { sharePasscode: b.sharePasscode } : {}),
+      ...(canManageBoard ? { sharePasscode: b.sharePasscode } : {}),
       allowPublicSubmit: b.allowPublicSubmit,
       sortOrder: b.sortOrder,
       isArchived: b.isArchived,
@@ -677,7 +686,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post('/api/feedback/boards', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/feedback/boards', canManageBoards, async (request, reply) => {
     const parsed = createBoardSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
@@ -770,7 +779,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return reply.code(201).send({ board: dto })
   })
 
-  app.patch('/api/feedback/boards/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.patch('/api/feedback/boards/:id', canManageBoards, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效反馈本 ID' })
 
@@ -836,7 +845,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/feedback/boards/:id/reset-share-token',
-    { preHandler: [app.requireAdmin] },
+    canManageBoards,
     async (request, reply) => {
       const id = Number((request.params as { id: string }).id)
       if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效反馈本 ID' })
@@ -853,7 +862,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
   )
 
-  app.delete('/api/feedback/boards/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.delete('/api/feedback/boards/:id', canManageBoards, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效反馈本 ID' })
 
@@ -882,7 +891,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
   })
 
   // ==================== Sections ====================
-  app.post('/api/feedback/boards/:id/sections', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/feedback/boards/:id/sections', canManageBoards, async (request, reply) => {
     const boardId = Number((request.params as { id: string }).id)
     if (!Number.isInteger(boardId)) return reply.code(400).send({ message: '无效反馈本 ID' })
 
@@ -927,7 +936,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     })
   })
 
-  app.patch('/api/feedback/sections/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.patch('/api/feedback/sections/:id', canManageBoards, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效专题 ID' })
 
@@ -964,7 +973,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
   })
 
-  app.delete('/api/feedback/sections/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.delete('/api/feedback/sections/:id', canManageBoards, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效专题 ID' })
 
@@ -972,7 +981,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return { message: '专题已删除，原专题下的反馈已保留在当前客户反馈本中' }
   })
 
-  app.get('/api/feedback/boards/:id/facets', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/feedback/boards/:id/facets', canViewFeedback, async (request, reply) => {
     const boardId = Number((request.params as { id: string }).id)
     if (!Number.isInteger(boardId)) return reply.code(400).send({ message: '无效反馈本 ID' })
 
@@ -998,7 +1007,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
   })
 
   // ==================== Feedback Items ====================
-  app.get('/api/feedback/items', { preHandler: [app.authenticate] }, async (request) => {
+  app.get('/api/feedback/items', canViewFeedback, async (request) => {
     const q = request.query as {
       boardId?: string
       boardIds?: string
@@ -1152,13 +1161,13 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post('/api/feedback/items', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.post('/api/feedback/items', canSubmitFeedback, async (request, reply) => {
     const parsed = createFeedbackItemSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
     const d = parsed.data
-    const isAdmin = request.user.role === 'ADMIN'
+    const canReview = hasPermission(request.user, 'feedback:review')
 
     const board = await prisma.customerFeedbackBoard.findUnique({ where: { id: d.boardId } })
     if (!board) return reply.code(404).send({ message: '客户反馈本不存在' })
@@ -1169,7 +1178,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         _max: { seqNo: true, sortOrder: true }
       })
       const nextSeq = (maxAgg._max.seqNo ?? 0) + 1
-      const status: FeedbackStatus = isAdmin ? (d.status ?? 'PENDING') : 'PENDING'
+      const status: FeedbackStatus = canReview ? (d.status ?? 'PENDING') : 'PENDING'
 
       const item = await tx.customerFeedbackItem.create({
         data: {
@@ -1184,9 +1193,9 @@ export async function feedbackRoutes(app: FastifyInstance) {
           content: d.content,
           priority: d.priority,
           status,
-          plannedReleaseHint: isAdmin ? d.plannedReleaseHint || null : null,
-          estimatedDays: isAdmin && d.estimatedDays !== undefined ? d.estimatedDays : null,
-          customerReply: isAdmin ? d.customerReply || null : null,
+          plannedReleaseHint: canReview ? d.plannedReleaseHint || null : null,
+          estimatedDays: canReview && d.estimatedDays !== undefined ? d.estimatedDays : null,
+          customerReply: canReview ? d.customerReply || null : null,
           internalNote: d.internalNote || null,
           source: 'INTERNAL',
           closedAt: status === 'RELEASED' || status === 'REJECTED' ? new Date() : null,
@@ -1212,13 +1221,13 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return reply.code(201).send({ item: formatFeedbackItem(created) })
   })
 
-  app.post('/api/feedback/items/batch-create', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.post('/api/feedback/items/batch-create', canSubmitFeedback, async (request, reply) => {
     const parsed = batchCreateFeedbackSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
     const { boardId, sectionId, items: rows } = parsed.data
-    const isAdmin = request.user.role === 'ADMIN'
+    const canReview = hasPermission(request.user, 'feedback:review')
 
     const board = await prisma.customerFeedbackBoard.findUnique({ where: { id: boardId } })
     if (!board) return reply.code(404).send({ message: '客户反馈本不存在' })
@@ -1233,7 +1242,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
       const list: FeedbackItemWithRel[] = []
 
       for (const r of rows) {
-        const status: FeedbackStatus = isAdmin ? (r.status ?? 'PENDING') : 'PENDING'
+        const status: FeedbackStatus = canReview ? (r.status ?? 'PENDING') : 'PENDING'
         const item = await tx.customerFeedbackItem.create({
           data: {
             boardId,
@@ -1246,7 +1255,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
             content: r.content,
             priority: r.priority,
             status,
-            customerReply: isAdmin ? r.customerReply || null : null,
+            customerReply: canReview ? r.customerReply || null : null,
             internalNote: r.internalNote || null,
             source: 'INTERNAL',
             closedAt: status === 'RELEASED' || status === 'REJECTED' ? new Date() : null,
@@ -1274,7 +1283,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return reply.code(201).send({ items: created.map(formatFeedbackItem), count: created.length })
   })
 
-  app.patch('/api/feedback/items/:id', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.patch('/api/feedback/items/:id', canSubmitFeedback, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效反馈 ID' })
 
@@ -1290,11 +1299,11 @@ export async function feedbackRoutes(app: FastifyInstance) {
     if (!existing) return reply.code(404).send({ message: '反馈记录不存在' })
 
     const d = parsed.data
-    const isAdmin = request.user.role === 'ADMIN'
+    const canReview = hasPermission(request.user, 'feedback:review')
 
-    // RBAC: MEMBER 可编辑内部备注；若是本人创建且尚在待确认阶段，也可微调模块/提出人/内容
-    if (!isAdmin) {
-      const adminOnlyKeys: Array<keyof typeof d> = [
+    // RBAC: 无评审权限时仅可编辑内部备注，或微调本人创建且待确认的草稿
+    if (!canReview) {
+      const reviewOnlyKeys: Array<keyof typeof d> = [
         'status',
         'customerReply',
         'plannedReleaseHint',
@@ -1304,10 +1313,10 @@ export async function feedbackRoutes(app: FastifyInstance) {
         'priority',
         'sectionId'
       ]
-      const touchedAdminField = adminOnlyKeys.some((k) => d[k] !== undefined)
-      if (touchedAdminField) {
+      const touchedReviewField = reviewOnlyKeys.some((k) => d[k] !== undefined)
+      if (touchedReviewField) {
         return reply.code(403).send({
-          message: '普通成员仅可维护「内部研发备注」，评审状态、对外答复与排期信息请由管理员操作'
+          message: '当前账号缺少「反馈评审与转研发」权限，仅可维护内部研发备注'
         })
       }
 
@@ -1322,7 +1331,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
       if (touchedDraftField && !isSelfPendingDraft) {
         return reply.code(403).send({
-          message: '普通成员仅可修改「内部研发备注」，或修改本人登记且尚未确认的反馈原文'
+          message: '当前仅可修改「内部研发备注」，或修改本人登记且尚未确认的反馈原文'
         })
       }
     }
@@ -1439,7 +1448,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return { item: formatFeedbackItem(updated) }
   })
 
-  app.post('/api/feedback/items/batch-update', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/feedback/items/batch-update', canReviewFeedback, async (request, reply) => {
     const parsed = batchUpdateFeedbackSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
@@ -1491,7 +1500,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return { items: updated.map(formatFeedbackItem), count: updated.length }
   })
 
-  app.delete('/api/feedback/items/:id', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.delete('/api/feedback/items/:id', canSubmitFeedback, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效反馈 ID' })
 
@@ -1501,13 +1510,13 @@ export async function feedbackRoutes(app: FastifyInstance) {
     })
     if (!existing) return reply.code(404).send({ message: '反馈记录不存在' })
 
-    if (request.user.role !== 'ADMIN') {
+    if (!hasPermission(request.user, 'feedback:review')) {
       const canSelfDelete =
         existing.createdById === request.user.id &&
         existing.status === 'PENDING' &&
         existing._count.workItemLinks === 0
       if (!canSelfDelete) {
-        return reply.code(403).send({ message: '普通成员仅可删除本人登记且未确认的反馈，其余请联系管理员' })
+        return reply.code(403).send({ message: '当前仅可删除本人登记且未确认的反馈，其余需要「反馈评审与转研发」权限' })
       }
     }
 
@@ -1515,7 +1524,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return { message: '反馈记录已删除' }
   })
 
-  app.post('/api/feedback/items/batch-delete', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/feedback/items/batch-delete', canReviewFeedback, async (request, reply) => {
     const parsed = z
       .object({ ids: z.array(z.number().int().positive()).min(1) })
       .safeParse(request.body)
@@ -1527,7 +1536,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return { deletedCount: res.count }
   })
 
-  app.get('/api/feedback/items/:id/logs', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/feedback/items/:id/logs', canViewFeedback, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效反馈 ID' })
 
@@ -1553,7 +1562,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
   })
 
   // ==================== Convert & Link to WorkItems ====================
-  app.post('/api/feedback/items/:id/convert', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/feedback/items/:id/convert', canReviewFeedback, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效反馈 ID' })
 
@@ -1672,7 +1681,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/feedback/items/batch-convert',
-    { preHandler: [app.requireAdmin] },
+    canReviewFeedback,
     async (request, reply) => {
       const parsed = batchConvertSchema.safeParse(request.body)
       if (!parsed.success) {
@@ -1802,7 +1811,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
   )
 
-  app.post('/api/feedback/items/:id/links', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/feedback/items/:id/links', canReviewFeedback, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效反馈 ID' })
 
@@ -1858,7 +1867,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
   app.delete(
     '/api/feedback/items/:id/links/:workItemId',
-    { preHandler: [app.requireAdmin] },
+    canReviewFeedback,
     async (request, reply) => {
       const params = request.params as { id: string; workItemId: string }
       const id = Number(params.id)
@@ -1901,7 +1910,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
   )
 
   // ==================== Releases ====================
-  app.get('/api/feedback/boards/:id/releases', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/feedback/boards/:id/releases', canViewFeedback, async (request, reply) => {
     const boardId = Number((request.params as { id: string }).id)
     if (!Number.isInteger(boardId)) return reply.code(400).send({ message: '无效反馈本 ID' })
 
@@ -1957,7 +1966,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return { items: dtoList }
   })
 
-  app.post('/api/feedback/boards/:id/releases', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/feedback/boards/:id/releases', canManageBoards, async (request, reply) => {
     const boardId = Number((request.params as { id: string }).id)
     if (!Number.isInteger(boardId)) return reply.code(400).send({ message: '无效反馈本 ID' })
 
@@ -2062,7 +2071,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return reply.code(201).send({ release: dto })
   })
 
-  app.patch('/api/feedback/releases/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.patch('/api/feedback/releases/:id', canManageBoards, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效发布记录 ID' })
 
@@ -2118,7 +2127,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
   })
 
-  app.delete('/api/feedback/releases/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.delete('/api/feedback/releases/:id', canManageBoards, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效发布记录 ID' })
 
@@ -2302,16 +2311,16 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
   }
 
-  app.get('/api/feedback/tencent-docs/auth/status', { preHandler: [app.requireAdmin] }, async () => {
+  app.get('/api/feedback/tencent-docs/auth/status', canManageBoards, async () => {
     const authStatus = await getTencentDocsAuthStatus()
     return { authStatus }
   })
 
-  app.post('/api/feedback/tencent-docs/auth/start', { preHandler: [app.requireAdmin] }, async () => {
+  app.post('/api/feedback/tencent-docs/auth/start', canManageBoards, async () => {
     return startTencentDocsOAuth()
   })
 
-  app.post('/api/feedback/tencent-docs/auth/poll', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/feedback/tencent-docs/auth/poll', canManageBoards, async (request, reply) => {
     const parsed = tencentDocPollSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: '授权会话码无效' })
@@ -2319,7 +2328,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     return pollTencentDocsOAuth(parsed.data.code, request.user.realName)
   })
 
-  app.put('/api/feedback/tencent-docs/auth/token', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.put('/api/feedback/tencent-docs/auth/token', canManageBoards, async (request, reply) => {
     const parsed = tencentDocSaveTokenSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
@@ -2333,7 +2342,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
   })
 
-  app.delete('/api/feedback/tencent-docs/auth/token', { preHandler: [app.requireAdmin] }, async () => {
+  app.delete('/api/feedback/tencent-docs/auth/token', canManageBoards, async () => {
     await clearTencentDocsToken()
     return { message: '已解除腾讯文档授权绑定' }
   })
@@ -2341,7 +2350,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
   // Single-board preview directly from a Tencent Docs URL
   app.post(
     '/api/feedback/boards/:id/import/tencent-doc/preview',
-    { preHandler: [app.requireAdmin] },
+    canManageBoards,
     async (request, reply) => {
       const boardId = Number((request.params as { id: string }).id)
       if (!Number.isInteger(boardId)) return reply.code(400).send({ message: '无效反馈本 ID' })
@@ -2383,7 +2392,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
   // Batch analyze one or multiple Tencent Docs links (supports raw WeChat/DingTalk share text)
   app.post(
     '/api/feedback/import/tencent-docs/analyze',
-    { preHandler: [app.requireAdmin] },
+    canManageBoards,
     async (request, reply) => {
       const parsed = tencentDocsBatchAnalyzeSchema.safeParse(request.body ?? {})
       if (!parsed.success) {
@@ -2503,7 +2512,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
   // Batch commit analyzed Tencent Docs into new or existing boards
   app.post(
     '/api/feedback/import/tencent-docs/commit',
-    { preHandler: [app.requireAdmin] },
+    canManageBoards,
     async (request, reply) => {
       const parsed = tencentDocsBatchCommitSchema.safeParse(request.body)
       if (!parsed.success) {
@@ -2609,7 +2618,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
   // ==================== Excel Import & Export ====================
   app.post(
     '/api/feedback/boards/:id/import/preview',
-    { preHandler: [app.requireAdmin] },
+    canManageBoards,
     async (request, reply) => {
       const boardId = Number((request.params as { id: string }).id)
       if (!Number.isInteger(boardId)) return reply.code(400).send({ message: '无效反馈本 ID' })
@@ -2628,7 +2637,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/feedback/boards/:id/import/commit',
-    { preHandler: [app.requireAdmin] },
+    canManageBoards,
     async (request, reply) => {
       const boardId = Number((request.params as { id: string }).id)
       if (!Number.isInteger(boardId)) return reply.code(400).send({ message: '无效反馈本 ID' })
@@ -2649,7 +2658,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
   )
 
-  app.get('/api/feedback/boards/:id/export', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/feedback/boards/:id/export', canExportFeedback, async (request, reply) => {
     const boardId = Number((request.params as { id: string }).id)
     if (!Number.isInteger(boardId)) return reply.code(400).send({ message: '无效反馈本 ID' })
 

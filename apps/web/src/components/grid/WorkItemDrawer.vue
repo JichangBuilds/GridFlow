@@ -53,19 +53,20 @@ function jumpToCustomerFeedback(boardId: number, feedbackId: number) {
   })
 }
 
+const canManageAll = computed(() => auth.can('work_item:manage_all'))
 const effectiveReadonly = computed(
   () => props.readonly || !props.item || !canEditWorkItem(props.item, auth.user)
 )
 const canEditOwner = computed(() => {
   if (effectiveReadonly.value || !props.item) return false
-  if (auth.isAdmin) return true
+  if (canManageAll.value) return true
   return props.item.createdById === auth.user?.id
 })
 const assignableSprints = computed(() =>
-  auth.isAdmin ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
+  canManageAll.value ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
 )
 const assignableUsers = computed(() =>
-  auth.isAdmin ? workspace.users : auth.user ? [auth.user] : []
+  canManageAll.value ? workspace.users : auth.user ? [auth.user] : []
 )
 const moduleSuggestions = computed(() =>
   props.item ? workspace.modulesByProject[props.item.projectId] || [] : []
@@ -74,8 +75,11 @@ const moduleSuggestions = computed(() =>
 const readonlyReason = computed(() => {
   if (props.readonly || !props.item) return ''
   if (canEditWorkItem(props.item, auth.user)) return ''
+  if (!auth.canAny(['work_item:write', 'work_item:manage_all'])) {
+    return '当前账号仅具备查看权限，不可编辑需求'
+  }
   if (isWorkItemInClosedSprint(props.item)) {
-    return '所在迭代已归档，当前仅管理员可修改'
+    return '所在迭代已归档，当前仅具备「全局需求管理」权限者可修改'
   }
   return '他人负责的需求，当前仅支持查看详情与变更记录'
 })
@@ -359,7 +363,7 @@ function formatTime(iso: string) {
             <el-option
               v-for="u in assignableUsers"
               :key="u.id"
-              :label="auth.isAdmin ? u.realName : `${u.realName}（本人）`"
+              :label="canManageAll ? u.realName : `${u.realName}（本人）`"
               :value="u.id"
             />
           </el-select>

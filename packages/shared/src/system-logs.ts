@@ -25,6 +25,7 @@ export const OPERATION_LOG_MODULES = [
   '资源台账',
   '云效',
   '成员管理',
+  '角色权限',
   '基础管理',
   '个人中心',
   '其他'

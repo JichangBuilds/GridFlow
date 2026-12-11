@@ -9,8 +9,11 @@ import type {
   LoginLogSummaryDTO,
   LoginType,
   OperationLogPagedResponse,
+  PermissionCode,
   ProjectCategory,
   ProjectDTO,
+  RoleDTO,
+  RoleMemberDTO,
   SprintDeleteWorkItemAction,
   SprintDTO,
   SprintPagedResponse,
@@ -19,6 +22,7 @@ import type {
   StorageObsConfigUpsertPayload,
   UploadedImageDTO,
   UserDTO,
+  UserEffectivePermissionsDTO,
   UserRole,
   WorkItemDTO,
   WorkItemLogDTO,
@@ -79,7 +83,13 @@ export const userApi = {
     })
     return data.username
   },
-  async create(payload: { username?: string; realName: string; password?: string; role: UserRole }) {
+  async create(payload: {
+    username?: string
+    realName: string
+    password?: string
+    role?: UserRole
+    roleIds?: number[]
+  }) {
     const { data } = await apiClient.post<{ user: UserDTO; initialPassword: string }>(
       '/users',
       payload
@@ -88,16 +98,86 @@ export const userApi = {
   },
   async update(
     id: number,
-    payload: { username?: string; realName?: string; role?: UserRole; isActive?: boolean }
+    payload: {
+      username?: string
+      realName?: string
+      role?: UserRole
+      roleIds?: number[]
+      isActive?: boolean
+    }
   ) {
     const { data } = await apiClient.patch<{ user: UserDTO }>(`/users/${id}`, payload)
     return data.user
+  },
+  async getPermissions(id: number) {
+    const { data } = await apiClient.get<UserEffectivePermissionsDTO>(`/users/${id}/permissions`)
+    return data
   },
   async resetPassword(id: number, password?: string) {
     const { data } = await apiClient.post<{ message: string; newPassword: string }>(
       `/users/${id}/reset-password`,
       password ? { password } : {}
     )
+    return data
+  }
+}
+
+// Roles & RBAC Permissions
+export const roleApi = {
+  async list() {
+    const { data } = await apiClient.get<{ items: RoleDTO[] }>('/roles')
+    return data.items
+  },
+  async create(payload: {
+    name: string
+    code?: string
+    description?: string | null
+    color?: string
+    sortOrder?: number
+    copyFromRoleId?: number | null
+    permissions?: PermissionCode[]
+  }) {
+    const { data } = await apiClient.post<{ role: RoleDTO }>('/roles', payload)
+    return data.role
+  },
+  async update(
+    id: number,
+    payload: {
+      name?: string
+      description?: string | null
+      color?: string
+      sortOrder?: number
+    }
+  ) {
+    const { data } = await apiClient.patch<{ role: RoleDTO }>(`/roles/${id}`, payload)
+    return data.role
+  },
+  async updatePermissions(id: number, permissions: PermissionCode[]) {
+    const { data } = await apiClient.put<{ role: RoleDTO }>(`/roles/${id}/permissions`, {
+      permissions
+    })
+    return data.role
+  },
+  async resetDefault(id: number) {
+    const { data } = await apiClient.post<{ role: RoleDTO }>(`/roles/${id}/reset-default`)
+    return data.role
+  },
+  async remove(id: number) {
+    const { data } = await apiClient.delete<{ message: string }>(`/roles/${id}`)
+    return data
+  },
+  async listMembers(id: number) {
+    const { data } = await apiClient.get<{ items: RoleMemberDTO[] }>(`/roles/${id}/members`)
+    return data.items
+  },
+  async addMembers(id: number, userIds: number[]) {
+    const { data } = await apiClient.post<{ addedCount: number }>(`/roles/${id}/members`, {
+      userIds
+    })
+    return data
+  },
+  async removeMember(id: number, userId: number) {
+    const { data } = await apiClient.delete<{ message: string }>(`/roles/${id}/members/${userId}`)
     return data
   }
 }

@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import { z } from 'zod'
 import { prisma } from '../../lib/prisma.js'
 import { resolveInitialMemberPassword } from '../../config/env.js'
+import { assignDefaultMemberRole } from '../../lib/rbac.js'
 import { generateUniqueWorkItemCode } from '../../lib/code-gen.js'
 import { WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { parseExcelBuffer } from './importer.js'
@@ -76,7 +77,7 @@ const PROJECT_COLORS = [
 export async function excelRoutes(app: FastifyInstance) {
   app.post(
     '/api/excel/import/preview',
-    { preHandler: [app.requireAdmin] },
+    { preHandler: [app.requirePermission('work_item:import')] },
     async (request, reply) => {
       const file = await request.file()
       if (!file) {
@@ -94,7 +95,7 @@ export async function excelRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/excel/import/commit',
-    { preHandler: [app.requireAdmin] },
+    { preHandler: [app.requirePermission('work_item:import')] },
     async (request, reply) => {
       const parsed = commitImportSchema.safeParse(request.body)
       if (!parsed.success) {
@@ -161,6 +162,7 @@ export async function excelRoutes(app: FastifyInstance) {
               isActive: true
             }
           })
+          await assignDefaultMemberRole(prisma, created.id)
           existingUsernames.add(created.username)
           userByRealName.set(created.realName, created.id)
           summary.createdMembers++
@@ -272,7 +274,7 @@ export async function excelRoutes(app: FastifyInstance) {
     }
   )
 
-  app.get('/api/excel/export', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/excel/export', { preHandler: [app.requirePermission('work_item:export')] }, async (request, reply) => {
     const q = request.query as {
       sprintId?: string
       projectIds?: string
@@ -326,7 +328,7 @@ export async function excelRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/excel/export-report',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('work_item:export')] },
     async (request, reply) => {
       const parsed = exportReportSchema.safeParse(request.body || {})
       if (!parsed.success) {

@@ -1306,5 +1306,104 @@ CREATE TABLE IF NOT EXISTS \`customer_feedback_logs\` (
           'ALTER TABLE `customer_feedback_logs` ADD CONSTRAINT `customer_feedback_logs_operator_id_fkey` FOREIGN KEY (`operator_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
       }
     ]
+  },
+  {
+    id: '20261211_010_rbac_roles_and_permissions',
+    description: '新增多角色 RBAC 权限管理表（roles、role_permissions、user_roles）',
+    tables: [
+      {
+        name: 'roles',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`roles\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`code\` VARCHAR(64) NOT NULL,
+  \`name\` VARCHAR(64) NOT NULL,
+  \`description\` VARCHAR(255) NULL,
+  \`color\` VARCHAR(20) NOT NULL DEFAULT '#2563eb',
+  \`is_system\` BOOLEAN NOT NULL DEFAULT false,
+  \`is_super_admin\` BOOLEAN NOT NULL DEFAULT false,
+  \`sort_order\` INTEGER NOT NULL DEFAULT 100,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`roles_code_key\`(\`code\`),
+  UNIQUE INDEX \`roles_name_key\`(\`name\`),
+  INDEX \`roles_sort_order_idx\`(\`sort_order\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'code', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'name', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'description', definitionSql: 'VARCHAR(255) NULL' },
+          { name: 'color', definitionSql: "VARCHAR(20) NOT NULL DEFAULT '#2563eb'" },
+          { name: 'is_system', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'is_super_admin', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 100' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'role_permissions',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`role_permissions\` (
+  \`role_id\` INTEGER NOT NULL,
+  \`permission_code\` VARCHAR(64) NOT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`role_permissions_permission_code_idx\`(\`permission_code\`),
+  PRIMARY KEY (\`role_id\`, \`permission_code\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'role_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'permission_code', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'user_roles',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`user_roles\` (
+  \`user_id\` INTEGER NOT NULL,
+  \`role_id\` INTEGER NOT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`user_roles_role_id_idx\`(\`role_id\`),
+  PRIMARY KEY (\`user_id\`, \`role_id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'user_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'role_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'role_permissions',
+        referencedTable: 'roles',
+        constraintName: 'role_permissions_role_id_fkey',
+        addSql:
+          'ALTER TABLE `role_permissions` ADD CONSTRAINT `role_permissions_role_id_fkey` FOREIGN KEY (`role_id`) REFERENCES `roles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'user_roles',
+        referencedTable: 'users',
+        constraintName: 'user_roles_user_id_fkey',
+        addSql:
+          'ALTER TABLE `user_roles` ADD CONSTRAINT `user_roles_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'user_roles',
+        referencedTable: 'roles',
+        constraintName: 'user_roles_role_id_fkey',
+        addSql:
+          'ALTER TABLE `user_roles` ADD CONSTRAINT `user_roles_role_id_fkey` FOREIGN KEY (`role_id`) REFERENCES `roles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      }
+    ]
   }
 ]

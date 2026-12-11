@@ -369,7 +369,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   })
 
   // Legacy singleton update (maps to primary config for backward compatibility)
-  app.put('/api/yunxiao/config', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.put('/api/yunxiao/config', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async (request, reply) => {
     const parsed = updateConfigSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
@@ -411,7 +411,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   })
 
   // Multi-config list (Admin)
-  app.get('/api/yunxiao/configs', { preHandler: [app.requireAdmin] }, async () => {
+  app.get('/api/yunxiao/configs', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async () => {
     await ensureMigratedYunxiaoConfigs()
     const [rows, countMap] = await Promise.all([
       prisma.yunxiaoEnterpriseConfig.findMany({
@@ -425,7 +425,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   })
 
   // Create Yunxiao enterprise config (Admin)
-  app.post('/api/yunxiao/configs', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/yunxiao/configs', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async (request, reply) => {
     const parsed = createYunxiaoConfigSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '配置参数有误' })
@@ -463,7 +463,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   })
 
   // Update Yunxiao enterprise config (Admin)
-  app.patch('/api/yunxiao/configs/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.patch('/api/yunxiao/configs/:id', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效配置 ID' })
 
@@ -507,7 +507,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   })
 
   // Set Primary Yunxiao enterprise config (Admin)
-  app.post('/api/yunxiao/configs/:id/set-primary', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/yunxiao/configs/:id/set-primary', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效配置 ID' })
 
@@ -532,7 +532,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   })
 
   // Delete Yunxiao enterprise config (Admin)
-  app.delete('/api/yunxiao/configs/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.delete('/api/yunxiao/configs/:id', { preHandler: [app.requirePermission('system:yunxiao:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效配置 ID' })
 
@@ -601,7 +601,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   })
 
   // Admin: bind/update a specific team member's Yunxiao PAT
-  app.put('/api/yunxiao/users/:userId/binding', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.put('/api/yunxiao/users/:userId/binding', { preHandler: [app.requirePermission('system:user:manage')] }, async (request, reply) => {
     const targetUserId = Number((request.params as { userId: string }).userId)
     if (!Number.isInteger(targetUserId)) {
       return reply.code(400).send({ message: '无效的用户 ID' })
@@ -623,7 +623,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   })
 
   // Admin: unbind a specific team member
-  app.delete('/api/yunxiao/users/:userId/binding', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.delete('/api/yunxiao/users/:userId/binding', { preHandler: [app.requirePermission('system:user:manage')] }, async (request, reply) => {
     const targetUserId = Number((request.params as { userId: string }).userId)
     if (!Number.isInteger(targetUserId)) {
       return reply.code(400).send({ message: '无效的用户 ID' })
@@ -634,7 +634,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   // ================= Codeup Proxy APIs =================
 
-  app.get('/api/yunxiao/codeup/groups', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/yunxiao/codeup/groups', { preHandler: [app.requirePermission('devops:repo:view')] }, async (request, reply) => {
     try {
       const ctx = await resolveUserContext(request.user.id)
       const data = await listYunxiaoCodeGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId)
@@ -644,7 +644,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/api/yunxiao/codeup/repositories', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/yunxiao/codeup/repositories', { preHandler: [app.requireAnyPermission(['devops:repo:view', 'devops:deploy:view'], '代码仓库')] }, async (request, reply) => {
     const q = request.query as {
       groupId?: string
       groupPath?: string
@@ -681,7 +681,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/codeup/repositories/:repoId/branches',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requireAnyPermission(['devops:repo:view', 'devops:deploy:view'], '代码分支')] },
     async (request, reply) => {
       const { repoId } = request.params as { repoId: string }
       const q = request.query as { search?: string; page?: string; perPage?: string }
@@ -701,7 +701,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/codeup/repositories/:repoId/commits',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:repo:view')] },
     async (request, reply) => {
       const { repoId } = request.params as { repoId: string }
       const q = request.query as { refName?: string; page?: string; perPage?: string }
@@ -721,7 +721,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/codeup/repositories/:repoId/change-requests',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:repo:view')] },
     async (request, reply) => {
       const { repoId } = request.params as { repoId: string }
       const q = request.query as { state?: string; page?: string; perPage?: string }
@@ -741,7 +741,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   // ================= Flow Proxy APIs =================
 
-  app.get('/api/yunxiao/flow/pipeline-groups', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/yunxiao/flow/pipeline-groups', { preHandler: [app.requirePermission('devops:deploy:view')] }, async (request, reply) => {
     try {
       const ctx = await resolveUserContext(request.user.id)
       const data = await listYunxiaoPipelineGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId)
@@ -751,7 +751,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/api/yunxiao/flow/pipelines', { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.get('/api/yunxiao/flow/pipelines', { preHandler: [app.requirePermission('devops:deploy:view')] }, async (request, reply) => {
     const q = request.query as {
       groupId?: string
       pipelineName?: string
@@ -786,7 +786,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/flow/pipelines/:pipelineId',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:view')] },
     async (request, reply) => {
       const { pipelineId } = request.params as { pipelineId: string }
       try {
@@ -801,7 +801,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/flow/pipelines/:pipelineId/runs',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:view')] },
     async (request, reply) => {
       const { pipelineId } = request.params as { pipelineId: string }
       const q = request.query as { page?: string; perPage?: string; status?: string; triggerMode?: string }
@@ -832,7 +832,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/flow/pipelines/:pipelineId/runs/:runId',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:view')] },
     async (request, reply) => {
       const { pipelineId, runId } = request.params as { pipelineId: string; runId: string }
       try {
@@ -851,7 +851,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/yunxiao/flow/pipelines/:pipelineId/runs',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:trigger')] },
     async (request, reply) => {
       const { pipelineId } = request.params as { pipelineId: string }
       const parsed = triggerPipelineSchema.safeParse(request.body || {})
@@ -876,7 +876,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/yunxiao/flow/pipelines/:pipelineId/runs/:runId/stop',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:trigger')] },
     async (request, reply) => {
       const { pipelineId, runId } = request.params as { pipelineId: string; runId: string }
       try {
@@ -891,7 +891,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/yunxiao/flow/pipelines/:pipelineId/runs/:runId/jobs/:jobId/log',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requirePermission('devops:deploy:view')] },
     async (request, reply) => {
       const { pipelineId, runId, jobId } = request.params as {
         pipelineId: string

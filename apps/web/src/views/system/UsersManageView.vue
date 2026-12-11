@@ -7,17 +7,20 @@ import {
   ArrowDown,
   CopyDocument,
   Key,
+  Lock,
   Plus,
   Refresh,
   Search,
-  Tickets
+  Tickets,
+  View
 } from '@element-plus/icons-vue'
-import type { UserDTO, UserRole, YunxiaoEnterpriseConfigDTO } from '@proj-manager/shared'
-import { userApi, yunxiaoApi } from '@/api'
+import type { RoleDTO, UserDTO, YunxiaoEnterpriseConfigDTO } from '@proj-manager/shared'
+import { roleApi, userApi, yunxiaoApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
+import UserPermissionsDrawer from '@/components/system/UserPermissionsDrawer.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -33,8 +36,16 @@ const AVATAR_TONES = [
 ]
 
 const users = ref<UserDTO[]>([])
+const rolesList = ref<RoleDTO[]>([])
 const loading = ref(false)
 const savingUser = ref(false)
+
+const canManageUsers = computed(() => auth.can('system:user:manage'))
+const canManageRoles = computed(() => auth.can('system:role:manage'))
+const canViewLogs = computed(() => auth.can('system:log:view'))
+
+const permDrawerOpen = ref(false)
+const permDrawerUser = ref<UserDTO | null>(null)
 
 const yunxiaoConfig = reactive<YunxiaoEnterpriseConfigDTO>({
   apiBaseUrl: 'https://openapi-rdc.aliyuncs.com',
@@ -45,7 +56,7 @@ const yunxiaoBindDialogVisible = ref(false)
 const bindingTargetUser = ref<UserDTO | null>(null)
 
 const filters = reactive({
-  role: '' as '' | UserRole,
+  roleId: '' as '' | number,
   status: '' as '' | 'active' | 'inactive',
   yunxiao: '' as '' | 'bound' | 'unbound',
   keyword: ''
@@ -58,7 +69,7 @@ const userForm = reactive({
   username: '',
   realName: '',
   password: '',
-  role: 'MEMBER' as UserRole
+  roleIds: [] as number[]
 })
 
 // Reset password dialog
@@ -77,13 +88,20 @@ const credentialResult = reactive({
   password: ''
 })
 
+const superAdminRoleId = computed(
+  () => rolesList.value.find((r) => r.isSuperAdmin)?.id ?? null
+)
+const defaultMemberRoleId = computed(
+  () => rolesList.value.find((r) => r.code === 'MEMBER')?.id ?? rolesList.value.find((r) => !r.isSuperAdmin)?.id ?? null
+)
+
 const stats = computed(() => {
   const list = users.value
   const activeList = list.filter((u) => u.isActive)
   return {
     total: list.length,
-    admins: list.filter((u) => u.role === 'ADMIN' && u.isActive).length,
-    members: list.filter((u) => u.role === 'MEMBER' && u.isActive).length,
+    admins: list.filter((u) => u.isSuperAdmin && u.isActive).length,
+    members: list.filter((u) => !u.isSuperAdmin && u.isActive).length,
     inactive: list.filter((u) => !u.isActive).length,
     active: activeList.length,
     boundActive: activeList.filter((u) => Boolean(u.yunxiaoBinding)).length,
@@ -93,7 +111,7 @@ const stats = computed(() => {
 
 const hasActiveFilters = computed(
   () =>
-    Boolean(filters.role) ||
+    filters.roleId !== '' ||
     Boolean(filters.status) ||
     Boolean(filters.yunxiao) ||
     Boolean(filters.keyword.trim())
@@ -102,7 +120,7 @@ const hasActiveFilters = computed(
 const filteredUsers = computed(() => {
   const kw = filters.keyword.trim().toLowerCase()
   return users.value.filter((u) => {
-    if (filters.role && u.role !== filters.role) return false
+    if (filters.roleId !== '' && !u.roles.some((r) => r.id === filters.roleId)) return false
     if (filters.status === 'active' && !u.isActive) return false
     if (filters.status === 'inactive' && u.isActive) return false
     if (filters.yunxiao === 'bound' && !u.yunxiaoBinding) return false
@@ -111,6 +129,7 @@ const filteredUsers = computed(() => {
       const hay = [
         u.realName,
         u.username,
+        u.roles.map((r) => r.name).join(' '),
         u.yunxiaoBinding?.yunxiaoName || '',
         u.yunxiaoBinding?.yunxiaoUsername || '',
         u.yunxiaoBinding?.orgName || ''
@@ -124,23 +143,20 @@ const filteredUsers = computed(() => {
 })
 
 function resetFilters() {
-  filters.role = ''
+  filters.roleId = ''
   filters.status = ''
   filters.yunxiao = ''
   filters.keyword = ''
 }
 
-type QuickPreset = 'all' | 'admins' | 'members' | 'inactive' | 'bound' | 'unbound'
+type QuickPreset = 'all' | 'admins' | 'inactive' | 'bound' | 'unbound'
 
 function applyQuickFilter(preset: QuickPreset) {
-  filters.role = ''
+  filters.roleId = ''
   filters.status = ''
   filters.yunxiao = ''
   if (preset === 'admins') {
-    filters.role = 'ADMIN'
-    filters.status = 'active'
-  } else if (preset === 'members') {
-    filters.role = 'MEMBER'
+    if (superAdminRoleId.value) filters.roleId = superAdminRoleId.value
     filters.status = 'active'
   } else if (preset === 'inactive') {
     filters.status = 'inactive'
@@ -154,12 +170,46 @@ function applyQuickFilter(preset: QuickPreset) {
 }
 
 function isQuickFilterActive(preset: QuickPreset): boolean {
-  if (preset === 'all') return !filters.role && !filters.status && !filters.yunxiao
-  if (preset === 'admins') return filters.role === 'ADMIN' && filters.status === 'active' && !filters.yunxiao
-  if (preset === 'members') return filters.role === 'MEMBER' && filters.status === 'active' && !filters.yunxiao
-  if (preset === 'inactive') return !filters.role && filters.status === 'inactive' && !filters.yunxiao
-  if (preset === 'bound') return !filters.role && filters.status === 'active' && filters.yunxiao === 'bound'
-  return !filters.role && filters.status === 'active' && filters.yunxiao === 'unbound'
+  if (preset === 'all') return filters.roleId === '' && !filters.status && !filters.yunxiao
+  if (preset === 'admins')
+    return (
+      superAdminRoleId.value !== null &&
+      filters.roleId === superAdminRoleId.value &&
+      filters.status === 'active' &&
+      !filters.yunxiao
+    )
+  if (preset === 'inactive') return filters.roleId === '' && filters.status === 'inactive' && !filters.yunxiao
+  if (preset === 'bound') return filters.roleId === '' && filters.status === 'active' && filters.yunxiao === 'bound'
+  return filters.roleId === '' && filters.status === 'active' && filters.yunxiao === 'unbound'
+}
+
+function canEditTargetUser(u: UserDTO): boolean {
+  if (!canManageUsers.value) return false
+  if (u.isSuperAdmin && !auth.isSuperAdmin) return false
+  return true
+}
+
+function openUserPermDrawer(u: UserDTO) {
+  permDrawerUser.value = u
+  permDrawerOpen.value = true
+}
+
+function toggleRoleInForm(r: RoleDTO) {
+  if (isRoleOptionDisabled(r)) return
+  const idx = userForm.roleIds.indexOf(r.id)
+  if (idx >= 0) {
+    userForm.roleIds.splice(idx, 1)
+  } else {
+    userForm.roleIds.push(r.id)
+  }
+}
+
+function isRoleOptionDisabled(r: RoleDTO): boolean {
+  if (r.isSuperAdmin && !auth.isSuperAdmin) return true
+  if (editingUserId.value === auth.user?.id && r.isSuperAdmin && userForm.roleIds.includes(r.id)) {
+    return true
+  }
+  return false
 }
 
 function getAvatarTone(id: number) {
@@ -169,7 +219,9 @@ function getAvatarTone(id: number) {
 async function loadUsers() {
   loading.value = true
   try {
-    users.value = await userApi.list(true)
+    const [list, roles] = await Promise.all([userApi.list(true), roleApi.list()])
+    users.value = list
+    rolesList.value = roles
   } finally {
     loading.value = false
   }
@@ -199,7 +251,12 @@ async function handleCopy(text: string, label: string) {
 
 function openCreateUser() {
   editingUserId.value = null
-  Object.assign(userForm, { username: '', realName: '', password: '', role: 'MEMBER' as UserRole })
+  Object.assign(userForm, {
+    username: '',
+    realName: '',
+    password: '',
+    roleIds: defaultMemberRoleId.value ? [defaultMemberRoleId.value] : []
+  })
   userDialogVisible.value = true
 }
 
@@ -209,7 +266,7 @@ function openEditUser(u: UserDTO) {
     username: u.username,
     realName: u.realName,
     password: '',
-    role: u.role
+    roleIds: u.roles.map((r) => r.id)
   })
   userDialogVisible.value = true
 }
@@ -244,16 +301,19 @@ async function saveUser() {
       await userApi.update(editingUserId.value, {
         realName,
         username: userForm.username.trim(),
-        role: userForm.role
+        roleIds: [...userForm.roleIds]
       })
       ElMessage.success(`已更新成员「${realName}」`)
       userDialogVisible.value = false
+      if (editingUserId.value === auth.user?.id) {
+        await auth.fetchMe()
+      }
     } else {
       const res = await userApi.create({
         username: userForm.username.trim() || undefined,
         realName,
         password: userForm.password || undefined,
-        role: userForm.role
+        roleIds: [...userForm.roleIds]
       })
       userDialogVisible.value = false
       Object.assign(credentialResult, {
@@ -306,23 +366,6 @@ async function confirmResetPassword() {
 async function copyAllCredentials() {
   const content = `姓名：${credentialResult.realName}\n账号：${credentialResult.username}\n密码：${credentialResult.password}`
   await handleCopy(content, '账号与密码信息')
-}
-
-async function toggleUserRole(u: UserDTO) {
-  const nextRole: UserRole = u.role === 'ADMIN' ? 'MEMBER' : 'ADMIN'
-  const label = nextRole === 'ADMIN' ? '管理员' : '研发成员'
-  try {
-    await ElMessageBox.confirm(`确定将「${u.realName}」的角色调整为「${label}」吗？`, '调整角色', {
-      type: 'warning',
-      confirmButtonText: `设为${label}`,
-      cancelButtonText: '取消'
-    })
-  } catch {
-    return
-  }
-  await userApi.update(u.id, { role: nextRole })
-  ElMessage.success(`已将「${u.realName}」设为${label}`)
-  await Promise.all([loadUsers(), workspace.refreshUsers()])
 }
 
 async function toggleUserActive(u: UserDTO) {
@@ -385,9 +428,9 @@ function viewMemberLogs(u: UserDTO) {
 }
 
 function handleMoreCommand(u: UserDTO, cmd: string) {
-  if (cmd === 'logs') viewMemberLogs(u)
+  if (cmd === 'perms') openUserPermDrawer(u)
+  else if (cmd === 'logs') viewMemberLogs(u)
   else if (cmd === 'reset-pwd') openResetPasswordDialog(u)
-  else if (cmd === 'toggle-role') void toggleUserRole(u)
   else if (cmd === 'unbind-yunxiao') void handleUnbindMemberYunxiao(u)
   else if (cmd === 'toggle-active') void toggleUserActive(u)
 }
@@ -416,15 +459,23 @@ onMounted(async () => {
             <span class="pm-kicker">TEAM DIRECTORY</span>
           </div>
           <p class="page-sub">
-            管理团队成员账号、管理员权限、账号启停状态及云效 PAT 绑定关系
+            管理团队成员账号、多角色权限分配、账号启停状态及云效 PAT 绑定关系
           </p>
         </div>
 
         <div class="header-actions">
+          <el-button
+            v-if="canManageRoles"
+            size="small"
+            :icon="Lock"
+            @click="router.push('/system/roles')"
+          >
+            角色与权限配置
+          </el-button>
           <el-button size="small" :icon="Refresh" :loading="loading" @click="handleRefresh">
             刷新
           </el-button>
-          <el-button size="small" type="primary" :icon="Plus" @click="openCreateUser">
+          <el-button v-if="canManageUsers" size="small" type="primary" :icon="Plus" @click="openCreateUser">
             新增成员
           </el-button>
         </div>
@@ -449,19 +500,8 @@ onMounted(async () => {
           :aria-pressed="isQuickFilterActive('admins')"
           @click="applyQuickFilter('admins')"
         >
-          <span class="sum-label">管理员</span>
+          <span class="sum-label">超级管理员</span>
           <span class="sum-val font-mono-code text-red-600">{{ stats.admins }}</span>
-        </button>
-
-        <button
-          type="button"
-          class="sum-chip sum-chip-btn"
-          :class="{ 'is-active': isQuickFilterActive('members') }"
-          :aria-pressed="isQuickFilterActive('members')"
-          @click="applyQuickFilter('members')"
-        >
-          <span class="sum-label">研发成员</span>
-          <span class="sum-val font-mono-code text-blue-600">{{ stats.members }}</span>
         </button>
 
         <button
@@ -509,9 +549,13 @@ onMounted(async () => {
 
     <div class="sys-body">
       <div class="filter-bar">
-        <el-select v-model="filters.role" size="small" clearable placeholder="全部角色" class="w-28">
-          <el-option label="管理员" value="ADMIN" />
-          <el-option label="研发成员" value="MEMBER" />
+        <el-select v-model="filters.roleId" size="small" clearable placeholder="全部角色" class="w-36">
+          <el-option
+            v-for="r in rolesList"
+            :key="r.id"
+            :label="r.name"
+            :value="r.id"
+          />
         </el-select>
 
         <el-select v-model="filters.status" size="small" clearable placeholder="全部状态" class="w-28">
@@ -564,7 +608,7 @@ onMounted(async () => {
                 <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="resetFilters">
                   重置筛选条件
                 </el-button>
-                <el-button v-else size="small" type="primary" :icon="Plus" @click="openCreateUser">
+                <el-button v-else-if="canManageUsers" size="small" type="primary" :icon="Plus" @click="openCreateUser">
                   新增第一位成员
                 </el-button>
               </div>
@@ -603,22 +647,30 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="角色" width="112">
+          <el-table-column label="角色" min-width="190">
             <template #default="{ row }">
-              <span
-                class="pm-pill compact-pill"
-                :style="
-                  row.role === 'ADMIN'
-                    ? { color: '#b91c1c', backgroundColor: '#fef2f2', borderColor: '#fecaca' }
-                    : { color: '#334155', backgroundColor: '#f1f5f9', borderColor: '#cbd5e1' }
-                "
-              >
+              <div class="flex flex-wrap gap-1.5">
                 <span
-                  class="pm-pill-dot"
-                  :style="{ background: row.role === 'ADMIN' ? '#dc2626' : '#64748b' }"
-                />
-                {{ row.role === 'ADMIN' ? '管理员' : '研发成员' }}
-              </span>
+                  v-for="r in row.roles"
+                  :key="r.id"
+                  class="pm-pill compact-pill"
+                  :style="{
+                    color: r.color,
+                    backgroundColor: `${r.color}14`,
+                    borderColor: `${r.color}3d`
+                  }"
+                >
+                  <span class="pm-pill-dot" :style="{ background: r.color }" />
+                  {{ r.name }}
+                </span>
+                <span
+                  v-if="!row.roles || row.roles.length === 0"
+                  class="pm-pill compact-pill"
+                  style="color: #64748b; background: #f8fafc; border-color: #e2e8f0"
+                >
+                  未分配角色
+                </span>
+              </div>
             </template>
           </el-table-column>
 
@@ -670,7 +722,13 @@ onMounted(async () => {
                 <span class="pm-pill compact-pill" style="color: #64748b; background: #f8fafc; border-color: #e2e8f0">
                   未绑定
                 </span>
-                <el-button size="small" link type="primary" @click="openMemberYunxiaoBind(row)">
+                <el-button
+                  v-if="canManageUsers"
+                  size="small"
+                  link
+                  type="primary"
+                  @click="openMemberYunxiaoBind(row)"
+                >
                   协助绑定
                 </el-button>
               </div>
@@ -685,45 +743,66 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="210" align="right" fixed="right">
+          <el-table-column label="操作" width="230" align="right" fixed="right">
             <template #default="{ row }">
               <div class="action-group">
-                <el-button size="small" link type="primary" @click="openEditUser(row)">编辑</el-button>
-                <el-button size="small" link type="primary" @click="openMemberYunxiaoBind(row)">
+                <el-button
+                  v-if="canEditTargetUser(row)"
+                  size="small"
+                  link
+                  type="primary"
+                  @click="openEditUser(row)"
+                >
+                  编辑
+                </el-button>
+                <el-button
+                  size="small"
+                  link
+                  type="primary"
+                  @click="openUserPermDrawer(row)"
+                >
+                  权限
+                </el-button>
+                <el-button
+                  v-if="canManageUsers"
+                  size="small"
+                  link
+                  type="primary"
+                  @click="openMemberYunxiaoBind(row)"
+                >
                   {{ row.yunxiaoBinding ? '改绑云效' : '绑定云效' }}
                 </el-button>
-                <el-dropdown trigger="click" @command="(cmd: string) => handleMoreCommand(row, cmd)">
+                <el-dropdown
+                  v-if="canViewLogs || canEditTargetUser(row) || (canManageUsers && row.yunxiaoBinding)"
+                  trigger="click"
+                  @command="(cmd: string) => handleMoreCommand(row, cmd)"
+                >
                   <el-button size="small" link type="info">
                     <span>更多</span>
                     <el-icon :size="11" class="ml-0.5"><ArrowDown /></el-icon>
                   </el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item command="logs" :icon="Tickets">
+                      <el-dropdown-item command="perms" :icon="View">
+                        查看生效权限
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="canViewLogs" command="logs" :icon="Tickets">
                         查看操作日志
                       </el-dropdown-item>
-                      <el-dropdown-item command="reset-pwd" :icon="Key">
+                      <el-dropdown-item v-if="canEditTargetUser(row)" command="reset-pwd" :icon="Key">
                         重置登录密码
                       </el-dropdown-item>
                       <el-dropdown-item
-                        command="toggle-role"
-                        :disabled="row.id === auth.user?.id"
-                      >
-                        {{ row.role === 'ADMIN' ? '降为研发成员' : '设为管理员' }}
-                        <span v-if="row.id === auth.user?.id" class="text-[11px] text-slate-400 ml-1">
-                          （本人不可调）
-                        </span>
-                      </el-dropdown-item>
-                      <el-dropdown-item
-                        v-if="row.yunxiaoBinding"
+                        v-if="canManageUsers && row.yunxiaoBinding"
                         command="unbind-yunxiao"
                         divided
                       >
                         <span class="text-red-600">解除云效绑定</span>
                       </el-dropdown-item>
                       <el-dropdown-item
+                        v-if="canEditTargetUser(row)"
                         command="toggle-active"
-                        :divided="!row.yunxiaoBinding"
+                        :divided="!(canManageUsers && row.yunxiaoBinding)"
                         :disabled="row.id === auth.user?.id"
                       >
                         <span :class="row.id === auth.user?.id ? '' : row.isActive ? 'text-red-600' : 'text-emerald-600'">
@@ -772,31 +851,37 @@ onMounted(async () => {
           </div>
         </el-form-item>
 
-        <el-form-item label="角色权限">
+        <el-form-item label="角色权限（支持多选，权限取并集）">
           <div class="role-picker">
             <button
+              v-for="r in rolesList"
+              :key="r.id"
               type="button"
               class="role-option"
-              :class="{ 'is-selected': userForm.role === 'MEMBER' }"
-              :disabled="editingUserId === auth.user?.id"
-              @click="userForm.role = 'MEMBER'"
+              :class="{ 'is-selected': userForm.roleIds.includes(r.id) }"
+              :disabled="isRoleOptionDisabled(r)"
+              @click="toggleRoleInForm(r)"
             >
-              <span class="role-title">研发成员</span>
-              <span class="role-desc">可管理本人需求与代码部署</span>
-            </button>
-            <button
-              type="button"
-              class="role-option"
-              :class="{ 'is-selected': userForm.role === 'ADMIN' }"
-              :disabled="editingUserId === auth.user?.id"
-              @click="userForm.role = 'ADMIN'"
-            >
-              <span class="role-title">管理员</span>
-              <span class="role-desc">全站配置、成员权限与资源台账</span>
+              <span class="role-title flex items-center gap-1.5">
+                <span class="inline-block w-2 h-2 rounded-full shrink-0" :style="{ background: r.color }" />
+                <span>{{ r.name }}</span>
+                <span v-if="r.isSuperAdmin" class="text-[10px] text-red-600 font-normal">全量</span>
+              </span>
+              <span class="role-desc">
+                {{ r.description || `${r.permissions.length} 项权限` }}
+              </span>
             </button>
           </div>
-          <div v-if="editingUserId === auth.user?.id" class="text-[11px] text-amber-600 mt-1">
-            当前登录管理员不可修改自身角色，避免误失管理权限
+          <div class="text-[11px] text-slate-400 mt-1.5 flex items-center justify-between">
+            <span>已选 {{ userForm.roleIds.length }} 个角色</span>
+            <button
+              v-if="canManageRoles"
+              type="button"
+              class="text-blue-600 hover:underline bg-transparent border-0 cursor-pointer p-0 text-[11px]"
+              @click="userDialogVisible = false; router.push('/system/roles')"
+            >
+              去配置角色权限 →
+            </button>
           </div>
         </el-form-item>
 
@@ -897,6 +982,13 @@ onMounted(async () => {
       :existing-binding="bindingTargetUser?.yunxiaoBinding"
       :enterprise-config="yunxiaoConfig"
       @saved="handleYunxiaoBound"
+    />
+
+    <UserPermissionsDrawer
+      v-model="permDrawerOpen"
+      :user-id="permDrawerUser?.id ?? null"
+      :user-name="permDrawerUser?.realName"
+      :username="permDrawerUser?.username"
     />
   </div>
 </template>

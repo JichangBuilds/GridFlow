@@ -16,7 +16,15 @@ onMounted(() => {
     obs: '/system/storage',
     profile: '/system/profile'
   }
-  const target = (tab && tabMap[tab]) || (auth.isAdmin ? '/system/projects' : '/system/profile')
+  const target =
+    (tab && tabMap[tab]) ||
+    (auth.can('system:project:manage')
+      ? '/system/projects'
+      : auth.can('system:user:view')
+        ? '/system/users'
+        : auth.can('system:role:manage')
+          ? '/system/roles'
+          : '/system/profile')
   void router.replace(target)
 })
 </script>

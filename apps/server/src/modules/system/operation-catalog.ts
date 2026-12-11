@@ -110,10 +110,17 @@ const CATALOG: Record<string, OperationMeta> = {
   'PUT /api/yunxiao/users/:userId/binding': { module: '云效', action: '为成员绑定云效账号' },
   'DELETE /api/yunxiao/users/:userId/binding': { module: '云效', action: '为成员解绑云效账号' },
 
-  // 成员管理 / 基础管理 / 个人中心
+  // 成员管理 / 角色权限 / 基础管理 / 个人中心
   'POST /api/users': { module: '成员管理', action: '新增成员' },
   'PATCH /api/users/:id': { module: '成员管理', action: '修改成员' },
   'POST /api/users/:id/reset-password': { module: '成员管理', action: '重置成员密码' },
+  'POST /api/roles': { module: '角色权限', action: '新增角色' },
+  'PATCH /api/roles/:id': { module: '角色权限', action: '修改角色信息' },
+  'PUT /api/roles/:id/permissions': { module: '角色权限', action: '保存角色功能权限' },
+  'POST /api/roles/:id/reset-default': { module: '角色权限', action: '恢复角色默认权限' },
+  'DELETE /api/roles/:id': { module: '角色权限', action: '删除角色' },
+  'POST /api/roles/:id/members': { module: '角色权限', action: '添加角色成员' },
+  'DELETE /api/roles/:id/members/:userId': { module: '角色权限', action: '移出角色成员' },
   'PUT /api/yunxiao/config': { module: '基础管理', action: '修改云效企业配置' },
   'POST /api/yunxiao/configs': { module: '基础管理', action: '新增云效企业配置' },
   'PATCH /api/yunxiao/configs/:id': { module: '基础管理', action: '修改云效企业配置' },

@@ -2,8 +2,11 @@ import dayjs from 'dayjs'
 import type { Prisma } from '@prisma/client'
 import {
   formatFeedbackDisplayCode,
-  formatRichTextSummary
+  formatRichTextSummary,
+  type PermissionCode,
+  type RoleSummaryDTO
 } from '@proj-manager/shared'
+import { extractRoleSummaries } from './rbac.js'
 
 export function formatDateOnly(d: Date | string | null | undefined): string {
   if (!d) return ''
@@ -40,30 +43,45 @@ export function formatYunxiaoBinding(
   }
 }
 
-export function formatUser(u: {
-  id: number
-  username: string
-  realName: string
-  role: string
-  isActive: boolean
-  createdAt: Date
-  yunxiaoBinding?: {
-    orgId: string
-    orgName: string | null
-    yunxiaoUserId: string | null
-    yunxiaoUsername: string | null
-    yunxiaoName: string | null
-    yunxiaoEmail: string | null
-    tokenMask: string
-    lastVerifiedAt: Date | null
-    updatedAt: Date
-  } | null
-}) {
+export function formatUser(
+  u: {
+    id: number
+    username: string
+    realName: string
+    role: string
+    isActive: boolean
+    createdAt: Date
+    userRoles?: Array<{
+      role: RoleSummaryDTO & { sortOrder?: number }
+    }> | null
+    yunxiaoBinding?: {
+      orgId: string
+      orgName: string | null
+      yunxiaoUserId: string | null
+      yunxiaoUsername: string | null
+      yunxiaoName: string | null
+      yunxiaoEmail: string | null
+      tokenMask: string
+      lastVerifiedAt: Date | null
+      updatedAt: Date
+    } | null
+  },
+  extra?: {
+    roles?: RoleSummaryDTO[]
+    isSuperAdmin?: boolean
+    permissions?: PermissionCode[]
+  }
+) {
+  const roles = extra?.roles ?? extractRoleSummaries(u.userRoles)
+  const isSuperAdmin = extra?.isSuperAdmin ?? (roles.length > 0 ? roles.some((r) => r.isSuperAdmin) : u.role === 'ADMIN')
   return {
     id: u.id,
     username: u.username,
     realName: u.realName,
-    role: u.role,
+    role: (isSuperAdmin ? 'ADMIN' : 'MEMBER') as 'ADMIN' | 'MEMBER',
+    roles,
+    isSuperAdmin,
+    ...(extra?.permissions ? { permissions: extra.permissions } : {}),
     isActive: u.isActive,
     createdAt: u.createdAt.toISOString(),
     yunxiaoBinding: formatYunxiaoBinding(u.yunxiaoBinding)

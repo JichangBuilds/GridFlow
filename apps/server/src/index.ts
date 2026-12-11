@@ -2,10 +2,12 @@ import { buildApp } from './app.js'
 import { env } from './config/env.js'
 import { ensureDatabaseSchema } from './lib/db-bootstrap.js'
 import { prisma } from './lib/prisma.js'
+import { ensureRbacInitialized } from './lib/rbac.js'
 
 async function start() {
   try {
     await ensureDatabaseSchema()
+    await ensureRbacInitialized()
   } catch (err) {
     console.error(err instanceof Error ? err.message : err)
     await prisma.$disconnect()

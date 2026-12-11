@@ -71,8 +71,53 @@ model User {
   createdFeedbackLinks  FeedbackWorkItemLink[]  @relation("FeedbackLinkCreator")
   createdCustomerReleases CustomerRelease[]     @relation("CustomerReleaseCreator")
   feedbackLogs          CustomerFeedbackLog[]
+  userRoles             UserRoleBinding[]
 
   @@map("users")
+}
+
+model Role {
+  id           Int      @id @default(autoincrement())
+  code         String   @unique @db.VarChar(64)
+  name         String   @unique @db.VarChar(64)
+  description  String?  @db.VarChar(255)
+  color        String   @default("#2563eb") @db.VarChar(20)
+  isSystem     Boolean  @default(false) @map("is_system")
+  isSuperAdmin Boolean  @default(false) @map("is_super_admin")
+  sortOrder    Int      @default(100) @map("sort_order")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  permissions RolePermission[]
+  userRoles   UserRoleBinding[]
+
+  @@index([sortOrder])
+  @@map("roles")
+}
+
+model RolePermission {
+  roleId         Int      @map("role_id")
+  permissionCode String   @map("permission_code") @db.VarChar(64)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionCode])
+  @@index([permissionCode])
+  @@map("role_permissions")
+}
+
+model UserRoleBinding {
+  userId    Int      @map("user_id")
+  roleId    Int      @map("role_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
 }
 
 model SystemSetting {

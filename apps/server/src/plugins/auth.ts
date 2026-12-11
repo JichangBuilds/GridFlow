@@ -1,26 +1,47 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import {
+  getPermissionLabel,
+  hasAllPermissions,
+  hasAnyPermission,
+  hasPermission,
+  type PermissionCode,
+  type RoleSummaryDTO
+} from '@proj-manager/shared'
 import { env } from '../config/env.js'
 import { recordSessionResumeIfNeeded } from '../lib/login-session.js'
-import { prisma } from '../lib/prisma.js'
+import { resolveUserAuth } from '../lib/rbac.js'
 
 export interface JwtPayload {
   id: number
   username: string
   realName: string
   role: 'ADMIN' | 'MEMBER'
+  isSuperAdmin?: boolean
+  roles?: RoleSummaryDTO[]
+  permissions?: PermissionCode[]
 }
+
+export type PreHandlerFn = (request: FastifyRequest, reply: FastifyReply) => Promise<void>
 
 declare module '@fastify/jwt' {
   interface FastifyJWT {
-    payload: JwtPayload
+    payload: {
+      id: number
+      username: string
+      realName: string
+      role: 'ADMIN' | 'MEMBER'
+    }
     user: JwtPayload
   }
 }
 
 declare module 'fastify' {
   interface FastifyInstance {
-    authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<void>
-    requireAdmin: (request: FastifyRequest, reply: FastifyReply) => Promise<void>
+    authenticate: PreHandlerFn
+    requireAdmin: PreHandlerFn
+    requirePermission: (code: PermissionCode) => PreHandlerFn
+    requireAnyPermission: (codes: readonly PermissionCode[], hint?: string) => PreHandlerFn
+    requireAllPermissions: (codes: readonly PermissionCode[]) => PreHandlerFn
   }
 }
 
@@ -34,20 +55,20 @@ export async function registerAuthPlugin(app: FastifyInstance) {
   app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       await request.jwtVerify()
-      const dbUser = await prisma.user.findUnique({
-        where: { id: request.user.id },
-        select: { id: true, username: true, realName: true, role: true, isActive: true }
-      })
-      if (!dbUser || !dbUser.isActive) {
+      const authUser = await resolveUserAuth(request.user.id)
+      if (!authUser || !authUser.isActive) {
         return reply.code(401).send({ message: '账号已停用或不存在，请重新登录' })
       }
       request.user = {
-        id: dbUser.id,
-        username: dbUser.username,
-        realName: dbUser.realName,
-        role: dbUser.role
+        id: authUser.id,
+        username: authUser.username,
+        realName: authUser.realName,
+        role: authUser.role,
+        isSuperAdmin: authUser.isSuperAdmin,
+        roles: authUser.roles,
+        permissions: authUser.permissions
       }
-      recordSessionResumeIfNeeded(request, dbUser)
+      recordSessionResumeIfNeeded(request, { id: authUser.id, username: authUser.username })
     } catch {
       return reply.code(401).send({ message: '登录状态已失效，请重新登录' })
     }
@@ -56,8 +77,49 @@ export async function registerAuthPlugin(app: FastifyInstance) {
   app.decorate('requireAdmin', async (request: FastifyRequest, reply: FastifyReply) => {
     await app.authenticate(request, reply)
     if (reply.sent) return
-    if (request.user.role !== 'ADMIN') {
-      return reply.code(403).send({ message: '仅管理员可执行此操作' })
+    if (!request.user.isSuperAdmin) {
+      return reply.code(403).send({ message: '仅超级管理员可执行此操作' })
+    }
+  })
+
+  app.decorate('requirePermission', (code: PermissionCode): PreHandlerFn => {
+    return async (request: FastifyRequest, reply: FastifyReply) => {
+      await app.authenticate(request, reply)
+      if (reply.sent) return
+      if (!hasPermission(request.user, code)) {
+        return reply
+          .code(403)
+          .send({ message: `当前账号缺少「${getPermissionLabel(code)}」权限，请联系管理员配置` })
+      }
+    }
+  })
+
+  app.decorate(
+    'requireAnyPermission',
+    (codes: readonly PermissionCode[], hint?: string): PreHandlerFn => {
+      return async (request: FastifyRequest, reply: FastifyReply) => {
+        await app.authenticate(request, reply)
+        if (reply.sent) return
+        if (!hasAnyPermission(request.user, codes)) {
+          const label = hint || codes.map(getPermissionLabel).slice(0, 2).join(' / ')
+          return reply
+            .code(403)
+            .send({ message: `当前账号缺少「${label}」访问权限，请联系管理员配置` })
+        }
+      }
+    }
+  )
+
+  app.decorate('requireAllPermissions', (codes: readonly PermissionCode[]): PreHandlerFn => {
+    return async (request: FastifyRequest, reply: FastifyReply) => {
+      await app.authenticate(request, reply)
+      if (reply.sent) return
+      if (!hasAllPermissions(request.user, codes)) {
+        const missing = codes.filter((c) => !hasPermission(request.user, c)).map(getPermissionLabel)
+        return reply
+          .code(403)
+          .send({ message: `当前账号缺少「${missing.join('、')}」权限，请联系管理员配置` })
+      }
     }
   })
 }

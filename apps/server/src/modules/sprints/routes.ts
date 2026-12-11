@@ -9,6 +9,7 @@ import {
   type SprintStatus,
   type SprintSummaryDTO
 } from '@proj-manager/shared'
+import { WORK_ITEM_READ_PERMISSIONS } from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 
@@ -315,7 +316,7 @@ export async function sprintRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post('/api/sprints', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.post('/api/sprints', { preHandler: [app.requirePermission('sprint:manage')] }, async (request, reply) => {
     const parsed = createSprintSchema.safeParse(request.body)
     if (!parsed.success) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
@@ -355,7 +356,7 @@ export async function sprintRoutes(app: FastifyInstance) {
     })
   })
 
-  app.patch('/api/sprints/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.patch('/api/sprints/:id', { preHandler: [app.requirePermission('sprint:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效迭代 ID' })
 
@@ -421,7 +422,7 @@ export async function sprintRoutes(app: FastifyInstance) {
     }
   })
 
-  app.delete('/api/sprints/:id', { preHandler: [app.requireAdmin] }, async (request, reply) => {
+  app.delete('/api/sprints/:id', { preHandler: [app.requirePermission('sprint:manage')] }, async (request, reply) => {
     const id = Number((request.params as { id: string }).id)
     if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效迭代 ID' })
 
@@ -501,7 +502,7 @@ export async function sprintRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/sprints/:id/carry-over-preview',
-    { preHandler: [app.requireAdmin] },
+    { preHandler: [app.requirePermission('sprint:manage')] },
     async (request, reply) => {
       const id = Number((request.params as { id: string }).id)
       if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效迭代 ID' })
@@ -549,7 +550,7 @@ export async function sprintRoutes(app: FastifyInstance) {
 
   app.post(
     '/api/sprints/:id/carry-over',
-    { preHandler: [app.requireAdmin] },
+    { preHandler: [app.requirePermission('sprint:manage')] },
     async (request, reply) => {
       const sourceSprintId = Number((request.params as { id: string }).id)
       if (!Number.isInteger(sourceSprintId)) return reply.code(400).send({ message: '无效迭代 ID' })
@@ -662,7 +663,7 @@ export async function sprintRoutes(app: FastifyInstance) {
 
   app.get(
     '/api/sprints/:id/carry-over-records',
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.requireAnyPermission(WORK_ITEM_READ_PERMISSIONS, '项目管理')] },
     async (request, reply) => {
       const id = Number((request.params as { id: string }).id)
       if (!Number.isInteger(id)) return reply.code(400).send({ message: '无效迭代 ID' })
