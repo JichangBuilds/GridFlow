@@ -262,15 +262,16 @@ watch(
   color: #94a3b8;
 }
 .domain-list {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  display: block;
 }
 .domain-block {
   border: 1px solid #e2e8f0;
   border-radius: 8px;
-  overflow: hidden;
   background: #fff;
+  margin-bottom: 14px;
+}
+.domain-block:last-child {
+  margin-bottom: 0;
 }
 .domain-title {
   padding: 8px 12px;
@@ -279,6 +280,7 @@ watch(
   color: #1e293b;
   background: #f8fafc;
   border-bottom: 1px solid #e2e8f0;
+  border-radius: 8px 8px 0 0;
 }
 .mod-block {
   padding: 8px 12px;

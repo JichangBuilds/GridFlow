@@ -252,7 +252,9 @@ async function loadRoles(keepSelection = true) {
     const list = await roleApi.list()
     roles.value = list
     if (!keepSelection || !list.some((r) => r.id === selectedRoleId.value)) {
-      selectedRoleId.value = list[0]?.id ?? null
+      // 默认优先选中第一个可自由配置权限的角色（如研发成员），避免一进页就落在只读的超级管理员上
+      const firstEditable = list.find((r) => !r.isSuperAdmin)
+      selectedRoleId.value = firstEditable?.id ?? list[0]?.id ?? null
     }
     if (selectedRole.value) {
       draftPermissions.value = [...selectedRole.value.permissions]
@@ -723,22 +725,39 @@ onMounted(async () => {
                   <div v-for="mod in domain.modules" :key="mod.key" class="module-row">
                     <div class="module-name">{{ mod.label }}</div>
                     <div class="perm-grid">
-                      <label
+                      <div
                         v-for="item in mod.items"
                         :key="item.code"
+                        role="checkbox"
+                        :aria-checked="isSelectedSuperAdmin || draftSet.has(item.code)"
+                        :aria-disabled="isSelectedSuperAdmin"
+                        :tabindex="isSelectedSuperAdmin ? -1 : 0"
                         class="perm-item"
                         :class="{
                           'is-checked': isSelectedSuperAdmin || draftSet.has(item.code),
                           'is-disabled': isSelectedSuperAdmin,
                           'is-high-risk': item.risk === 'high'
                         }"
+                        @click="togglePermission(item.code, !draftSet.has(item.code))"
+                        @keydown.space.prevent="togglePermission(item.code, !draftSet.has(item.code))"
+                        @keydown.enter.prevent="togglePermission(item.code, !draftSet.has(item.code))"
                       >
                         <div class="perm-item-top">
-                          <el-checkbox
-                            :model-value="isSelectedSuperAdmin || draftSet.has(item.code)"
-                            :disabled="isSelectedSuperAdmin"
-                            @change="(val: unknown) => togglePermission(item.code, Boolean(val))"
-                          />
+                          <span
+                            class="perm-check-box"
+                            :class="{
+                              'is-checked': isSelectedSuperAdmin || draftSet.has(item.code),
+                              'is-disabled': isSelectedSuperAdmin,
+                              'is-high-risk': item.risk === 'high'
+                            }"
+                          >
+                            <el-icon
+                              v-if="isSelectedSuperAdmin || draftSet.has(item.code)"
+                              :size="11"
+                            >
+                              <Check />
+                            </el-icon>
+                          </span>
                           <span class="perm-item-label">{{ item.label }}</span>
                           <span v-if="item.kind === 'page'" class="kind-pill is-page">页面</span>
                           <span v-if="item.risk === 'high'" class="risk-pill is-high">高敏</span>
@@ -748,7 +767,7 @@ onMounted(async () => {
                         <div v-if="item.dependsOn?.length" class="perm-item-dep">
                           依赖：{{ item.dependsOn.map(getPermissionLabel).join('、') }}
                         </div>
-                      </label>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1045,32 +1064,36 @@ onMounted(async () => {
 
 /* Left rail */
 .roles-rail {
-  width: 276px;
+  width: 256px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background: #fff;
   border-right: 1px solid #e2e8f0;
+  min-height: 0;
 }
 .rail-search {
+  flex-shrink: 0;
   padding: 10px 12px;
   border-bottom: 1px solid #f1f5f9;
 }
 .rail-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 .role-card {
+  margin-bottom: 6px;
   padding: 10px 11px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: #fff;
   cursor: pointer;
   transition: all 0.14s ease;
+}
+.role-card:last-child {
+  margin-bottom: 0;
 }
 .role-card:hover {
   background: #f8fafc;
@@ -1327,11 +1350,9 @@ onMounted(async () => {
 }
 .perm-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 14px 20px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  padding: 14px 20px 32px;
 }
 .perm-empty {
   padding: 48px 16px;
@@ -1343,7 +1364,10 @@ onMounted(async () => {
   background: #fff;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
-  overflow: hidden;
+  margin-bottom: 14px;
+}
+.domain-card:last-child {
+  margin-bottom: 0;
 }
 .domain-card-head {
   display: flex;
@@ -1353,6 +1377,7 @@ onMounted(async () => {
   padding: 10px 14px;
   background: #f8fafc;
   border-bottom: 1px solid #e2e8f0;
+  border-radius: 10px 10px 0 0;
 }
 .domain-head-left {
   display: flex;
@@ -1393,43 +1418,70 @@ onMounted(async () => {
 }
 .perm-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   gap: 8px;
 }
 .perm-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 9px 11px;
+  gap: 5px;
+  padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid #e2e8f0;
   background: #fff;
   cursor: pointer;
-  transition: all 0.13s ease;
+  user-select: none;
+  transition: border-color 0.13s ease, background-color 0.13s ease, box-shadow 0.13s ease;
 }
 .perm-item:hover:not(.is-disabled) {
   border-color: #93c5fd;
   background: #f8fbff;
 }
+.perm-item:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
 .perm-item.is-checked {
-  border-color: #bfdbfe;
+  border-color: #93c5fd;
   background: #eff6ff;
 }
 .perm-item.is-checked.is-high-risk {
-  border-color: #fecaca;
+  border-color: #fca5a5;
   background: #fff5f5;
 }
 .perm-item.is-disabled {
-  cursor: default;
-  opacity: 0.9;
+  cursor: not-allowed;
+  opacity: 0.78;
 }
 .perm-item-top {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  flex-wrap: wrap;
 }
-.perm-item-top :deep(.el-checkbox) {
-  height: auto;
+.perm-check-box {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1.5px solid #cbd5e1;
+  background: #fff;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.12s ease;
+}
+.perm-check-box.is-checked {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+.perm-check-box.is-checked.is-high-risk {
+  background: #dc2626;
+  border-color: #dc2626;
+}
+.perm-check-box.is-disabled {
+  opacity: 0.6;
 }
 .perm-item-label {
   font-size: 12.5px;
@@ -1499,6 +1551,7 @@ onMounted(async () => {
   padding: 14px 20px 24px;
 }
 .members-table-wrap table {
+  min-width: 680px;
   background: #fff;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
@@ -1554,6 +1607,7 @@ onMounted(async () => {
   padding: 1px 7px;
   border-radius: 999px;
   font-weight: 500;
+  white-space: nowrap;
 }
 .status-pill.is-active {
   color: #15803d;
@@ -1574,6 +1628,7 @@ onMounted(async () => {
   border: 1px solid transparent;
   font-size: 11.5px;
   font-weight: 500;
+  white-space: nowrap;
 }
 .role-dot-xs {
   width: 5px;
