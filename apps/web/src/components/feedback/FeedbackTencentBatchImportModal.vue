@@ -12,6 +12,7 @@ import {
   type TencentDocsBatchCommitBoardInput
 } from '@proj-manager/shared'
 import { feedbackApi } from '@/api/feedback'
+import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import TencentDocsAuthBar from './TencentDocsAuthBar.vue'
 
@@ -37,7 +38,9 @@ const emit = defineEmits<{
   (e: 'imported'): void
 }>()
 
+const auth = useAuthStore()
 const workspace = useWorkspaceStore()
+const canManageBoards = computed(() => auth.can('feedback:board:manage'))
 
 const COLUMN_LABEL_MAP: Record<string, string> = {
   module: '模块',
@@ -127,17 +130,29 @@ async function handleAnalyze() {
   analyzing.value = true
   try {
     const res = await feedbackApi.analyzeTencentDocsBatch({ text: rawLinksText.value })
-    editableDocs.value = res.docs.map((doc) => ({
-      raw: doc,
-      checked: Boolean(!doc.error && doc.preview && (doc.preview.items.length > 0 || doc.preview.releases.length > 0)),
-      mode: doc.matchedBoard ? 'append' : 'create',
-      targetBoardId: doc.matchedBoard?.id ?? null,
-      boardName: doc.suggestedBoardName || doc.docTitle,
-      defaultProjectId: null,
-      autoReleaseOnWorkItemsDone: !/医院/.test(doc.suggestedBoardName || doc.docTitle),
-      selectedSections: doc.preview?.sections.map((s) => s.name) ?? [],
-      expanded: res.docs.length === 1
-    }))
+    editableDocs.value = res.docs.map((doc) => {
+      const canCreateNew = canManageBoards.value
+      const mode: 'create' | 'append' = doc.matchedBoard || !canCreateNew ? 'append' : 'create'
+      const targetBoardId =
+        doc.matchedBoard?.id ?? (mode === 'append' ? (props.existingBoards[0]?.id ?? null) : null)
+      const hasValidTarget = mode === 'create' || targetBoardId !== null
+      return {
+        raw: doc,
+        checked: Boolean(
+          !doc.error &&
+            doc.preview &&
+            hasValidTarget &&
+            (doc.preview.items.length > 0 || doc.preview.releases.length > 0)
+        ),
+        mode,
+        targetBoardId,
+        boardName: doc.suggestedBoardName || doc.docTitle,
+        defaultProjectId: null,
+        autoReleaseOnWorkItemsDone: !/医院/.test(doc.suggestedBoardName || doc.docTitle),
+        selectedSections: doc.preview?.sections.map((s) => s.name) ?? [],
+        expanded: res.docs.length === 1
+      }
+    })
     step.value = 2
   } catch (err: unknown) {
     const code = (err as { response?: { data?: { code?: string; message?: string } } })?.response?.data?.code
@@ -161,6 +176,10 @@ async function handleCommit() {
   const newNames = new Set<string>()
   for (const doc of picked) {
     if (doc.mode === 'create') {
+      if (!canManageBoards.value) {
+        ElMessage.warning('当前账号无「维护客户产线与专题」权限，仅可追加写入已有客户反馈本')
+        return
+      }
       const name = doc.boardName.trim()
       if (!name) {
         ElMessage.warning(`请为文档「${doc.raw.docTitle}」填写客户反馈本名称`)
@@ -237,7 +256,11 @@ async function handleCommit() {
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="腾讯文档链接一键智能导入（支持多链接批量建本）"
+    :title="
+      canManageBoards
+        ? '腾讯文档链接一键智能导入（支持多链接批量建本）'
+        : '腾讯文档链接一键智能导入（追加同步至已有客户本）'
+    "
     width="min(980px, 96vw)"
     top="5vh"
     :close-on-click-modal="false"
@@ -307,6 +330,13 @@ async function handleCommit() {
             <el-radio-button value="overwrite">覆盖更新</el-radio-button>
           </el-radio-group>
         </div>
+      </div>
+
+      <div
+        v-if="!canManageBoards"
+        class="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-900"
+      >
+        当前账号未授予「维护客户产线与专题」权限，仅可将解析结果追加同步到已有客户反馈本（无法自动新建产线）。
       </div>
 
       <div class="space-y-2.5 max-h-[56vh] overflow-y-auto pr-1">
@@ -392,7 +422,7 @@ async function handleCommit() {
             <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-slate-50/90 border border-slate-200/80 rounded-lg px-2.5 py-2">
               <div class="md:col-span-3">
                 <el-radio-group v-model="doc.mode" size="small">
-                  <el-radio-button value="create">新建客户本</el-radio-button>
+                  <el-radio-button value="create" :disabled="!canManageBoards">新建客户本</el-radio-button>
                   <el-radio-button value="append" :disabled="existingBoards.length === 0">追加已有本</el-radio-button>
                 </el-radio-group>
               </div>

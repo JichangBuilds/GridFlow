@@ -10,6 +10,7 @@ import {
 import { prisma } from './prisma.js'
 
 const RBAC_PRESETS_SEEDED_KEY = 'rbac.presets_seeded'
+const RBAC_FEEDBACK_GRANULARITY_V1_KEY = 'rbac.migration.feedback_granularity_v1'
 const CACHE_TTL_MS = 30_000
 
 export interface ResolvedUserAuth {
@@ -124,6 +125,67 @@ export async function ensureRbacInitialized(): Promise<void> {
       where: { key: RBAC_PRESETS_SEEDED_KEY },
       update: { value: '1' },
       create: { key: RBAC_PRESETS_SEEDED_KEY, value: '1' }
+    })
+  }
+
+  // 一次性幂等升级：将客户反馈旧粗粒度权限平滑继承到细化子权限，避免生产存量角色掉权
+  const fbMigrated = await prisma.systemSetting.findUnique({
+    where: { key: RBAC_FEEDBACK_GRANULARITY_V1_KEY }
+  })
+  if (!fbMigrated) {
+    const rolesWithPerms = await prisma.role.findMany({
+      where: { isSuperAdmin: false },
+      select: {
+        id: true,
+        code: true,
+        permissions: { select: { permissionCode: true } }
+      }
+    })
+    const additions: Array<{ roleId: number; permissionCode: PermissionCode }> = []
+
+    for (const r of rolesWithPerms) {
+      const owned = new Set(r.permissions.map((p) => p.permissionCode))
+      const grant = (code: PermissionCode) => {
+        if (!owned.has(code)) {
+          owned.add(code)
+          additions.push({ roleId: r.id, permissionCode: code })
+        }
+      }
+
+      if (owned.has('feedback:review')) {
+        grant('feedback:convert')
+        grant('feedback:delete')
+      }
+      if (owned.has('feedback:board:manage')) {
+        grant('feedback:share:manage')
+        grant('feedback:release:manage')
+        grant('feedback:import')
+        // 自定义非 PM 角色如原先拥有完整反馈本管理权，保留高危子权限避免突然失权
+        if (r.code !== 'PM') {
+          grant('feedback:board:delete')
+          grant('feedback:tencent_docs:auth')
+        }
+      }
+      if (
+        owned.has('feedback:export') &&
+        r.code !== 'VIEWER' &&
+        (owned.has('feedback:submit') || owned.has('feedback:review'))
+      ) {
+        grant('feedback:export_internal')
+      }
+    }
+
+    if (additions.length > 0) {
+      await prisma.rolePermission.createMany({
+        data: additions,
+        skipDuplicates: true
+      })
+      console.log(`[RBAC] 客户反馈权限细化迁移完成，为存量角色平滑补齐 ${additions.length} 条子权限`)
+    }
+    await prisma.systemSetting.upsert({
+      where: { key: RBAC_FEEDBACK_GRANULARITY_V1_KEY },
+      update: { value: '1' },
+      create: { key: RBAC_FEEDBACK_GRANULARITY_V1_KEY, value: '1' }
     })
   }
 

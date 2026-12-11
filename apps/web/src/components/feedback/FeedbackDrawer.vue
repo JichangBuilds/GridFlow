@@ -44,6 +44,9 @@ const auth = useAuthStore()
 
 const canReview = computed(() => auth.can('feedback:review'))
 const canSubmit = computed(() => auth.canAny(['feedback:submit', 'feedback:review']))
+const canSelfSubmit = computed(() => auth.can('feedback:submit'))
+const canConvert = computed(() => auth.can('feedback:convert'))
+const canDeleteAny = computed(() => auth.can('feedback:delete'))
 const canEditDraftFields = computed(() => {
   if (!props.item) return false
   if (canReview.value) return true
@@ -52,8 +55,8 @@ const canEditDraftFields = computed(() => {
 })
 const canDeleteItem = computed(() => {
   if (!props.item) return false
-  if (canReview.value) return true
-  if (!canSubmit.value) return false
+  if (canDeleteAny.value) return true
+  if (!canSelfSubmit.value) return false
   return (
     props.item.createdById === auth.user?.id &&
     props.item.status === 'PENDING' &&
@@ -196,7 +199,7 @@ async function saveTexts() {
 }
 
 async function handleUnlink(workItemId: number, code: string) {
-  if (!props.item || !canReview.value) return
+  if (!props.item || !canConvert.value) return
   try {
     await ElMessageBox.confirm(`确定取消关联研发需求 ${code} 吗？`, '取消关联', {
       type: 'warning',
@@ -524,7 +527,7 @@ function formatTime(iso: string) {
           <span class="text-xs font-semibold text-slate-700">
             关联研发需求与排期（{{ item.linkedWorkItems.length }}）
           </span>
-          <div v-if="canReview" class="flex items-center gap-1.5">
+          <div v-if="canConvert" class="flex items-center gap-1.5">
             <el-button
               size="small"
               type="primary"
@@ -579,7 +582,7 @@ function formatTime(iso: string) {
               <div class="text-xs text-slate-600 truncate mt-1">{{ wi.description }}</div>
             </div>
             <el-button
-              v-if="canReview"
+              v-if="canConvert"
               size="small"
               link
               type="danger"

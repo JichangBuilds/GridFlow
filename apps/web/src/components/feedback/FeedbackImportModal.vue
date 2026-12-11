@@ -10,6 +10,7 @@ import {
   type TencentDocsAuthStatusDTO
 } from '@proj-manager/shared'
 import { feedbackApi } from '@/api/feedback'
+import { useAuthStore } from '@/stores/auth'
 import TencentDocsAuthBar from './TencentDocsAuthBar.vue'
 
 const props = defineProps<{
@@ -23,6 +24,9 @@ const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
   (e: 'imported'): void
 }>()
+
+const auth = useAuthStore()
+const canBindDocUrl = computed(() => auth.can('feedback:board:manage') || !props.externalDocUrl)
 
 const COLUMN_LABEL_MAP: Record<string, string> = {
   module: '模块',
@@ -63,7 +67,7 @@ watch(
       selectedSections.value = []
       conflictStrategy.value = 'skip'
       docUrlInput.value = props.externalDocUrl || ''
-      bindDocUrl.value = true
+      bindDocUrl.value = canBindDocUrl.value
     } else {
       authBarRef.value?.stopPolling()
     }
@@ -132,7 +136,10 @@ async function handleCommit() {
     const summary = await feedbackApi.commitImport(props.boardId, {
       conflictStrategy: conflictStrategy.value,
       externalDocUrl:
-        preview.value.sourceType === 'tencent_doc' && bindDocUrl.value && preview.value.docUrl
+        preview.value.sourceType === 'tencent_doc' &&
+        canBindDocUrl.value &&
+        bindDocUrl.value &&
+        preview.value.docUrl
           ? preview.value.docUrl
           : undefined,
       items: itemsToCommit.map((i) => ({
@@ -259,7 +266,7 @@ async function handleCommit() {
             原文档 <el-icon :size="11"><TopRight /></el-icon>
           </a>
         </div>
-        <el-checkbox v-model="bindDocUrl" size="small">
+        <el-checkbox v-if="canBindDocUrl" v-model="bindDocUrl" size="small">
           将此链接设为当前反馈本的默认同步文档
         </el-checkbox>
       </div>

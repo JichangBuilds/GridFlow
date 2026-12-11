@@ -68,9 +68,37 @@ const workspace = useWorkspaceStore()
 const feedbackStore = useFeedbackStore()
 
 const canSubmit = computed(() => auth.canAny(['feedback:submit', 'feedback:review']))
+const canSelfSubmit = computed(() => auth.can('feedback:submit'))
 const canReview = computed(() => auth.can('feedback:review'))
+const canConvert = computed(() => auth.can('feedback:convert'))
+const canDeleteFeedback = computed(() => auth.can('feedback:delete'))
 const canManageBoards = computed(() => auth.can('feedback:board:manage'))
+const canDeleteBoards = computed(() => auth.can('feedback:board:delete'))
+const canManageShare = computed(() => auth.can('feedback:share:manage'))
+const canManageReleases = computed(() => auth.can('feedback:release:manage'))
+const canImport = computed(() => auth.can('feedback:import'))
 const canExport = computed(() => auth.can('feedback:export'))
+const canExportInternal = computed(() => auth.can('feedback:export_internal'))
+const canViewArchivedBoards = computed(() => canManageBoards.value || canDeleteBoards.value)
+const canBatchOperate = computed(
+  () => canReview.value || canConvert.value || canDeleteFeedback.value
+)
+const hasRailBoardActions = computed(
+  () => canManageBoards.value || canManageShare.value || canDeleteBoards.value
+)
+const hasRailFoot = computed(
+  () => canManageBoards.value || canImport.value || canViewArchivedBoards.value
+)
+
+function canDeleteRowItem(item: CustomerFeedbackItemDTO) {
+  if (canDeleteFeedback.value) return true
+  if (!canSelfSubmit.value) return false
+  return (
+    item.createdById === auth.user?.id &&
+    item.status === 'PENDING' &&
+    item.linkedWorkItems.length === 0
+  )
+}
 
 // Boards state
 const boards = ref<CustomerFeedbackBoardDTO[]>([])
@@ -222,7 +250,7 @@ function toggleSegment(statuses: FeedbackStatus[]) {
 async function loadBoards() {
   loadingBoards.value = true
   try {
-    const res = await feedbackApi.listBoards(includeArchived.value)
+    const res = await feedbackApi.listBoards(canViewArchivedBoards.value && includeArchived.value)
     boards.value = res.items
     globalStats.value = res.globalStats
     if (selectedBoardId.value && !boards.value.some((b) => b.id === selectedBoardId.value)) {
@@ -479,7 +507,7 @@ async function handleFeedbackDeleted(itemId: number) {
 
 async function copyBoardShareUrl(board: CustomerFeedbackBoardDTO) {
   if (!board.shareEnabled || !board.shareToken) {
-    openEditBoard(board, 'share')
+    if (canManageShare.value) openEditBoard(board, 'share')
     return
   }
   const url = `${window.location.origin}/share/feedback/${board.shareToken}`
@@ -748,7 +776,7 @@ async function handleImportedOrPasted() {
           v-for="b in boards"
           :key="b.id"
           class="rail-item"
-          :class="{ 'is-active': selectedBoardId === b.id, 'is-archived': b.isArchived, 'has-actions': canManageBoards }"
+          :class="{ 'is-active': selectedBoardId === b.id, 'is-archived': b.isArchived, 'has-actions': hasRailBoardActions }"
           @click="selectBoard(b.id)"
         >
           <span class="pm-pill-dot shrink-0" :style="{ background: b.color }" />
@@ -766,16 +794,18 @@ async function handleImportedOrPasted() {
             {{ b.stats.pending }}
           </span>
           <span v-else class="rail-count font-mono-code">{{ b.stats.total }}</span>
-          <span v-if="canManageBoards" class="rail-actions">
+          <span v-if="hasRailBoardActions" class="rail-actions">
             <button
+              v-if="canManageBoards || canManageShare"
               type="button"
               class="rail-gear"
-              title="产线设置 / 分享"
-              @click.stop="openEditBoard(b, 'basic')"
+              :title="canManageBoards ? '产线设置 / 分享' : '对外分享设置'"
+              @click.stop="openEditBoard(b, canManageBoards ? 'basic' : 'share')"
             >
               <el-icon :size="12"><Setting /></el-icon>
             </button>
             <button
+              v-if="canManageBoards"
               type="button"
               class="rail-gear"
               :class="b.isArchived ? 'is-ok' : 'is-warn'"
@@ -788,6 +818,7 @@ async function handleImportedOrPasted() {
               </el-icon>
             </button>
             <button
+              v-if="canDeleteBoards"
               type="button"
               class="rail-gear is-danger"
               title="删除客户产线"
@@ -799,14 +830,14 @@ async function handleImportedOrPasted() {
         </div>
       </div>
 
-      <div v-if="canManageBoards" class="rail-foot">
-        <el-button size="small" type="primary" :icon="Plus" class="w-full" @click="openCreateBoard">
+      <div v-if="hasRailFoot" class="rail-foot">
+        <el-button v-if="canManageBoards" size="small" type="primary" :icon="Plus" class="w-full" @click="openCreateBoard">
           新建客户反馈本
         </el-button>
-        <el-button size="small" plain :icon="Link" class="w-full !ml-0" @click="tencentBatchVisible = true">
+        <el-button v-if="canImport" size="small" plain :icon="Link" class="w-full !ml-0" @click="tencentBatchVisible = true">
           腾讯文档一键导入
         </el-button>
-        <label class="rail-archive-toggle">
+        <label v-if="canViewArchivedBoards" class="rail-archive-toggle">
           <input v-model="includeArchived" type="checkbox" />
           <span>显示已归档反馈本</span>
         </label>
@@ -869,11 +900,11 @@ async function handleImportedOrPasted() {
               <el-button v-if="canSubmit" size="small" :icon="DocumentCopy" @click="pasteVisible = true">
                 粘贴建行
               </el-button>
-              <el-button v-if="canManageBoards" size="small" :icon="Upload" @click="importVisible = true">
+              <el-button v-if="canImport" size="small" :icon="Upload" @click="importVisible = true">
                 导入 / 同步
               </el-button>
               <el-dropdown
-                v-if="canExport"
+                v-if="canExport && canExportInternal"
                 trigger="click"
                 @command="(cmd: 'customer' | 'internal') => handleExport(cmd)"
               >
@@ -888,7 +919,15 @@ async function handleImportedOrPasted() {
                 </template>
               </el-dropdown>
               <el-button
-                v-if="canManageBoards"
+                v-else-if="canExport"
+                size="small"
+                :icon="Download"
+                @click="handleExport('customer')"
+              >
+                导出客户版
+              </el-button>
+              <el-button
+                v-if="canManageShare"
                 size="small"
                 :type="currentBoard.shareEnabled ? 'success' : 'default'"
                 :plain="currentBoard.shareEnabled"
@@ -907,7 +946,7 @@ async function handleImportedOrPasted() {
                 产线设置
               </el-button>
               <el-button
-                v-if="canManageBoards"
+                v-if="canManageReleases"
                 size="small"
                 type="primary"
                 :icon="Promotion"
@@ -924,7 +963,7 @@ async function handleImportedOrPasted() {
               >
                 {{ showHealthCards ? '收起客户概览' : '展开客户概览' }}
               </el-button>
-              <el-button v-if="canManageBoards" size="small" type="primary" plain :icon="Link" @click="tencentBatchVisible = true">
+              <el-button v-if="canImport" size="small" type="primary" plain :icon="Link" @click="tencentBatchVisible = true">
                 腾讯文档导入
               </el-button>
               <el-button v-if="canManageBoards" size="small" type="primary" :icon="Plus" @click="openCreateBoard">
@@ -1143,7 +1182,7 @@ async function handleImportedOrPasted() {
             共 <b>{{ releases.length }}</b> 个发布版本；
             当前有 <b class="text-teal-700 font-mono-code">{{ currentBoard.stats.completed }}</b> 条「已完成」反馈等待归入新版本发布
           </div>
-          <el-button v-if="canManageBoards" size="small" type="primary" :icon="Plus" @click="openCreateRelease">
+          <el-button v-if="canManageReleases" size="small" type="primary" :icon="Plus" @click="openCreateRelease">
             生成版本发布单
           </el-button>
         </div>
@@ -1168,7 +1207,7 @@ async function handleImportedOrPasted() {
                   发布人：{{ rel.createdByName }}
                 </span>
               </div>
-              <div v-if="canManageBoards" class="flex items-center gap-1">
+              <div v-if="canManageReleases" class="flex items-center gap-1">
                 <el-button size="small" link type="primary" :icon="Edit" @click="openEditRelease(rel)">
                   编辑
                 </el-button>
@@ -1320,7 +1359,7 @@ async function handleImportedOrPasted() {
           <div v-else class="table-scroll" :class="{ 'is-dimmed': loadingItems }">
             <table class="pm-grid-table" style="min-width: 1280px">
               <colgroup>
-                <col v-if="canReview" style="width: 38px" />
+                <col v-if="canBatchOperate" style="width: 38px" />
                 <col style="width: 112px" />
                 <col v-if="!currentBoard" style="width: 112px" />
                 <col style="width: 118px" />
@@ -1336,7 +1375,7 @@ async function handleImportedOrPasted() {
 
               <thead>
                 <tr>
-                  <th v-if="canReview" class="text-center">
+                  <th v-if="canBatchOperate" class="text-center">
                     <input type="checkbox" :checked="allSelected" @change="toggleSelectAll" />
                   </th>
                   <th>编号</th>
@@ -1355,7 +1394,7 @@ async function handleImportedOrPasted() {
 
               <tbody>
                 <tr v-if="items.length === 0">
-                  <td :colspan="canReview ? (currentBoard ? 11 : 12) : (currentBoard ? 10 : 11)" class="empty-td">
+                  <td :colspan="canBatchOperate ? (currentBoard ? 11 : 12) : (currentBoard ? 10 : 11)" class="empty-td">
                     <div class="text-sm font-medium text-slate-600">
                       {{
                         !currentBoard && boards.length === 0
@@ -1368,7 +1407,7 @@ async function handleImportedOrPasted() {
                         重置筛选
                       </el-button>
                       <el-button
-                        v-if="!currentBoard && boards.length === 0 && canManageBoards"
+                        v-if="!currentBoard && boards.length === 0 && canImport && canManageBoards"
                         size="small"
                         type="primary"
                         :icon="Link"
@@ -1385,7 +1424,7 @@ async function handleImportedOrPasted() {
                       >
                         手动新建客户本
                       </el-button>
-                      <el-button v-if="currentBoard && canManageBoards" size="small" type="primary" plain :icon="Upload" @click="importVisible = true">
+                      <el-button v-if="currentBoard && canImport" size="small" type="primary" plain :icon="Upload" @click="importVisible = true">
                         腾讯文档 / Excel 导入
                       </el-button>
                     </div>
@@ -1399,7 +1438,7 @@ async function handleImportedOrPasted() {
                   :class="{ 'is-selected': selectedSet.has(item.id) }"
                   @click="openFeedbackDrawer(item)"
                 >
-                  <td v-if="canReview" class="pm-grid-cell text-center" @click.stop>
+                  <td v-if="canBatchOperate" class="pm-grid-cell text-center" @click.stop>
                     <input
                       type="checkbox"
                       :checked="selectedSet.has(item.id)"
@@ -1583,7 +1622,7 @@ async function handleImportedOrPasted() {
                         预计：{{ item.plannedReleaseHint }}
                       </span>
                       <button
-                        v-else-if="canReview && item.status !== 'REJECTED'"
+                        v-else-if="canConvert && item.status !== 'REJECTED'"
                         type="button"
                         class="convert-inline-btn"
                         @click="openConvertModal(item, 'create')"
@@ -1615,7 +1654,7 @@ async function handleImportedOrPasted() {
                           <el-icon :size="12"><Check /></el-icon>
                         </button>
                       </el-tooltip>
-                      <el-tooltip v-if="canReview" content="转入研发 / 关联需求" placement="top">
+                      <el-tooltip v-if="canConvert" content="转入研发 / 关联需求" placement="top">
                         <button
                           type="button"
                           class="row-op-btn is-primary"
@@ -1633,7 +1672,7 @@ async function handleImportedOrPasted() {
                           <el-icon :size="12"><Close /></el-icon>
                         </button>
                       </el-tooltip>
-                      <el-tooltip v-if="canReview" content="删除" placement="top">
+                      <el-tooltip v-if="canDeleteRowItem(item)" content="删除" placement="top">
                         <button
                           type="button"
                           class="row-op-btn is-danger"
@@ -1666,18 +1705,18 @@ async function handleImportedOrPasted() {
 
         <!-- Floating Batch Bar -->
         <Transition name="batch-slide">
-          <div v-if="canReview && selectedIds.length > 0" class="batch-bar">
+          <div v-if="canBatchOperate && selectedIds.length > 0" class="batch-bar">
             <span class="text-xs font-semibold text-white">已选 {{ selectedIds.length }} 条反馈</span>
             <div class="batch-sep" />
-            <el-button size="small" type="success" plain @click="batchSetStatus('CONFIRMED')">
+            <el-button v-if="canReview" size="small" type="success" plain @click="batchSetStatus('CONFIRMED')">
               批量确认
             </el-button>
-            <el-button size="small" type="primary" @click="batchConvertVisible = true">
+            <el-button v-if="canConvert" size="small" type="primary" @click="batchConvertVisible = true">
               批量转入待办 / 迭代
             </el-button>
-            <el-button size="small" @click="batchSetStatus('DEFERRED')">暂缓</el-button>
-            <el-button size="small" @click="batchSetStatus('REJECTED')">不处理</el-button>
-            <el-button size="small" type="danger" plain @click="batchDelete">删除</el-button>
+            <el-button v-if="canReview" size="small" @click="batchSetStatus('DEFERRED')">暂缓</el-button>
+            <el-button v-if="canReview" size="small" @click="batchSetStatus('REJECTED')">不处理</el-button>
+            <el-button v-if="canDeleteFeedback" size="small" type="danger" plain @click="batchDelete">删除</el-button>
             <el-button size="small" link style="color: #cbd5e1" @click="selectedIds = []">取消选择</el-button>
           </div>
         </Transition>

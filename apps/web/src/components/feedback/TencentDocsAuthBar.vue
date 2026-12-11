@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Key, Link, Loading, Refresh, TopRight } from '@element-plus/icons-vue'
 import type { TencentDocsAuthStatusDTO } from '@proj-manager/shared'
 import { feedbackApi } from '@/api/feedback'
+import { useAuthStore } from '@/stores/auth'
 
 const emit = defineEmits<{
   (e: 'status-change', status: TencentDocsAuthStatusDTO): void
 }>()
+
+const auth = useAuthStore()
+const canManageAuth = computed(() => auth.can('feedback:tencent_docs:auth'))
 
 const loading = ref(false)
 const authStatus = ref<TencentDocsAuthStatusDTO>({
@@ -60,6 +64,7 @@ function markExpired(message?: string) {
 }
 
 async function startOAuth() {
+  if (!canManageAuth.value) return
   stopPolling()
   startingAuth.value = true
   expiredBanner.value = ''
@@ -112,6 +117,7 @@ function cancelOAuth() {
 }
 
 async function handleSaveManualToken() {
+  if (!canManageAuth.value) return
   const token = manualToken.value.trim()
   if (!token) {
     ElMessage.warning('请粘贴完整的腾讯文档 Token')
@@ -135,6 +141,7 @@ async function handleSaveManualToken() {
 }
 
 async function handleUnbind() {
+  if (!canManageAuth.value) return
   try {
     await ElMessageBox.confirm(
       '解绑后无法直接通过腾讯文档链接拉取数据，直到重新授权。确定解除绑定吗？',
@@ -180,7 +187,7 @@ defineExpose({
           <template v-if="authStatus.boundAt"> · {{ dayjs(authStatus.boundAt).format('MM-DD HH:mm') }}</template>
         </span>
       </div>
-      <div class="flex items-center gap-1.5">
+      <div v-if="canManageAuth" class="flex items-center gap-1.5">
         <el-button size="small" link type="primary" :icon="Refresh" :loading="startingAuth" @click="startOAuth">
           重新授权
         </el-button>
@@ -222,13 +229,24 @@ defineExpose({
         <div class="min-w-0">
           <div class="flex items-center gap-1.5 text-xs font-semibold text-amber-950">
             <span class="status-dot is-warn" />
-            <span>{{ expiredBanner || '首次直连腾讯文档链接需先完成一次账号授权（团队管理员共用，加密存储）' }}</span>
+            <span>
+              {{
+                expiredBanner ||
+                  (canManageAuth
+                    ? '首次直连腾讯文档链接需先完成一次账号授权（团队管理员共用，加密存储）'
+                    : '尚未配置腾讯文档全局授权，暂无法直连拉取链接')
+              }}
+            </span>
           </div>
           <div class="text-[11px] text-amber-900/75 mt-0.5">
-            授权后可直接粘贴任意有权限查看的腾讯在线表格 / 智能表格链接，无需手动下载 Excel。
+            {{
+              canManageAuth
+                ? '授权后可直接粘贴任意有权限查看的腾讯在线表格 / 智能表格链接，无需手动下载 Excel。'
+                : '请联系拥有「腾讯文档全局授权配置」权限的管理员完成一次扫码授权（授权后团队共用）；期间仍可使用本地 Excel 导入。'
+            }}
           </div>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
+        <div v-if="canManageAuth" class="flex items-center gap-2 shrink-0">
           <el-button size="small" type="primary" :icon="Link" :loading="startingAuth" @click="startOAuth">
             微信 / QQ 一键授权
           </el-button>
@@ -240,7 +258,7 @@ defineExpose({
     </div>
 
     <!-- Collapsible Manual Token Input -->
-    <div v-if="showManualToken" class="mt-2.5 pt-2.5 border-t border-slate-200/80 space-y-1.5">
+    <div v-if="canManageAuth && showManualToken" class="mt-2.5 pt-2.5 border-t border-slate-200/80 space-y-1.5">
       <div class="flex items-center gap-2">
         <el-input
           v-model="manualToken"

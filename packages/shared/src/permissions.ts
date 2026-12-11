@@ -23,8 +23,16 @@ export const ALL_PERMISSION_CODES = [
   'feedback:view',
   'feedback:submit',
   'feedback:review',
+  'feedback:convert',
+  'feedback:delete',
   'feedback:board:manage',
+  'feedback:board:delete',
+  'feedback:share:manage',
+  'feedback:release:manage',
+  'feedback:import',
+  'feedback:tencent_docs:auth',
   'feedback:export',
+  'feedback:export_internal',
 
   // 3. 研发交付（云效）
   'devops:repo:view',
@@ -186,7 +194,7 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
   {
     key: 'feedback',
     label: '客户反馈',
-    description: '控制客户需求反馈本、内部登记、评审排期转需求与对外发布记录',
+    description: '控制客户产线反馈本、内部登记、评审答复、转研发排期、对外分享、版本发布与文档导入导出',
     modules: [
       {
         key: 'feedback-core',
@@ -195,41 +203,117 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
           {
             code: 'feedback:view',
             label: '查看客户反馈',
-            description: '访问「客户反馈」页，查看各客户反馈本、条目、版本记录与流转日志',
+            description: '访问「客户反馈」页，查看各客户产线、条目、版本记录与流转日志',
             kind: 'page',
             risk: 'normal'
           },
           {
             code: 'feedback:submit',
             label: '登记反馈与内部备注',
-            description: '新增/批量录入客户反馈、维护内部研发备注，编辑或删除本人待确认草稿',
+            description: '新增/粘贴批量录入客户反馈、维护内部研发备注，编辑或删除本人待确认草稿',
             kind: 'action',
             risk: 'normal',
             dependsOn: ['feedback:view']
           },
           {
             code: 'feedback:review',
-            label: '反馈评审与转研发',
-            description: '确认/拒绝反馈、调整优先级/状态/排期/客户答复、批量编辑删除、转入或关联研发需求',
+            label: '反馈评审与对外答复',
+            description: '确认/暂缓/不处理反馈，调整状态、优先级、类型、排期提示与客户对外答复，批量更新状态',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['feedback:view']
+          },
+          {
+            code: 'feedback:convert',
+            label: '转入与关联研发需求',
+            description: '将客户反馈单条/拆分或批量转入产品待办与双周迭代，以及关联或取消关联已有研发需求',
             kind: 'sensitive',
             risk: 'medium',
             dependsOn: ['feedback:view']
           },
           {
+            code: 'feedback:delete',
+            label: '删除反馈条目',
+            description: '单条删除任意客户反馈记录或勾选批量删除（不影响已关联的研发需求）',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['feedback:view']
+          }
+        ]
+      },
+      {
+        key: 'feedback-boards-delivery',
+        label: '客户产线与对外交付',
+        items: [
+          {
             code: 'feedback:board:manage',
-            label: '反馈本与版本管理',
-            description: '新建/编辑/归档/删除反馈本与专题、配置分享口令、发布客户版本记录、Excel/腾讯文档导入',
+            label: '维护客户产线与专题',
+            description: '新建/编辑/归档与恢复客户产线反馈本、管理专题页签与默认研发项目绑定',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['feedback:view']
+          },
+          {
+            code: 'feedback:board:delete',
+            label: '删除客户产线',
+            description: '彻底删除客户产线反馈本并级联清除其下全部反馈与发版记录（已转入研发的需求不受影响）',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['feedback:board:manage']
+          },
+          {
+            code: 'feedback:share:manage',
+            label: '对外免登录分享配置',
+            description: '开启/关闭客户分享页、查看与设置访问码、重置随机分享链接、开放客户在线提单',
             kind: 'sensitive',
             risk: 'medium',
             dependsOn: ['feedback:view']
+          },
+          {
+            code: 'feedback:release:manage',
+            label: '客户版本发布管理',
+            description: '新建/编辑/删除客户版本发布记录，勾选已完成反馈一键标记已上线并同步客户分享页',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['feedback:view']
+          }
+        ]
+      },
+      {
+        key: 'feedback-io-integration',
+        label: '数据导入导出与文档集成',
+        items: [
+          {
+            code: 'feedback:import',
+            label: '导入客户反馈数据',
+            description: '通过 Excel 表格或腾讯文档链接智能分析并导入/同步客户反馈（批量新建产线需同时具备产线维护权）',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['feedback:view']
+          },
+          {
+            code: 'feedback:tencent_docs:auth',
+            label: '腾讯文档全局授权配置',
+            description: '通过微信/QQ 扫码 OAuth 授权或手动配置、解绑全团队共用的腾讯文档访问令牌',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['feedback:import']
           },
           {
             code: 'feedback:export',
-            label: '导出客户反馈表',
-            description: '将客户反馈本导出为 Excel',
+            label: '导出客户同步版',
+            description: '导出隐藏内部研发备注与排期细节的客户同步版 Excel',
             kind: 'action',
             risk: 'normal',
             dependsOn: ['feedback:view']
+          },
+          {
+            code: 'feedback:export_internal',
+            label: '导出内部完整版',
+            description: '导出包含内部评估/研发备注与关联研发排期的完整版 Excel',
+            kind: 'sensitive',
+            risk: 'medium',
+            dependsOn: ['feedback:export']
           }
         ]
       }
@@ -589,6 +673,7 @@ export const MEMBER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'feedback:view',
   'feedback:submit',
   'feedback:export',
+  'feedback:export_internal',
   'devops:repo:view',
   'devops:deploy:view',
   'devops:deploy:trigger',
@@ -615,8 +700,14 @@ export const PM_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'feedback:view',
   'feedback:submit',
   'feedback:review',
+  'feedback:convert',
+  'feedback:delete',
   'feedback:board:manage',
+  'feedback:share:manage',
+  'feedback:release:manage',
+  'feedback:import',
   'feedback:export',
+  'feedback:export_internal',
   'devops:repo:view',
   'devops:deploy:view',
   'asset:server:view',
@@ -781,7 +872,16 @@ export const WORK_ITEM_READ_PERMISSIONS: readonly PermissionCode[] = [
   'project:sprint_manage:view',
   'project:analytics:view',
   'feedback:view',
-  'feedback:review'
+  'feedback:review',
+  'feedback:convert'
+]
+
+export const IMAGE_UPLOAD_PERMISSIONS: readonly PermissionCode[] = [
+  'work_item:write',
+  'work_item:manage_all',
+  'feedback:submit',
+  'feedback:review',
+  'feedback:convert'
 ]
 
 export const ASSET_READ_PERMISSIONS: readonly PermissionCode[] = [

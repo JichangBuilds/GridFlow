@@ -3,7 +3,8 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Delete, Link, Plus, Refresh } from '@element-plus/icons-vue'
 import type { CustomerFeedbackBoardDTO } from '@proj-manager/shared'
-import { feedbackApi } from '@/api/feedback'
+import { feedbackApi, type UpdateFeedbackBoardPayload } from '@/api/feedback'
+import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 
@@ -19,7 +20,12 @@ const emit = defineEmits<{
   (e: 'deleted', boardId: number): void
 }>()
 
+const auth = useAuthStore()
 const workspace = useWorkspaceStore()
+
+const canManageBoards = computed(() => auth.can('feedback:board:manage'))
+const canDeleteBoards = computed(() => auth.can('feedback:board:delete'))
+const canManageShare = computed(() => auth.can('feedback:share:manage'))
 
 const PRESET_COLORS = [
   '#2563eb',
@@ -64,6 +70,16 @@ const newSectionProjectId = ref<number | null>(null)
 const sectionBusy = ref(false)
 
 const isEditing = computed(() => Boolean(props.board))
+const canSaveDialog = computed(() =>
+  isEditing.value ? canManageBoards.value || canManageShare.value : canManageBoards.value
+)
+const dialogTitle = computed(() => {
+  if (!isEditing.value) return '新建客户反馈本'
+  if (!canManageBoards.value && canManageShare.value) {
+    return `对外客户分享设置 · ${props.board?.name}`
+  }
+  return `客户反馈本设置 · ${props.board?.name}`
+})
 
 const shareUrl = computed(() => {
   if (!currentShareToken.value) return ''
@@ -74,8 +90,18 @@ watch(
   () => [props.modelValue, props.board, props.initialTab] as const,
   ([open, board, initTab]) => {
     if (!open) return
-    activeTab.value = initTab || 'basic'
     if (board) {
+      if (initTab === 'share' && canManageShare.value) {
+        activeTab.value = 'share'
+      } else if (initTab === 'sections' && canManageBoards.value) {
+        activeTab.value = 'sections'
+      } else if (canManageBoards.value) {
+        activeTab.value = initTab === 'share' && !canManageShare.value ? 'basic' : initTab || 'basic'
+      } else if (canManageShare.value) {
+        activeTab.value = 'share'
+      } else {
+        activeTab.value = 'basic'
+      }
       Object.assign(form, {
         name: board.name,
         code: board.code,
@@ -92,6 +118,7 @@ watch(
       currentShareToken.value = board.shareToken
       draftSections.value = []
     } else {
+      activeTab.value = 'basic'
       Object.assign(form, {
         name: '',
         code: '',
@@ -270,35 +297,52 @@ async function handleDeleteBoard() {
 }
 
 async function save() {
+  if (!canSaveDialog.value) return
+
   const name = form.name.trim()
-  if (!name) {
-    ElMessage.warning('请输入客户/反馈本名称')
-    return
-  }
   const externalDocUrl = form.externalDocUrl.trim()
-  if (externalDocUrl && !/^https?:\/\/\S+/i.test(externalDocUrl)) {
-    ElMessage.warning('原在线文档链接需以 http:// 或 https:// 开头')
-    return
+
+  if (!props.board || canManageBoards.value) {
+    if (!name) {
+      ElMessage.warning('请输入客户/反馈本名称')
+      return
+    }
+    if (externalDocUrl && !/^https?:\/\/\S+/i.test(externalDocUrl)) {
+      ElMessage.warning('原在线文档链接需以 http:// 或 https:// 开头')
+      return
+    }
   }
 
   saving.value = true
   try {
     if (props.board) {
-      const updated = await feedbackApi.updateBoard(props.board.id, {
-        name,
-        code: form.code.trim() || undefined,
-        defaultProjectId: form.defaultProjectId,
-        ownerId: form.ownerId,
-        color: form.color,
-        externalDocUrl: externalDocUrl || null,
-        autoReleaseOnWorkItemsDone: form.autoReleaseOnWorkItemsDone,
-        shareEnabled: form.shareEnabled,
-        sharePasscode: form.sharePasscode.trim() || null,
-        allowPublicSubmit: form.shareEnabled ? form.allowPublicSubmit : false,
-        sortOrder: form.sortOrder
-      })
+      const payload: UpdateFeedbackBoardPayload = {}
+      if (canManageBoards.value) {
+        Object.assign(payload, {
+          name,
+          code: form.code.trim() || undefined,
+          defaultProjectId: form.defaultProjectId,
+          ownerId: form.ownerId,
+          color: form.color,
+          externalDocUrl: externalDocUrl || null,
+          autoReleaseOnWorkItemsDone: form.autoReleaseOnWorkItemsDone,
+          sortOrder: form.sortOrder
+        })
+      }
+      if (canManageShare.value) {
+        Object.assign(payload, {
+          shareEnabled: form.shareEnabled,
+          sharePasscode: form.sharePasscode.trim() || null,
+          allowPublicSubmit: form.shareEnabled ? form.allowPublicSubmit : false
+        })
+      }
+      const updated = await feedbackApi.updateBoard(props.board.id, payload)
       currentShareToken.value = updated.shareToken
-      ElMessage.success(`已更新「${name}」设置`)
+      ElMessage.success(
+        canManageBoards.value
+          ? `已更新「${name}」设置`
+          : `已更新「${props.board.name}」对外分享设置`
+      )
       emit('saved', props.board.id)
       emit('update:modelValue', false)
     } else {
@@ -313,9 +357,13 @@ async function save() {
         color: form.color,
         externalDocUrl: externalDocUrl || null,
         autoReleaseOnWorkItemsDone: form.autoReleaseOnWorkItemsDone,
-        shareEnabled: form.shareEnabled,
-        sharePasscode: form.sharePasscode.trim() || null,
-        allowPublicSubmit: form.shareEnabled ? form.allowPublicSubmit : false,
+        ...(canManageShare.value
+          ? {
+              shareEnabled: form.shareEnabled,
+              sharePasscode: form.sharePasscode.trim() || null,
+              allowPublicSubmit: form.shareEnabled ? form.allowPublicSubmit : false
+            }
+          : {}),
         sortOrder: form.sortOrder,
         sections: validSections
       })
@@ -332,13 +380,13 @@ async function save() {
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="isEditing ? `客户反馈本设置 · ${board?.name}` : '新建客户反馈本'"
+    :title="dialogTitle"
     width="min(620px, 95vw)"
     :close-on-click-modal="false"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <el-tabs v-model="activeTab">
-      <el-tab-pane label="基础信息" name="basic">
+      <el-tab-pane v-if="canManageBoards" label="基础信息" name="basic">
         <el-form label-position="top" class="mt-1">
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <el-form-item label="客户 / 反馈本名称" required class="sm:col-span-2">
@@ -445,7 +493,7 @@ async function save() {
         </el-form>
       </el-tab-pane>
 
-      <el-tab-pane v-if="isEditing" label="专题页签管理" name="sections">
+      <el-tab-pane v-if="isEditing && canManageBoards" label="专题页签管理" name="sections">
         <div class="space-y-3">
           <p class="text-xs text-slate-500 m-0">
             同一客户若涉及多条产品线或业务模块（如「客户端」「管理后台」或多个业务专题），可为每个专题单独指定默认的研发项目。
@@ -517,7 +565,7 @@ async function save() {
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="对外客户分享" name="share">
+      <el-tab-pane v-if="canManageShare" label="对外客户分享" name="share">
         <div class="space-y-4">
           <div class="switch-card">
             <div class="flex items-center justify-between gap-3">
@@ -584,11 +632,12 @@ async function save() {
 
     <template #footer>
       <div class="flex items-center justify-between gap-2 w-full">
-        <div v-if="isEditing && board" class="flex items-center gap-2">
-          <el-button size="small" :loading="archiving" @click="handleToggleArchive">
+        <div v-if="isEditing && board && (canManageBoards || canDeleteBoards)" class="flex items-center gap-2">
+          <el-button v-if="canManageBoards" size="small" :loading="archiving" @click="handleToggleArchive">
             {{ board.isArchived ? '恢复启用' : '归档产线' }}
           </el-button>
           <el-button
+            v-if="canDeleteBoards"
             size="small"
             type="danger"
             plain
@@ -602,7 +651,7 @@ async function save() {
         <div v-else />
         <div class="flex items-center gap-2">
           <el-button @click="emit('update:modelValue', false)">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="save">
+          <el-button v-if="canSaveDialog" type="primary" :loading="saving" @click="save">
             {{ isEditing ? '保存设置' : '创建反馈本' }}
           </el-button>
         </div>

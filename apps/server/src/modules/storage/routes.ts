@@ -3,12 +3,13 @@ import type { FastifyInstance } from 'fastify'
 import type { StorageObsConfig } from '@prisma/client'
 import dayjs from 'dayjs'
 import { z } from 'zod'
-import type {
-  HuaweiObsAccessMode,
-  HuaweiObsAcl,
-  HuaweiObsConfigDTO,
-  StorageObsConfigItemDTO,
-  UploadedImageDTO
+import {
+  IMAGE_UPLOAD_PERMISSIONS,
+  type HuaweiObsAccessMode,
+  type HuaweiObsAcl,
+  type HuaweiObsConfigDTO,
+  type StorageObsConfigItemDTO,
+  type UploadedImageDTO
 } from '@proj-manager/shared'
 import { env } from '../../config/env.js'
 import { decryptAssetSecret, encryptAssetSecret, maskAssetSecret } from '../../lib/crypto.js'
@@ -750,8 +751,11 @@ export async function storageRoutes(app: FastifyInstance) {
     return result
   })
 
-  // 上传截图/图片到当前主配置 OBS（全员登录可用）
-  app.post('/api/storage/upload-image', { preHandler: [app.authenticate] }, async (request, reply) => {
+  // 上传截图/图片到当前主配置 OBS（需具备任一内容编辑权限，防止只读角色越权上传）
+  app.post(
+    '/api/storage/upload-image',
+    { preHandler: [app.requireAnyPermission(IMAGE_UPLOAD_PERMISSIONS, '内容编辑与图片上传')] },
+    async (request, reply) => {
     const file = await request.file()
     if (!file) {
       return reply.code(400).send({ message: '请选择要上传的图片文件' })
