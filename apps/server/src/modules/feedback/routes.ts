@@ -185,14 +185,16 @@ const updateFeedbackItemSchema = z.object({
 
 const batchUpdateFeedbackSchema = z.object({
   ids: z.array(z.number().int().positive()).min(1, '请选择要操作的反馈'),
-  data: z.object({
-    sectionId: z.number().int().positive().nullable().optional(),
-    priority: feedbackPriorityEnum.optional(),
-    type: feedbackTypeEnum.optional(),
-    status: feedbackStatusEnum.optional(),
-    plannedReleaseHint: z.string().trim().max(120).nullable().optional(),
-    customerReply: z.string().trim().nullable().optional()
-  })
+  data: z
+    .object({
+      sectionId: z.number().int().positive().nullable().optional(),
+      priority: feedbackPriorityEnum.optional(),
+      type: feedbackTypeEnum.optional(),
+      status: feedbackStatusEnum.optional(),
+      plannedReleaseHint: z.string().trim().max(120).nullable().optional(),
+      customerReply: z.string().trim().nullable().optional()
+    })
+    .refine((d) => Object.values(d).some((v) => v !== undefined), '请至少指定一个要修改的字段')
 })
 
 const convertFeedbackSchema = z.object({
@@ -1521,12 +1523,13 @@ export async function feedbackRoutes(
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
     const { ids, data } = parsed.data
-    const updated = await prisma.$transaction(async (tx) => {
+    const uniqueIds = Array.from(new Set(ids))
+    const { results, updatedCount } = await prisma.$transaction(async (tx) => {
       const existingList = await tx.customerFeedbackItem.findMany({
-        where: { id: { in: ids } },
-        select: { id: true, boardId: true, status: true, closedAt: true }
+        where: { id: { in: uniqueIds } },
+        include: FEEDBACK_ITEM_INCLUDE
       })
-      if (existingList.length !== new Set(ids).size) {
+      if (existingList.length !== uniqueIds.length) {
         throw new HttpError(409, 'FEEDBACK_CHANGED', '部分反馈已不存在，请刷新后重试')
       }
       if (data.sectionId != null) {
@@ -1534,15 +1537,43 @@ export async function feedbackRoutes(
         if (boards.size !== 1) throw new HttpError(409, 'MIXED_BOARDS', '不同反馈本不能共用一个专题')
         await assertFeedbackReferences(tx, existingList[0].boardId, data)
       }
-      const results: FeedbackItemWithRel[] = []
+
+      const items: FeedbackItemWithRel[] = []
+      const logs: Prisma.CustomerFeedbackLogCreateManyInput[] = []
+      let changedCount = 0
+
       for (const item of existingList) {
         const patch: Prisma.CustomerFeedbackItemUncheckedUpdateInput = {}
-        if (data.sectionId !== undefined) patch.sectionId = data.sectionId
-        if (data.priority !== undefined) patch.priority = data.priority
-        if (data.type !== undefined) patch.type = data.type
-        if (data.plannedReleaseHint !== undefined) patch.plannedReleaseHint = data.plannedReleaseHint || null
-        if (data.customerReply !== undefined) patch.customerReply = data.customerReply || null
-        if (data.status !== undefined) {
+        const changedFields: string[] = []
+
+        if (data.sectionId !== undefined && (item.sectionId ?? null) !== data.sectionId) {
+          patch.sectionId = data.sectionId
+          changedFields.push('sectionId')
+        }
+        if (data.priority !== undefined && item.priority !== data.priority) {
+          patch.priority = data.priority
+          changedFields.push('priority')
+        }
+        if (data.type !== undefined && item.type !== data.type) {
+          patch.type = data.type
+          changedFields.push('type')
+        }
+        if (data.plannedReleaseHint !== undefined) {
+          const nextHint = data.plannedReleaseHint || null
+          if ((item.plannedReleaseHint ?? null) !== nextHint) {
+            patch.plannedReleaseHint = nextHint
+            changedFields.push('plannedReleaseHint')
+          }
+        }
+        if (data.customerReply !== undefined) {
+          const nextReply = data.customerReply || null
+          if ((item.customerReply ?? null) !== nextReply) {
+            patch.customerReply = nextReply
+            changedFields.push('customerReply')
+          }
+        }
+        const statusChanged = data.status !== undefined && item.status !== data.status
+        if (statusChanged && data.status !== undefined) {
           patch.status = data.status
           patch.closedAt =
             data.status === 'RELEASED' || data.status === 'REJECTED'
@@ -1550,28 +1581,52 @@ export async function feedbackRoutes(
               : null
         }
 
+        if (!statusChanged && changedFields.length === 0) {
+          items.push(item)
+          continue
+        }
+
         const next = await tx.customerFeedbackItem.update({
           where: { id: item.id },
           data: patch,
           include: FEEDBACK_ITEM_INCLUDE
         })
-        await tx.customerFeedbackLog.create({
-          data: {
+        changedCount += 1
+
+        if (statusChanged && data.status !== undefined) {
+          logs.push({
             feedbackId: item.id,
             operatorId: request.user.id,
             operatorLabel: request.user.realName,
             action: 'BATCH_UPDATE',
-            fieldName: data.status ? '反馈状态' : Object.keys(data).join(','),
-            oldValue: data.status ? getFeedbackStatusMeta(item.status).label : null,
-            newValue: data.status ? getFeedbackStatusMeta(data.status).label : JSON.stringify(data)
-          }
-        })
-        results.push(next)
+            fieldName: '反馈状态',
+            oldValue: getFeedbackStatusMeta(item.status).label,
+            newValue: getFeedbackStatusMeta(data.status).label
+          })
+        }
+        if (changedFields.length > 0) {
+          logs.push({
+            feedbackId: item.id,
+            operatorId: request.user.id,
+            operatorLabel: request.user.realName,
+            action: 'BATCH_UPDATE',
+            fieldName: changedFields.join(','),
+            oldValue: null,
+            newValue: JSON.stringify(
+              Object.fromEntries(changedFields.map((field) => [field, data[field as keyof typeof data]]))
+            )
+          })
+        }
+        items.push(next)
       }
-      return results
+
+      if (logs.length > 0) {
+        await tx.customerFeedbackLog.createMany({ data: logs })
+      }
+      return { results: items, updatedCount: changedCount }
     })
 
-    return { items: updated.map(formatFeedbackItem), count: updated.length }
+    return { items: results.map(formatFeedbackItem), count: results.length, updatedCount }
   })
 
   app.delete('/api/feedback/items/:id', canDeleteOrSubmitFeedbackItem, async (request, reply) => {

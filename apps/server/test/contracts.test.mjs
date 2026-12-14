@@ -771,3 +771,134 @@ test('域名支持关联多个项目：DTO 映射、入参归一化与增改接�
   assert.equal(remarkOnlyRes.statusCode, 200)
   assert.equal('domainProjects' in lastUpdateData, false)
 })
+
+test('客户反馈批量修改状态支持全部状态、维护 closedAt 并跳过无变化项日志', async t => {
+  const app = Fastify()
+  t.after(() => app.close())
+  registerErrorHandler(app)
+
+  const reviewer = {
+    id: 11,
+    username: 'pm',
+    realName: '产品经理',
+    role: 'MEMBER',
+    isSuperAdmin: false,
+    permissions: ['feedback:review']
+  }
+  const auth = async req => {
+    req.user = reviewer
+  }
+  app.decorate('authenticate', auth)
+  app.decorate('requirePermission', () => auth)
+  app.decorate('requireAnyPermission', () => auth)
+
+  const now = new Date('2026-12-14T10:00:00.000Z')
+  const makeRow = (id, status, closedAt = null) => ({
+    id,
+    boardId: 1,
+    board: { id: 1, name: '测试客户', code: 'TEST', color: '#2563eb' },
+    sectionId: null,
+    section: null,
+    seqNo: id,
+    moduleName: '核心模块',
+    reporterName: '王老师',
+    reporterContact: null,
+    reportedAt: now,
+    type: 'REQ',
+    content: `反馈 ${id}`,
+    priority: 'P1',
+    status,
+    autoSyncStatus: true,
+    plannedReleaseHint: null,
+    estimatedDays: null,
+    customerReply: null,
+    internalNote: null,
+    releaseId: null,
+    release: null,
+    source: 'INTERNAL',
+    closedAt,
+    sortOrder: id,
+    createdById: 11,
+    createdBy: { id: 11, realName: '产品经理' },
+    createdAt: now,
+    updatedAt: now,
+    workItemLinks: []
+  })
+
+  const store = new Map([
+    [1, makeRow(1, 'PENDING', null)],
+    [2, makeRow(2, 'IN_PROGRESS', null)],
+    [3, makeRow(3, 'RELEASED', new Date('2026-12-10T00:00:00.000Z'))]
+  ])
+  const updateCalls = []
+  const createdLogs = []
+
+  const tx = {
+    customerFeedbackItem: {
+      async findMany({ where }) {
+        return where.id.in.map(id => store.get(id)).filter(Boolean)
+      },
+      async update({ where, data }) {
+        updateCalls.push({ id: where.id, data })
+        const prev = store.get(where.id)
+        const next = { ...prev, ...data, updatedAt: new Date() }
+        store.set(where.id, next)
+        return next
+      }
+    },
+    customerFeedbackLog: {
+      async createMany({ data }) {
+        createdLogs.push(...data)
+        return { count: data.length }
+      }
+    }
+  }
+  const mockDb = {
+    $transaction: fn => fn(tx)
+  }
+
+  await feedbackRoutes(app, mockDb, async () => false)
+
+  // 1) 空 data 返回 400
+  const emptyRes = await app.inject({
+    method: 'POST',
+    url: '/api/feedback/items/batch-update',
+    payload: { ids: [1, 2], data: {} }
+  })
+  assert.equal(emptyRes.statusCode, 400)
+
+  // 2) 批量切换为 IN_PROGRESS：跳过原本已是 IN_PROGRESS 的 #2，清空原已上线 #3 的 closedAt
+  const progressRes = await app.inject({
+    method: 'POST',
+    url: '/api/feedback/items/batch-update',
+    payload: { ids: [1, 2, 3], data: { status: 'IN_PROGRESS' } }
+  })
+  assert.equal(progressRes.statusCode, 200)
+  const progressBody = progressRes.json()
+  assert.equal(progressBody.count, 3)
+  assert.equal(progressBody.updatedCount, 2)
+  assert.deepEqual(updateCalls.map(c => c.id), [1, 3])
+  assert.equal(store.get(3).closedAt, null)
+  assert.equal(createdLogs.length, 2)
+  assert.deepEqual(
+    createdLogs.map(l => [l.feedbackId, l.oldValue, l.newValue]),
+    [
+      [1, '待确认', '处理中'],
+      [3, '已上线', '处理中']
+    ]
+  )
+
+  // 3) 批量切换为 RELEASED：自动写入 closedAt
+  updateCalls.length = 0
+  createdLogs.length = 0
+  const releaseRes = await app.inject({
+    method: 'POST',
+    url: '/api/feedback/items/batch-update',
+    payload: { ids: [1, 2], data: { status: 'RELEASED' } }
+  })
+  assert.equal(releaseRes.statusCode, 200)
+  assert.equal(releaseRes.json().updatedCount, 2)
+  assert.ok(store.get(1).closedAt instanceof Date)
+  assert.ok(store.get(2).closedAt instanceof Date)
+  assert.equal(createdLogs.length, 2)
+})

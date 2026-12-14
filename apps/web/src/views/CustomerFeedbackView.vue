@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  ArrowDown,
   Box,
   Check,
   Close,
@@ -576,6 +577,15 @@ async function loadItems() {
       page: pagination.page,
       pageSize: pagination.pageSize
     })
+
+    if (res.items.length === 0 && res.pagination.total > 0 && pagination.page > res.pagination.totalPages) {
+      const nextPage = Math.max(1, res.pagination.totalPages)
+      if (nextPage < pagination.page) {
+        pagination.page = nextPage
+        await loadItems()
+        return
+      }
+    }
 
     items.value = res.items
     pagination.total = res.pagination.total
@@ -1234,28 +1244,66 @@ function toggleSelectAll() {
   selectedIds.value = allSelected.value ? [] : items.value.map((i) => i.id)
 }
 
+const batchLoading = ref(false)
+const selectedItems = computed(() => items.value.filter((i) => selectedSet.value.has(i.id)))
+const uniformSelectedStatus = computed<FeedbackStatus | null>(() => {
+  if (selectedItems.value.length === 0) return null
+  const first = selectedItems.value[0].status
+  return selectedItems.value.every((i) => i.status === first) ? first : null
+})
+
+function handleBatchStatusCommand(status: FeedbackStatus) {
+  void batchSetStatus(status)
+}
+
 async function batchSetStatus(status: FeedbackStatus) {
-  if (selectedIds.value.length === 0) return
+  if (selectedIds.value.length === 0 || batchLoading.value) return
   const label = getFeedbackStatusMeta(status).label
-  await feedbackApi.batchUpdateItems(selectedIds.value, { status })
-  ElMessage.success(`已将 ${selectedIds.value.length} 条反馈批量设为「${label}」`)
-  await Promise.all([loadItems(), loadBoards()])
+  if (uniformSelectedStatus.value === status) {
+    ElMessage.info(`所选反馈均已处于「${label}」状态`)
+    return
+  }
+
+  const ids = [...selectedIds.value]
+  batchLoading.value = true
+  try {
+    const res = await feedbackApi.batchUpdateItems(ids, { status })
+    const changed = res.updatedCount ?? ids.length
+    if (changed === 0) {
+      ElMessage.info(`所选反馈均已处于「${label}」状态`)
+    } else if (changed < ids.length) {
+      ElMessage.success(
+        `已将 ${changed} 条反馈状态修改为「${label}」（${ids.length - changed} 条原本已是该状态）`
+      )
+    } else {
+      ElMessage.success(`已将 ${changed} 条反馈状态修改为「${label}」`)
+    }
+    await Promise.all([loadItems(), loadBoards()])
+  } finally {
+    batchLoading.value = false
+  }
 }
 
 async function batchDelete() {
-  if (selectedIds.value.length === 0) return
+  if (selectedIds.value.length === 0 || batchLoading.value) return
+  const ids = [...selectedIds.value]
   try {
     await ElMessageBox.confirm(
-      `确定永久删除选中的 ${selectedIds.value.length} 条客户反馈吗？`,
+      `确定永久删除选中的 ${ids.length} 条客户反馈吗？`,
       '批量删除',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' }
     )
   } catch {
     return
   }
-  const res = await feedbackApi.batchDeleteItems(selectedIds.value)
-  ElMessage.success(`已删除 ${res.deletedCount} 条反馈`)
-  await Promise.all([loadItems(), loadBoards()])
+  batchLoading.value = true
+  try {
+    const res = await feedbackApi.batchDeleteItems(ids)
+    ElMessage.success(`已删除 ${res.deletedCount} 条反馈`)
+    await Promise.all([loadItems(), loadBoards()])
+  } finally {
+    batchLoading.value = false
+  }
 }
 
 // Drawer / Convert / WorkItem linkage
@@ -2899,16 +2947,63 @@ async function handleImportedOrPasted() {
             <div v-if="canBatchOperate && selectedIds.length > 0" class="batch-bar">
               <span class="text-xs font-semibold text-white">已选 {{ selectedIds.length }} 条</span>
               <div class="batch-sep" />
-              <el-button v-if="canReview" size="small" type="success" plain @click="batchSetStatus('CONFIRMED')">
-                批量确认
-              </el-button>
-              <el-button v-if="canConvert" size="small" type="primary" @click="batchConvertVisible = true">
+              <el-dropdown
+                v-if="canReview"
+                trigger="click"
+                placement="top-start"
+                :disabled="batchLoading"
+                @command="handleBatchStatusCommand"
+              >
+                <el-button size="small" class="batch-status-btn" :loading="batchLoading">
+                  <span>批量修改状态</span>
+                  <el-icon v-if="!batchLoading" class="ml-1" :size="12"><ArrowDown /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu class="batch-status-menu">
+                    <el-dropdown-item
+                      v-for="st in FEEDBACK_STATUS_LIST"
+                      :key="st.value"
+                      :command="st.value"
+                      :divided="st.value === 'DEFERRED'"
+                      :disabled="uniformSelectedStatus === st.value"
+                    >
+                      <span class="batch-status-opt">
+                        <span class="pm-pill-dot" :style="{ background: st.dotColor }" />
+                        <span class="flex-1">{{ st.label }}</span>
+                        <span v-if="uniformSelectedStatus === st.value" class="batch-status-cur">当前</span>
+                      </span>
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <el-button
+                v-if="canConvert"
+                size="small"
+                type="primary"
+                :disabled="batchLoading"
+                @click="batchConvertVisible = true"
+              >
                 批量转研发
               </el-button>
-              <el-button v-if="canReview" size="small" @click="batchSetStatus('DEFERRED')">暂缓</el-button>
-              <el-button v-if="canReview" size="small" @click="batchSetStatus('REJECTED')">不处理</el-button>
-              <el-button v-if="canDeleteFeedback" size="small" type="danger" plain @click="batchDelete">删除</el-button>
-              <el-button size="small" link style="color: #cbd5e1" @click="selectedIds = []">取消</el-button>
+              <el-button
+                v-if="canDeleteFeedback"
+                size="small"
+                type="danger"
+                plain
+                :loading="batchLoading"
+                @click="batchDelete"
+              >
+                删除
+              </el-button>
+              <el-button
+                size="small"
+                link
+                style="color: #cbd5e1"
+                :disabled="batchLoading"
+                @click="selectedIds = []"
+              >
+                取消
+              </el-button>
             </div>
           </Transition>
         </div>
@@ -4926,6 +5021,26 @@ async function handleImportedOrPasted() {
   height: 16px;
   background: rgba(255, 255, 255, 0.16);
 }
+.batch-bar :deep(.batch-status-btn) {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+.batch-bar :deep(.batch-status-btn:hover:not(:disabled)) {
+  background: #334155;
+  border-color: #475569;
+  color: #ffffff;
+}
+.batch-bar :deep(.el-button--danger.is-plain) {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+.batch-bar :deep(.el-button--danger.is-plain:hover:not(:disabled)) {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+}
 .batch-slide-enter-active,
 .batch-slide-leave-active {
   transition: opacity 150ms ease, transform 150ms ease;
@@ -4992,5 +5107,20 @@ async function handleImportedOrPasted() {
   height: 1px;
   margin: 3px 4px;
   background: var(--border-subtle);
+}
+.batch-status-menu {
+  min-width: 156px;
+}
+.batch-status-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.batch-status-cur {
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 11px;
+  color: #94a3b8;
 }
 </style>

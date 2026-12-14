@@ -254,7 +254,11 @@ export const feedbackApi = {
       customerReply: string | null
     }>
   ) {
-    const { data } = await apiClient.post<{ items: CustomerFeedbackItemDTO[]; count: number }>(
+    const { data } = await apiClient.post<{
+      items: CustomerFeedbackItemDTO[]
+      count: number
+      updatedCount?: number
+    }>(
       '/feedback/items/batch-update',
       { ids, data: dataPayload }
     )
