@@ -27,8 +27,8 @@ import {
   type WorkItemPriority,
   type WorkItemStatus
 } from '@proj-manager/shared'
-import { prisma } from '../../lib/prisma.js'
-import { generateUniqueWorkItemCode } from '../../lib/code-gen.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
+import { allocateWorkItemCodes } from '../../lib/code-gen.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { nameToFullPinyinUsername } from '../../lib/pinyin.js'
 import { clientIp } from '../../lib/request-meta.js'
@@ -42,6 +42,8 @@ import {
   deriveBoardNameFromDocTitle,
   parseFeedbackExcelBuffer
 } from './excel.js'
+import { HttpError } from '../../lib/errors.js'
+import { assertFeedbackReferences, loadReleaseItems } from './ownership.js'
 import { syncFeedbackStatusById } from './sync.js'
 import {
   clearTencentDocsToken,
@@ -310,8 +312,8 @@ const publicSubmitSchema = z.object({
 
 const FEEDBACK_ITEM_INCLUDE = {
   board: { select: { id: true, name: true, code: true, color: true } },
-  section: { select: { id: true, name: true } },
-  release: { select: { id: true, version: true } },
+  section: { select: { id: true, boardId: true, name: true } },
+  release: { select: { id: true, boardId: true, version: true } },
   createdBy: { select: { id: true, realName: true } },
   workItemLinks: {
     orderBy: { createdAt: 'asc' as const },
@@ -348,8 +350,8 @@ function formatFeedbackItem(item: FeedbackItemWithRel): CustomerFeedbackItemDTO 
     boardName: item.board.name,
     boardCode: item.board.code,
     boardColor: item.board.color,
-    sectionId: item.sectionId,
-    sectionName: item.section?.name ?? null,
+    sectionId: item.section?.boardId === item.boardId ? item.section.id : null,
+    sectionName: item.section?.boardId === item.boardId ? item.section.name : null,
     seqNo: item.seqNo,
     displayCode: formatFeedbackDisplayCode(item.board.code, item.seqNo),
     moduleName: item.moduleName,
@@ -365,8 +367,8 @@ function formatFeedbackItem(item: FeedbackItemWithRel): CustomerFeedbackItemDTO 
     estimatedDays: item.estimatedDays !== null ? Number(item.estimatedDays) : null,
     customerReply: item.customerReply,
     internalNote: item.internalNote,
-    releaseId: item.releaseId,
-    releaseVersion: item.release?.version ?? null,
+    releaseId: item.release?.boardId === item.boardId ? item.release.id : null,
+    releaseVersion: item.release?.boardId === item.boardId ? item.release.version : null,
     source: item.source,
     closedAt: item.closedAt ? item.closedAt.toISOString() : null,
     sortOrder: item.sortOrder,
@@ -399,8 +401,8 @@ function toPublicFeedbackItem(item: FeedbackItemWithRel): PublicFeedbackItemDTO 
     id: item.id,
     seqNo: item.seqNo,
     displayCode: formatFeedbackDisplayCode(item.board.code, item.seqNo),
-    sectionId: item.sectionId,
-    sectionName: item.section?.name ?? null,
+    sectionId: item.section?.boardId === item.boardId ? item.section.id : null,
+    sectionName: item.section?.boardId === item.boardId ? item.section.name : null,
     moduleName: item.moduleName,
     reporterName: item.reporterName,
     reportedAt: formatDateOnly(item.reportedAt),
@@ -410,8 +412,8 @@ function toPublicFeedbackItem(item: FeedbackItemWithRel): PublicFeedbackItemDTO 
     status: item.status,
     plannedReleaseHint: item.plannedReleaseHint,
     customerReply: item.customerReply,
-    releaseId: item.releaseId,
-    releaseVersion: item.release?.version ?? null,
+    releaseId: item.release?.boardId === item.boardId ? item.release.id : null,
+    releaseVersion: item.release?.boardId === item.boardId ? item.release.version : null,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString()
   }
@@ -515,7 +517,7 @@ function suggestBoardCode(name: string): string {
   return base
 }
 
-async function ensureUniqueBoardCode(rawCode: string, excludeId?: number): Promise<string> {
+async function ensureUniqueBoardCode(prisma: typeof defaultPrisma, rawCode: string, excludeId?: number): Promise<string> {
   const clean = rawCode.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 24) || 'CUST'
   let candidate = clean
   for (let i = 1; i <= 50; i++) {
@@ -554,7 +556,11 @@ function checkPublicRateLimit(key: string, maxRequests: number, windowMs: number
   return true
 }
 
-export async function feedbackRoutes(app: FastifyInstance) {
+export async function feedbackRoutes(
+  app: FastifyInstance,
+  prisma = defaultPrisma,
+  checkObsReady = isPrimaryObsReady
+) {
   const canViewFeedback = { preHandler: [app.requirePermission('feedback:view')] }
   const canSubmitFeedback = {
     preHandler: [app.requireAnyPermission(['feedback:submit', 'feedback:review'], '客户反馈操作')]
@@ -726,7 +732,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
       return reply.code(403).send({ message: '当前账号缺少「对外免登录分享配置」权限，无法在创建时开启对外分享' })
     }
 
-    const code = await ensureUniqueBoardCode(d.code?.trim() || suggestBoardCode(d.name))
+    const code = await ensureUniqueBoardCode(prisma, d.code?.trim() || suggestBoardCode(d.name))
     const maxSort = await prisma.customerFeedbackBoard.aggregate({ _max: { sortOrder: true } })
     const shareToken = canConfigureShare && d.shareEnabled ? generateShareToken() : null
 
@@ -852,7 +858,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
     let nextCode = existing.code
     if (d.code !== undefined) {
-      nextCode = await ensureUniqueBoardCode(d.code, id)
+      nextCode = await ensureUniqueBoardCode(prisma, d.code, id)
     }
 
     const nextShareEnabled = d.shareEnabled !== undefined ? d.shareEnabled : existing.shareEnabled
@@ -1221,6 +1227,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     if (!board) return reply.code(404).send({ message: '客户反馈本不存在' })
 
     const created = await prisma.$transaction(async (tx) => {
+      await assertFeedbackReferences(tx, d.boardId, d)
       const maxAgg = await tx.customerFeedbackItem.aggregate({
         where: { boardId: d.boardId },
         _max: { seqNo: true, sortOrder: true }
@@ -1281,6 +1288,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     if (!board) return reply.code(404).send({ message: '客户反馈本不存在' })
 
     const created = await prisma.$transaction(async (tx) => {
+      await assertFeedbackReferences(tx, boardId, { sectionId })
       const maxAgg = await tx.customerFeedbackItem.aggregate({
         where: { boardId },
         _max: { seqNo: true, sortOrder: true }
@@ -1409,8 +1417,9 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      await assertFeedbackReferences(tx, existing.boardId, d)
       const next = await tx.customerFeedbackItem.update({
-        where: { id },
+        where: { id, boardId: existing.boardId },
         data: updateData,
         include: FEEDBACK_ITEM_INCLUDE
       })
@@ -1502,12 +1511,19 @@ export async function feedbackRoutes(app: FastifyInstance) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
     const { ids, data } = parsed.data
-    const existingList = await prisma.customerFeedbackItem.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, status: true, closedAt: true }
-    })
-
     const updated = await prisma.$transaction(async (tx) => {
+      const existingList = await tx.customerFeedbackItem.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, boardId: true, status: true, closedAt: true }
+      })
+      if (existingList.length !== new Set(ids).size) {
+        throw new HttpError(409, 'FEEDBACK_CHANGED', '部分反馈已不存在，请刷新后重试')
+      }
+      if (data.sectionId != null) {
+        const boards = new Set(existingList.map(item => item.boardId))
+        if (boards.size !== 1) throw new HttpError(409, 'MIXED_BOARDS', '不同反馈本不能共用一个专题')
+        await assertFeedbackReferences(tx, existingList[0].boardId, data)
+      }
       const results: FeedbackItemWithRel[] = []
       for (const item of existingList) {
         const patch: Prisma.CustomerFeedbackItemUncheckedUpdateInput = {}
@@ -1629,11 +1645,11 @@ export async function feedbackRoutes(app: FastifyInstance) {
     const displayCode = formatFeedbackDisplayCode(feedback.board.code, feedback.seqNo)
 
     const result = await prisma.$transaction(async (tx) => {
-      const reservedCodes = new Set<string>()
+      const codes = await allocateWorkItemCodes(tx, d.tasks.map(task => task.type))
       const createdWorkItems = []
 
-      for (const task of d.tasks) {
-        const code = await generateUniqueWorkItemCode(task.type, reservedCodes)
+      for (const [index, task] of d.tasks.entries()) {
+        const code = codes[index]
         const sprintId = task.sprintId ?? null
         const status: WorkItemStatus = sprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
         const maxSort = await tx.workItem.aggregate({
@@ -1656,7 +1672,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
             sortOrder: (maxSort._max.sortOrder ?? 0) + 10,
             createdById: request.user.id
           },
-          include: WORK_ITEM_INCLUDE
+          select: { id: true, code: true }
         })
 
         await tx.workItemLog.create({
@@ -1720,7 +1736,11 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
       return {
         feedback: formatFeedbackItem(updatedFeedback),
-        workItems: createdWorkItems.map(formatWorkItem)
+        workItems: (await tx.workItem.findMany({
+          where: { id: { in: createdWorkItems.map(w => w.id) } },
+          include: WORK_ITEM_INCLUDE,
+          orderBy: { id: 'asc' }
+        })).map(formatWorkItem)
       }
     })
 
@@ -1765,13 +1785,13 @@ export async function feedbackRoutes(app: FastifyInstance) {
       }
 
       const createdCount = await prisma.$transaction(async (tx) => {
-        const reservedCodes = new Set<string>()
+        const codes = await allocateWorkItemCodes(tx, targets.map(fb => feedbackTypeToWorkItemType(fb.type)))
         let count = 0
 
-        for (const fb of targets) {
+        for (const [index, fb] of targets.entries()) {
           const projectId = (fb.section?.defaultProjectId ?? fb.board.defaultProjectId ?? d.fallbackProjectId)!
           const workType = feedbackTypeToWorkItemType(fb.type)
-          const code = await generateUniqueWorkItemCode(workType, reservedCodes)
+          const code = codes[index]
           const sprintId = d.sprintId ?? null
           const status: WorkItemStatus = sprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
           const displayCode = formatFeedbackDisplayCode(fb.board.code, fb.seqNo)
@@ -1974,6 +1994,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
       include: {
         createdBy: { select: { realName: true } },
         items: {
+          where: { boardId },
           orderBy: { seqNo: 'asc' },
           select: {
             id: true,
@@ -1982,7 +2003,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
             type: true,
             content: true,
             reporterName: true,
-            section: { select: { name: true } }
+            section: { select: { boardId: true, name: true } }
           }
         }
       }
@@ -2003,7 +2024,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         id: it.id,
         seqNo: it.seqNo,
         displayCode: formatFeedbackDisplayCode(board.code, it.seqNo),
-        sectionName: it.section?.name ?? null,
+        sectionName: it.section?.boardId === boardId ? it.section.name : null,
         moduleName: it.moduleName,
         type: it.type,
         content: it.content,
@@ -2033,6 +2054,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     if (dup) return reply.code(409).send({ message: `版本号「${d.version}」已存在` })
 
     const created = await prisma.$transaction(async (tx) => {
+      const targetItems = await loadReleaseItems(tx, boardId, d.feedbackItemIds)
       const rel = await tx.customerRelease.create({
         data: {
           boardId,
@@ -2044,11 +2066,6 @@ export async function feedbackRoutes(app: FastifyInstance) {
       })
 
       if (d.feedbackItemIds.length > 0) {
-        const targetItems = await tx.customerFeedbackItem.findMany({
-          where: { id: { in: d.feedbackItemIds }, boardId },
-          select: { id: true, status: true }
-        })
-
         const now = new Date()
         for (const it of targetItems) {
           await tx.customerFeedbackItem.update({
@@ -2078,6 +2095,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         include: {
           createdBy: { select: { realName: true } },
           items: {
+            where: { boardId },
             orderBy: { seqNo: 'asc' },
             select: {
               id: true,
@@ -2086,7 +2104,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
               type: true,
               content: true,
               reporterName: true,
-              section: { select: { name: true } }
+              section: { select: { boardId: true, name: true } }
             }
           }
         }
@@ -2108,7 +2126,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         id: it.id,
         seqNo: it.seqNo,
         displayCode: formatFeedbackDisplayCode(board.code, it.seqNo),
-        sectionName: it.section?.name ?? null,
+        sectionName: it.section?.boardId === boardId ? it.section.name : null,
         moduleName: it.moduleName,
         type: it.type,
         content: it.content,
@@ -2140,6 +2158,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      await loadReleaseItems(tx, existing.boardId, d.feedbackItemIds ?? [])
       const rel = await tx.customerRelease.update({
         where: { id },
         data: {
@@ -2151,7 +2170,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
 
       if (d.feedbackItemIds !== undefined) {
         await tx.customerFeedbackItem.updateMany({
-          where: { releaseId: id, id: { notIn: d.feedbackItemIds } },
+          where: { boardId: existing.boardId, releaseId: id, id: { notIn: d.feedbackItemIds } },
           data: { releaseId: null }
         })
         if (d.feedbackItemIds.length > 0) {
@@ -2614,7 +2633,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
             })
           }
 
-          const code = await ensureUniqueBoardCode(suggestBoardCode(boardName))
+          const code = await ensureUniqueBoardCode(prisma, suggestBoardCode(boardName))
           const color = BOARD_PALETTE[colorOffset++ % BOARD_PALETTE.length]
           const maxSort = await prisma.customerFeedbackBoard.aggregate({ _max: { sortOrder: true } })
           const sortOrder = (maxSort._max.sortOrder ?? 0) + 10
@@ -2749,7 +2768,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
       prisma.customerRelease.findMany({
         where: { boardId },
         orderBy: [{ releasedAt: 'desc' }, { id: 'desc' }],
-        include: { _count: { select: { items: true } } }
+        include: { _count: { select: { items: { where: { boardId } } } } }
       })
     ])
 
@@ -2759,7 +2778,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
       includeInternal,
       items: items.map((it) => ({
         seqNo: it.seqNo,
-        sectionName: it.section?.name ?? null,
+        sectionName: it.section?.boardId === boardId ? it.section.name : null,
         moduleName: it.moduleName,
         reporterName: it.reporterName,
         reportedAt: formatDateOnly(it.reportedAt),
@@ -2770,7 +2789,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         plannedReleaseHint: it.plannedReleaseHint,
         customerReply: it.customerReply,
         internalNote: it.internalNote,
-        releaseVersion: it.release?.version ?? null,
+        releaseVersion: it.release?.boardId === boardId ? it.release.version : null,
         linkedSummary: it.workItemLinks
           .map((l) => `${l.workItem.code}${l.workItem.sprint ? `(${l.workItem.sprint.name})` : ''}`)
           .join(', ')
@@ -2835,6 +2854,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         orderBy: [{ releasedAt: 'desc' }, { id: 'desc' }],
         include: {
           items: {
+            where: { boardId: board.id },
             orderBy: { seqNo: 'asc' },
             select: {
               id: true,
@@ -2842,12 +2862,12 @@ export async function feedbackRoutes(app: FastifyInstance) {
               moduleName: true,
               type: true,
               content: true,
-              section: { select: { name: true } }
+              section: { select: { boardId: true, name: true } }
             }
           }
         }
       }),
-      isPrimaryObsReady()
+      checkObsReady()
     ])
 
     const rawStats = computeStats(items.map((i) => ({ status: i.status, linkCount: i.workItemLinks.length })))
@@ -2883,7 +2903,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         id: it.id,
         seqNo: it.seqNo,
         displayCode: formatFeedbackDisplayCode(board.code, it.seqNo),
-        sectionName: it.section?.name ?? null,
+        sectionName: it.section?.boardId === board.id ? it.section.name : null,
         moduleName: it.moduleName,
         type: it.type,
         content: it.content

@@ -237,7 +237,7 @@ export async function assignDefaultMemberRole(
   userId: number
 ): Promise<void> {
   const memberRoleId = await getDefaultMemberRoleId(db)
-  if (!memberRoleId) return
+  if (!memberRoleId) throw new Error('默认成员角色未初始化')
   await db.userRoleBinding.upsert({
     where: { userId_roleId: { userId, roleId: memberRoleId } },
     update: {},

@@ -1,0 +1,219 @@
+// 仅显式运行。每个用例都在外层回滚，路由复用外层事务，不执行 DDL 或应用启动钩子。
+import 'dotenv/config'
+import { randomUUID } from 'node:crypto'
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { PrismaClient } from '@prisma/client'
+import Fastify from 'fastify'
+import { registerErrorHandler } from '../src/lib/errors.ts'
+import { sprintRoutes } from '../src/modules/sprints/routes.ts'
+import { excelRoutes } from '../src/modules/excel/routes.ts'
+import { workItemRoutes } from '../src/modules/work-items/routes.ts'
+import { feedbackRoutes } from '../src/modules/feedback/routes.ts'
+
+const url = new URL(process.env.DATABASE_URL)
+assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+assert.equal(url.pathname, '/proj_manager')
+assert.notEqual(process.env.NODE_ENV, 'production')
+const db = new PrismaClient({ datasourceUrl: url.href })
+after(() => db.$disconnect())
+
+function scenario(name, run) {
+  test(name, async () => {
+    const key = 'qa' + randomUUID().replaceAll('-', '').slice(0, 14)
+    const rollback = new Error('rollback test fixtures')
+    await db.$transaction(async tx => {
+      const engines = await tx.$queryRaw`SELECT ENGINE AS engine FROM information_schema.tables
+        WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'`
+      assert.ok(engines.length && engines.every(r => r.engine === 'InnoDB'))
+      const user = await tx.user.create({
+        data: { username: key, realName: key, passwordHash: 'test-only', isActive: false }
+      })
+      const app = Fastify()
+      registerErrorHandler(app)
+      const auth = async req => { req.user = { ...user, isSuperAdmin: true } }
+      app.decorate('authenticate', auth)
+      app.decorate('requirePermission', () => auth)
+      app.decorate('requireAnyPermission', () => auth)
+      const scoped = new Proxy(tx, {
+        get(target, prop) {
+          if (prop !== '$transaction') return target[prop]
+          return fn => fn(tx)
+        }
+      })
+      const request = async (method, path, payload, status = 200) => {
+        const res = await app.inject({ method, url: '/api/' + path, payload })
+        assert.equal(res.statusCode, status, method + ' ' + path + ' ' + res.statusCode + ' ' + (res.json().code ?? ''))
+        return res.json()
+      }
+      try {
+        await sprintRoutes(app, scoped)
+        await workItemRoutes(app, scoped)
+        await excelRoutes(app, scoped)
+        await feedbackRoutes(app, scoped, async () => false)
+        const { id: projectId } = await tx.project.create({ data: { name: key } })
+        const sprint = suffix => tx.sprint.create({ data: {
+          name: key + suffix, startDate: new Date('2026-12-01'), endDate: new Date('2026-12-14')
+        } })
+        const item = (code, data = {}) => tx.workItem.create({ data: {
+          projectId, description: key, code: key + code, ...data
+        } })
+        const board = suffix => tx.customerFeedbackBoard.create({ data: {
+          name: key + suffix, code: key + suffix, shareEnabled: true, shareToken: key + suffix
+        } })
+        const feedback = (boardId, seqNo, data = {}) => tx.customerFeedbackItem.create({ data: {
+          boardId, seqNo, reportedAt: new Date(), content: key, ...data
+        } })
+        await run({ tx, request, key, projectId, sprint, item, board, feedback })
+      } finally {
+        await app.close()
+      }
+      throw rollback
+    }, { timeout: 30000 }).catch(err => { if (err !== rollback) throw err })
+    assert.equal(await db.user.count({ where: { username: key } }), 0)
+  })
+}
+
+scenario('结转复核最新状态、缺失目标、已归档目标及重复请求', async ({ tx, sprint, item, request }) => {
+  const a = await sprint('a'), b = await sprint('b')
+  const first = await item('1', { sprintId: a.id, status: 'NOT_STARTED' })
+  const second = await item('2', { sprintId: a.id, status: 'NOT_STARTED' })
+  const path = 'sprints/' + a.id + '/carry-over'
+  const input = { workItemIds: [first.id,second.id], targetSprintId: b.id }
+  assert.equal((await request('GET', path + '-preview')).unfinishedItems.length, 2)
+  await tx.workItem.update({ where: { id: first.id }, data: { status: 'COMPLETED' } })
+  await request('POST', path, input, 409)
+  await request('POST', path, { ...input, targetSprintId: 2147483647 }, 404)
+  await tx.sprint.update({ where: { id: b.id }, data: { status: 'CLOSED' } })
+  await request('POST', path, { ...input, workItemIds: [second.id] }, 409)
+  assert.equal((await tx.sprint.findUnique({ where: { id: a.id } })).status, 'PLANNED')
+  assert.equal(await tx.sprintCarryOverRecord.count({ where: { fromSprintId: a.id } }), 0)
+  await tx.sprint.update({ where: { id: b.id }, data: { status: 'PLANNED' } })
+  const selected = { ...input, workItemIds: [second.id] }
+  assert.equal((await request('POST', path, selected)).movedCount, 1)
+  await request('POST', path, selected, 409)
+  const saved = await tx.workItem.findUnique({ where: { id: second.id } })
+  assert.equal(saved.sprintId, b.id)
+  assert.equal(saved.carryOverCount, 1)
+  assert.equal(await tx.sprintCarryOverRecord.count({ where: { fromSprintId: a.id } }), 1)
+})
+
+scenario('日期倒置不创建迭代，空选仅归档，不能激活目标', async ({ tx, key, sprint, item, request }) => {
+  const a = await sprint('a'), b = await sprint('b')
+  const path = 'sprints/' + a.id + '/carry-over'
+  const work = await item('1', { sprintId: a.id, status: 'NOT_STARTED' })
+  await request('POST', path, {
+    workItemIds: [work.id], newSprint: { name: key, startDate: '2026-12-02', endDate: '2026-12-01' }
+  }, 400)
+  const res = await request('POST', path, { workItemIds: [], targetSprintId: b.id })
+  assert.equal(res.targetSprint, null)
+  assert.equal((await tx.sprint.findUnique({ where: { id: b.id } })).status, 'PLANNED')
+  assert.equal((await tx.sprint.findUnique({ where: { id: a.id } })).status, 'CLOSED')
+})
+
+scenario('批量创建保持输入顺序和变更日志', async ({ tx, projectId, request }) => {
+  const row = { projectId, description: '一' }
+  const path = 'work-items/batch-create'
+  const { items } = await request('POST', path, { items: [row, { ...row, description: '二' }] }, 201)
+  assert.deepEqual(items.map(i => i.description), ['一', '二'])
+  assert.equal(items[1].sortOrder - items[0].sortOrder, 10)
+  assert.equal(await tx.workItemLog.count({ where: { workItemId: { in: items.map(i => i.id) } } }), 2)
+})
+
+scenario('排期导入失败回滚项目、成员和迭代，重试无编号行不重复建单', async ({ tx, key, request }) => {
+  const projectName = key + 'project', username = key + 'member'
+  const row = { projectName, type: 'REQ', description: key, status: 'NOT_STARTED', priority: 'P1',
+    ownerName: username, sprintSheetKey: 'a' }
+  const payload = {
+    members: [{ realName: username, username }],
+    sprints: [{ sheetKey: 'a', name: key, startDate: '2026-10-01', endDate: '2026-10-12' }],
+    items: [row], importId: randomUUID()
+  }
+  const path = 'excel/import/commit'
+  await request('POST', path, { ...payload, items: [row, { ...row, sprintSheetKey: 'missing' }] }, 400)
+  assert.equal(await tx.project.count({ where: { name: projectName } }), 0)
+  assert.equal(await tx.user.count({ where: { username } }), 0)
+  assert.equal(await tx.sprint.count({ where: { name: key } }), 0)
+  const res = await request('POST', path, payload)
+  assert.equal(res.summary.createdItems, 1)
+  assert.equal(res.summary.createdMembers, 1)
+  assert.ok(!('defaultMemberPassword' in res.summary))
+  await request('POST', path, payload)
+  assert.equal(await tx.workItem.count({ where: { project: { name: projectName } } }), 1)
+  assert.equal(await tx.userRoleBinding.count({ where: { user: { username } } }), 1)
+})
+
+scenario('反馈拒绝跨本专题和版本，公开页过滤已有错链', async ({ tx, key, board, feedback, request }) => {
+  const a = await board('a'), b = await board('b')
+  const section = await tx.customerFeedbackSection.create({ data: { boardId: b.id, name: key } })
+  const version = await tx.customerRelease.create({ data: {
+    boardId: b.id, version: key, summary: key, releasedAt: new Date()
+  } })
+  const fa = await feedback(a.id, 1), fb = await feedback(b.id, 1)
+  const base = 'feedback/items'
+  await request('POST', base, { boardId: a.id, content: key, sectionId: section.id }, 409)
+  await request('POST', base + '/batch-create', { boardId: a.id, items: [{ content: key }], sectionId: section.id }, 409)
+  await request('PATCH', base + '/' + fa.id, { releaseId: version.id }, 409)
+  await request('POST', base + '/batch-update', { ids: [fb.id, fa.id], data: { sectionId: section.id } }, 409)
+  await request('POST', 'feedback/boards/' + b.id + '/releases', {
+    version: 'next', summary: key, feedbackItemIds: [fb.id, fa.id]
+  }, 409)
+  await request('PATCH', 'feedback/releases/' + version.id, { feedbackItemIds: [fa.id] }, 409)
+  assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: fb.id } })).sectionId, null)
+  await request('PATCH', base + '/' + fb.id, { sectionId: section.id, releaseId: version.id })
+  await tx.customerFeedbackItem.update({ where: { id: fa.id }, data: { sectionId: section.id, releaseId: version.id } })
+  const aView = await request('GET', 'public/feedback/' + a.shareToken)
+  assert.equal(aView.items[0].sectionName, null)
+  assert.equal(aView.items[0].releaseVersion, null)
+  const bView = await request('GET', 'public/feedback/' + b.shareToken)
+  assert.deepEqual(bView.releases[0].items.map(i => i.id), [fb.id])
+  await request('PATCH', base + '/' + fb.id, { sectionId: null, releaseId: null })
+})
+
+scenario('单改、批改、迭代退回和导入覆盖同步反馈并返回最新状态', async ({ tx, key, sprint, item, board, feedback, request }) => {
+  const a = await sprint('a'), b = await board('b')
+  const work = await item('1', { status: 'UNSCHEDULED' })
+  const fb = await feedback(b.id, 1, { status: 'CONFIRMED', workItemLinks: { create: { workItemId: work.id } } })
+  const status = async () => (await tx.customerFeedbackItem.findUnique({ where: { id: fb.id } })).status
+  const single = await request('PATCH', 'work-items/' + work.id, { sprintId: a.id })
+  assert.equal(single.item.feedbackRefs[0].status, 'SCHEDULED')
+  const batch = await request('POST', 'work-items/batch-update', { ids: [work.id], data: { status: 'IN_PROGRESS' } })
+  assert.equal(batch.items[0].feedbackRefs[0].status, 'IN_PROGRESS')
+  await request('PATCH', 'work-items/' + work.id, { status: 'NOT_STARTED' })
+  await request('DELETE', 'sprints/' + a.id + '?workItemAction=unschedule')
+  assert.equal(await status(), 'CONFIRMED')
+  const payload = { members: [], sprints: [], items: [{
+    code: work.code, projectName: key, type: 'REQ', description: key, status: 'COMPLETED', priority: 'P1'
+  }] }
+  const skip = await request('POST', 'excel/import/commit', payload)
+  assert.equal(skip.summary.skippedItems, 1)
+  assert.ok(!('defaultMemberPassword' in skip.summary))
+  assert.equal(await status(), 'CONFIRMED')
+  await request('POST', 'excel/import/commit', { ...payload, conflictStrategy: 'overwrite' })
+  assert.equal(await status(), 'COMPLETED')
+  assert.equal(await tx.customerFeedbackLog.count({ where: { feedbackId: fb.id, action: 'AUTO_SYNC_STATUS' } }), 5)
+})
+
+scenario('删除需求后按剩余关联重算，保护终态、关闭联动和最后一条解绑', async ({ tx, sprint, item, board, feedback, request }) => {
+  const b = await board('b')
+  for (const mode of ['single', 'batch', 'sprint']) {
+    const a = await sprint(mode)
+    const work = await item(mode, { sprintId: a.id, status: 'IN_PROGRESS' })
+    const other = await item(mode + '2')
+    const links = { create: [{ workItemId: work.id }, { workItemId: other.id }] }
+    const cases = [['IN_PROGRESS', true], ['DEFERRED', true], ['REJECTED', true], ['RELEASED', true], ['SCHEDULED', false]]
+    const offset = { single: 0, batch: 10, sprint: 20 }[mode]
+    const ids = []
+    for (const [status, autoSyncStatus] of cases) {
+      const row = await feedback(b.id, offset + ids.length + 1, { status, autoSyncStatus, workItemLinks: links })
+      ids.push(row.id)
+    }
+    if (mode === 'single') await request('DELETE', 'work-items/' + work.id)
+    if (mode === 'batch') await request('POST', 'work-items/batch-delete', { ids: [work.id] })
+    if (mode === 'sprint') await request('DELETE', 'sprints/' + a.id + '?workItemAction=delete_items')
+    const rows = await tx.customerFeedbackItem.findMany({ where: { id: { in: ids } }, orderBy: { seqNo: 'asc' } })
+    assert.deepEqual(rows.map(i => i.status), ['CONFIRMED', 'DEFERRED', 'REJECTED', 'RELEASED', 'SCHEDULED'])
+    await request('DELETE', 'work-items/' + other.id)
+    assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: ids[0] } })).status, 'CONFIRMED')
+  }
+})

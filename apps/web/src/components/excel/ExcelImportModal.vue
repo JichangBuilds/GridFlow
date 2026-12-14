@@ -70,7 +70,6 @@ const commitSummary = ref<{
   createdItems: number
   updatedItems: number
   skippedItems: number
-  defaultMemberPassword: string
 } | null>(null)
 
 watch(
@@ -127,10 +126,11 @@ async function handleFileSelect(rawFile: UploadRawFile) {
 }
 
 async function handleCommit() {
-  if (!preview.value) return
+  if (!preview.value || committing.value) return
   committing.value = true
   try {
     const summary = await excelApi.commitImport({
+      importId: preview.value.importId,
       conflictStrategy: conflictStrategy.value,
       autoCreateMembers: autoCreateMembers.value,
       sprints: editableSprints.value.map((s) => ({
@@ -294,7 +294,7 @@ async function handleCommit() {
             识别到 {{ editableMembers.filter((m) => !m.exists).length }} 位尚未建号的团队成员
           </span>
           <el-checkbox v-model="autoCreateMembers" size="small">
-            导入时自动为其创建账号（自动生成初始密码，导入完成后展示）
+            导入时自动为其创建账号
           </el-checkbox>
         </div>
         <div v-if="autoCreateMembers" class="grid grid-cols-2 md:grid-cols-4 gap-2">
@@ -364,7 +364,7 @@ async function handleCommit() {
         新建成员账号 <strong>{{ commitSummary.createdMembers }}</strong> 个
       </div>
       <p v-if="commitSummary.createdMembers > 0" class="text-xs text-slate-500">
-        新建成员的初始登录密码为 <code class="font-mono-code bg-slate-100 px-1.5 py-0.5 rounded">{{ commitSummary.defaultMemberPassword }}</code>，可在「系统管理 → 团队成员」中查看账号或重置密码。
+        请联系管理员前往「系统管理 → 团队成员」，为新成员设置登录密码并单独告知本人。
       </p>
     </div>
 

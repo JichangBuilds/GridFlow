@@ -487,6 +487,7 @@ export const workItemApi = {
 
 // Excel & Reports
 export interface ExcelPreviewResponse {
+  importId: string
   fileName: string
   detectedMonth: string
   sprints: Array<{
@@ -534,6 +535,7 @@ export const excelApi = {
     return data
   },
   async commitImport(payload: {
+    importId: string
     conflictStrategy: 'skip' | 'overwrite'
     autoCreateMembers: boolean
     activeSprintKey?: string | null
@@ -555,7 +557,6 @@ export const excelApi = {
         createdItems: number
         updatedItems: number
         skippedItems: number
-        defaultMemberPassword: string
       }
     }>('/excel/import/commit', payload)
     return data.summary

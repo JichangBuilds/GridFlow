@@ -3,7 +3,6 @@ import dayjs from 'dayjs'
 import { z } from 'zod'
 import {
   canAssignWorkItemOwner,
-  canCreateWorkItemForOwner,
   canDeleteWorkItem,
   canEditWorkItem,
   canManageAllWorkItems,
@@ -17,8 +16,8 @@ import {
   type WorkItemStatus,
   type WorkItemType
 } from '@proj-manager/shared'
-import { prisma } from '../../lib/prisma.js'
-import { generateUniqueWorkItemCode } from '../../lib/code-gen.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
+import { createWorkItems, deleteWorkItems } from './service.js'
 import { formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 import type { Prisma } from '@prisma/client'
@@ -105,6 +104,7 @@ function parseCsvStrings(raw?: string): string[] {
 }
 
 async function validateTargetSprintForWrite(
+  prisma: Prisma.TransactionClient,
   sprintId: number | null | undefined,
   canManageAll: boolean,
   actionLabel: string
@@ -126,7 +126,7 @@ async function validateTargetSprintForWrite(
   return null
 }
 
-export async function workItemRoutes(app: FastifyInstance) {
+export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrisma) {
   const canReadWorkItems = {
     preHandler: [app.requireAnyPermission(WORK_ITEM_READ_PERMISSIONS, '需求查看')]
   }
@@ -494,65 +494,7 @@ export async function workItemRoutes(app: FastifyInstance) {
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
 
-    const d = parsed.data
-    const manageAll = canManageAllWorkItems(request.user)
-    if (!canCreateWorkItemForOwner(request.user, d.ownerId)) {
-      return reply
-        .code(403)
-        .send({ message: '当前账号无「全局需求管理」权限，负责人仅可设为本人或留空' })
-    }
-
-    const sprintErr = await validateTargetSprintForWrite(
-      d.sprintId,
-      manageAll,
-      '向该迭代新增需求'
-    )
-    if (sprintErr) {
-      return reply.code(sprintErr.statusCode).send({ message: sprintErr.message })
-    }
-
-    const sprintId = d.sprintId ?? null
-    const ownerId =
-      !manageAll && d.ownerId === undefined ? request.user.id : (d.ownerId ?? null)
-    const status: WorkItemStatus = d.status ?? (sprintId ? 'NOT_STARTED' : 'UNSCHEDULED')
-    const code = await generateUniqueWorkItemCode(d.type)
-
-    const maxSort = await prisma.workItem.aggregate({
-      where: { projectId: d.projectId },
-      _max: { sortOrder: true }
-    })
-
-    const item = await prisma.$transaction(async (tx) => {
-      const created = await tx.workItem.create({
-        data: {
-          code,
-          projectId: d.projectId,
-          moduleName: d.moduleName,
-          type: d.type,
-          description: d.description,
-          priority: d.priority,
-          ownerId,
-          sprintId,
-          status,
-          remark: d.remark || null,
-          sortOrder: (maxSort._max.sortOrder ?? 0) + 10,
-          createdById: request.user.id
-        },
-        include: WORK_ITEM_INCLUDE
-      })
-
-      await tx.workItemLog.create({
-        data: {
-          workItemId: created.id,
-          operatorId: request.user.id,
-          action: 'CREATE',
-          newValue: `${created.project.name} / ${created.moduleName || '未分组'} - ${formatRichTextSummary(created.description, 120)}`
-        }
-      })
-
-      return created
-    })
-
+    const [item] = await prisma.$transaction(tx => createWorkItems(tx, [parsed.data], request.user, 'CREATE'))
     return reply.code(201).send({ item: formatWorkItem(item) })
   })
 
@@ -565,89 +507,8 @@ export async function workItemRoutes(app: FastifyInstance) {
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
       }
 
-      const manageAll = canManageAllWorkItems(request.user)
-      if (!manageAll) {
-        const forbiddenOwner = parsed.data.items.find(
-          (row) => !canCreateWorkItemForOwner(request.user, row.ownerId)
-        )
-        if (forbiddenOwner) {
-          return reply
-            .code(403)
-            .send({ message: '当前账号无「全局需求管理」权限，批量创建时负责人仅可设为本人或留空' })
-        }
-      }
-
-      const uniqueSprintIds = Array.from(
-        new Set(
-          parsed.data.items
-            .map((row) => row.sprintId)
-            .filter((sid): sid is number => typeof sid === 'number' && Number.isInteger(sid))
-        )
-      )
-      if (uniqueSprintIds.length > 0) {
-        const sprints = await prisma.sprint.findMany({
-          where: { id: { in: uniqueSprintIds } },
-          select: { id: true, name: true, status: true }
-        })
-        if (sprints.length !== uniqueSprintIds.length) {
-          return reply.code(404).send({ message: '包含不存在的目标迭代' })
-        }
-        if (!manageAll) {
-          const closed = sprints.find((s) => s.status === 'CLOSED')
-          if (closed) {
-            return reply.code(403).send({
-              message: `迭代「${closed.name}」已归档，无「全局需求管理」权限不可向该迭代批量新增需求`
-            })
-          }
-        }
-      }
-
-      const reservedCodes = new Set<string>()
-      const createdItems = []
-
-      for (const row of parsed.data.items) {
-        const code = await generateUniqueWorkItemCode(row.type, reservedCodes)
-        const sprintId = row.sprintId ?? null
-        const ownerId =
-          !manageAll && row.ownerId === undefined
-            ? request.user.id
-            : (row.ownerId ?? null)
-        const status: WorkItemStatus = row.status ?? (sprintId ? 'NOT_STARTED' : 'UNSCHEDULED')
-        const maxSort = await prisma.workItem.aggregate({
-          where: { projectId: row.projectId },
-          _max: { sortOrder: true }
-        })
-
-        const created = await prisma.workItem.create({
-          data: {
-            code,
-            projectId: row.projectId,
-            moduleName: row.moduleName,
-            type: row.type,
-            description: row.description,
-            priority: row.priority,
-            ownerId,
-            sprintId,
-            status,
-            remark: row.remark || null,
-            sortOrder: (maxSort._max.sortOrder ?? 0) + 10,
-            createdById: request.user.id
-          },
-          include: WORK_ITEM_INCLUDE
-        })
-
-        await prisma.workItemLog.create({
-          data: {
-            workItemId: created.id,
-            operatorId: request.user.id,
-            action: 'BATCH_CREATE',
-            newValue: formatRichTextSummary(created.description, 120)
-          }
-        })
-
-        createdItems.push(formatWorkItem(created))
-      }
-
+      const rows = await prisma.$transaction(tx => createWorkItems(tx, parsed.data.items, request.user, 'BATCH_CREATE'))
+      const createdItems = rows.map(formatWorkItem)
       return reply.code(201).send({ items: createdItems, count: createdItems.length })
     }
   )
@@ -696,6 +557,7 @@ export async function workItemRoutes(app: FastifyInstance) {
 
     if (patch.sprintId !== undefined && patch.sprintId !== null) {
       const sprintErr = await validateTargetSprintForWrite(
+        prisma,
         patch.sprintId,
         manageAll,
         '将需求排入该迭代'
@@ -787,7 +649,8 @@ export async function workItemRoutes(app: FastifyInstance) {
       }
 
       if (patch.status !== undefined || patch.sprintId !== undefined) {
-        await syncFeedbackStatusesByWorkItems(tx, [id], request.user.id, request.user.realName)
+        const changed = await syncFeedbackStatusesByWorkItems(tx, [id], request.user.id, request.user.realName)
+        if (changed) return tx.workItem.findUniqueOrThrow({ where: { id }, include: WORK_ITEM_INCLUDE })
       }
 
       return next
@@ -814,6 +677,7 @@ export async function workItemRoutes(app: FastifyInstance) {
 
       if (data.sprintId !== undefined && data.sprintId !== null) {
         const sprintErr = await validateTargetSprintForWrite(
+          prisma,
           data.sprintId,
           manageAll,
           '将需求批量排入该迭代'
@@ -884,12 +748,17 @@ export async function workItemRoutes(app: FastifyInstance) {
           results.push(formatWorkItem(next))
         }
         if (data.status !== undefined || data.sprintId !== undefined) {
-          await syncFeedbackStatusesByWorkItems(
+          const changed = await syncFeedbackStatusesByWorkItems(
             tx,
             existingItems.map((i) => i.id),
             request.user.id,
             request.user.realName
           )
+          if (changed) {
+            const refreshed = await tx.workItem.findMany({ where: { id: { in: ids } }, include: WORK_ITEM_INCLUDE })
+            const byId = new Map(refreshed.map(row => [row.id, row]))
+            return results.map(row => formatWorkItem(byId.get(row.id)!))
+          }
         }
         return results
       })
@@ -960,7 +829,7 @@ export async function workItemRoutes(app: FastifyInstance) {
       }
     }
 
-    await prisma.workItem.delete({ where: { id } })
+    await prisma.$transaction(tx => deleteWorkItems(tx, [id], request.user))
     return { message: '需求已删除' }
   })
 
@@ -997,7 +866,7 @@ export async function workItemRoutes(app: FastifyInstance) {
         }
       }
 
-      const res = await prisma.workItem.deleteMany({ where: { id: { in: parsed.data.ids } } })
+      const res = await prisma.$transaction(tx => deleteWorkItems(tx, items.map(item => item.id), request.user))
       return { deletedCount: res.count }
     }
   )

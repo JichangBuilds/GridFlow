@@ -7,6 +7,7 @@ import compress from '@fastify/compress'
 import cors from '@fastify/cors'
 import multipart from '@fastify/multipart'
 import fastifyStatic from '@fastify/static'
+import { registerErrorHandler } from './lib/errors.js'
 import { env } from './config/env.js'
 import { getLastBootstrapSummary } from './lib/db-bootstrap.js'
 import { registerAuthPlugin } from './plugins/auth.js'
@@ -35,6 +36,7 @@ export async function buildApp() {
     }
   })
 
+  registerErrorHandler(app)
   await app.register(compress, {
     threshold: 1024
   })
@@ -90,15 +92,6 @@ export async function buildApp() {
   await yunxiaoRoutes(app)
   await storageRoutes(app)
   await systemRoutes(app)
-
-  app.setErrorHandler((error: unknown, _request, reply) => {
-    app.log.error(error)
-    const err = error as { statusCode?: number; message?: string }
-    const statusCode = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500
-    const message =
-      statusCode >= 500 ? err.message || '服务器内部异常，请稍后重试' : err.message || '请求参数有误'
-    reply.code(statusCode).send({ message })
-  })
 
   // Serve built Vue frontend in production if present
   const webDistDir = path.resolve(__dirname, '../../web/dist')

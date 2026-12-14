@@ -38,6 +38,10 @@ watch(
   () => [props.modelValue, props.sprintId] as const,
   async ([open, sid]) => {
     if (!open || !sid) return
+    sourceSprint.value = null
+    selectedIds.value = []
+    unfinishedItems.value = []
+    closeSource.value = true
     loading.value = true
     try {
       const data = await sprintApi.carryOverPreview(sid)
@@ -67,7 +71,9 @@ function handleSelectionChange(rows: WorkItemDTO[]) {
 }
 
 async function handleExecute() {
-  if (!props.sprintId) return
+  if (!props.sprintId || loading.value || submitting.value || sourceSprint.value?.id !== props.sprintId) return
+  const moving = selectedIds.value.length > 0
+  if (!moving && !closeSource.value) return
   if (selectedIds.value.length > 0 && targetMode.value === 'existing' && !targetSprintId.value) {
     ElMessage.warning('请选择目标迭代')
     return
@@ -81,9 +87,9 @@ async function handleExecute() {
   try {
     const res = await sprintApi.executeCarryOver(props.sprintId, {
       workItemIds: selectedIds.value,
-      targetSprintId: targetMode.value === 'existing' ? targetSprintId.value : undefined,
+      targetSprintId: moving && targetMode.value === 'existing' ? targetSprintId.value : undefined,
       newSprint:
-        targetMode.value === 'new'
+        moving && targetMode.value === 'new'
           ? {
               name: newSprintForm.name.trim(),
               startDate: newSprintForm.startDate,
@@ -120,7 +126,7 @@ async function handleExecute() {
     <div v-else class="space-y-4">
       <div class="rounded-lg bg-blue-50 border border-blue-200 px-3.5 py-2.5 text-xs text-blue-900">
         当前迭代共有 <strong>{{ unfinishedItems.length }}</strong> 条未闭环需求（未开始 / 开发中 / 联调中 / 待上线）。
-        结转后原迭代会完整保留结转快照，方便历史复盘。
+        未勾选的需求将留在当前迭代。
       </div>
 
       <div v-if="unfinishedItems.length > 0">
@@ -159,7 +165,7 @@ async function handleExecute() {
           </el-table>
         </div>
 
-        <div class="mt-4 p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
+        <div v-if="selectedIds.length" class="mt-4 p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
           <div class="flex items-center gap-4">
             <span class="text-xs font-semibold text-slate-700">目标迭代：</span>
             <el-radio-group v-model="targetMode" size="small">
@@ -212,7 +218,7 @@ async function handleExecute() {
 
       <div class="flex items-center gap-6 pt-1">
         <el-checkbox v-model="closeSource">将当前迭代标记为「已归档」</el-checkbox>
-        <el-checkbox v-if="unfinishedItems.length > 0" v-model="activateTarget">
+        <el-checkbox v-if="selectedIds.length > 0" v-model="activateTarget">
           自动激活目标迭代为「进行中」
         </el-checkbox>
       </div>
@@ -220,8 +226,13 @@ async function handleExecute() {
 
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="handleExecute">
-        确认执行结转
+      <el-button
+        type="primary"
+        :loading="submitting"
+        :disabled="loading || !sourceSprint || (!selectedIds.length && !closeSource)"
+        @click="handleExecute"
+      >
+        {{ selectedIds.length ? '确认执行结转' : '仅归档当前迭代' }}
       </el-button>
     </template>
   </el-dialog>

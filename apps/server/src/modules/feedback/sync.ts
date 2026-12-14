@@ -123,15 +123,26 @@ export async function syncFeedbackStatusesByWorkItems(
   operatorId: number | null,
   operatorLabel: string
 ): Promise<number> {
-  if (workItemIds.length === 0) return 0
+  const ids = await feedbackIdsForWorkItems(tx, workItemIds)
+  return syncFeedbackByIds(tx, ids, operatorId, operatorLabel)
+}
+
+export async function feedbackIdsForWorkItems(tx: DbClient, workItemIds: number[]) {
+  if (workItemIds.length === 0) return []
   const links = await tx.feedbackWorkItemLink.findMany({
     where: { workItemId: { in: workItemIds } },
     select: { feedbackId: true },
     distinct: ['feedbackId']
   })
+  return links.map(link => link.feedbackId).sort((a, b) => a - b)
+}
+
+export async function syncFeedbackByIds(
+  tx: DbClient, feedbackIds: number[], operatorId: number | null, operatorLabel: string
+) {
   let updatedCount = 0
-  for (const link of links) {
-    const changed = await syncFeedbackStatusById(tx, link.feedbackId, operatorId, operatorLabel)
+  for (const id of feedbackIds) {
+    const changed = await syncFeedbackStatusById(tx, id, operatorId, operatorLabel)
     if (changed) updatedCount++
   }
   return updatedCount

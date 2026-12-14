@@ -86,16 +86,6 @@ export async function assetRoutes(root: FastifyInstance) {
         reply.header('Cache-Control', 'no-store')
       })
       app.setErrorHandler((error: Error & { statusCode?: number }, _req, reply) => {
-        if (error instanceof z.ZodError)
-          return reply
-            .code(400)
-            .send({ message: '字段格式有误：' + error.issues.map((i) => i.path.join('.')).join('、') })
-        if (error instanceof Prisma.PrismaClientKnownRequestError) {
-          if (error.code === 'P2025') return reply.code(404).send({ message: '记录不存在' })
-          if (error.code === 'P2002') return reply.code(409).send({ message: '唯一标识已被占用' })
-          if (error.code === 'P2003') return reply.code(400).send({ message: '关联记录不存在' })
-          if (error.code === 'P2034') return reply.code(409).send({ message: '数据正在被修改，请刷新重试' })
-        }
         if (error instanceof AliyunApiError) {
           return reply.code(error.statusCode).send({ message: error.message, code: error.code })
         }
@@ -104,8 +94,7 @@ export async function assetRoutes(root: FastifyInstance) {
             .code(error.statusCode)
             .send({ message: error.message, code: error.code, credentialSource: error.credentialSource })
         }
-        const status = error.statusCode ?? 500
-        return reply.code(status).send({ message: status < 500 ? error.message : '资源台账操作失败' })
+        throw error // 交由全局处理参数、数据库与鉴权依赖异常
       })
       app.get('/summary', canReadAnyAsset, async (req) => {
         const canViewServers = hasPermission(req.user, 'asset:server:view')
