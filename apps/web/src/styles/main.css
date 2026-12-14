@@ -228,8 +228,9 @@ body,
   right: 0;
   z-index: 12;
   background: oklch(0.975 0.006 250);
-  border-left: 1px solid var(--border-subtle);
-  box-shadow: -4px 0 10px -6px oklch(0.2 0.02 255 / 0.14);
+  box-shadow:
+    inset 1px 0 0 var(--border-subtle),
+    -4px 0 10px -6px oklch(0.2 0.02 255 / 0.14);
 }
 
 .pm-table-sticky-right tbody tr.pm-grid-row > td.pm-grid-cell:last-child {
@@ -237,8 +238,9 @@ body,
   right: 0;
   z-index: 3;
   background: inherit;
-  border-left: 1px solid var(--border-subtle);
-  box-shadow: -4px 0 10px -6px oklch(0.2 0.02 255 / 0.12);
+  box-shadow:
+    inset 1px 0 0 var(--border-subtle),
+    -4px 0 10px -6px oklch(0.2 0.02 255 / 0.12);
 }
 
 .pm-pill {
@@ -422,9 +424,14 @@ body,
 .asset-action-group {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 10px;
   white-space: nowrap;
+}
+
+.asset-action-group .el-button.is-link {
+  padding-inline: 0;
+  border-inline-width: 0;
 }
 
 .asset-action-group .el-button + .el-button {

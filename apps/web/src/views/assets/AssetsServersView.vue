@@ -177,7 +177,7 @@ function jumpToServicesLedger(hostIp: string) {
             <th>SSH 凭据</th>
             <th>运维面板</th>
             <th style="text-align: center">部署服务</th>
-            <th style="text-align: right">操作</th>
+            <th>操作</th>
           </tr>
         </thead>
 
@@ -377,7 +377,7 @@ function jumpToServicesLedger(hostIp: string) {
             </td>
 
             <!-- Actions -->
-            <td class="pm-grid-cell" style="text-align: right">
+            <td class="pm-grid-cell">
               <div class="asset-action-group">
                 <el-button
                   v-if="auth.can('asset:server:logs') && row.status !== 'DEPRECATED'"
@@ -609,7 +609,7 @@ function jumpToServicesLedger(hostIp: string) {
                 <th>环境</th>
                 <th>服务端口</th>
                 <th>Redis 库</th>
-                <th style="text-align: right">操作</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -660,7 +660,7 @@ function jumpToServicesLedger(hostIp: string) {
                   </span>
                   <span v-else class="text-xs text-slate-400">—</span>
                 </td>
-                <td class="pm-grid-cell" style="text-align: right">
+                <td class="pm-grid-cell">
                   <div class="asset-action-group">
                     <el-button
                       v-if="auth.can('asset:service:manage')"

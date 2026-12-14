@@ -1316,27 +1316,29 @@ onUnmounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" :width="canTriggerDeploy ? 265 : 185" align="right">
+            <el-table-column label="操作" :width="canTriggerDeploy ? 265 : 185">
               <template #default="{ row }">
-                <el-button
-                  v-if="canTriggerDeploy"
-                  type="primary"
-                  size="small"
-                  :icon="VideoPlay"
-                  @click="openTriggerDialog(row)"
-                >
-                  部署运行
-                </el-button>
-                <el-button size="small" :icon="List" @click="openRunsDrawer(row)">运行记录</el-button>
-                <a
-                  :href="row.webUrl"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="el-button el-button--small el-button--primary is-link ml-1"
-                  style="text-decoration: none"
-                >
-                  云效
-                </a>
+                <div class="asset-action-group deploy-action-group">
+                  <el-button
+                    v-if="canTriggerDeploy"
+                    type="primary"
+                    size="small"
+                    :icon="VideoPlay"
+                    @click="openTriggerDialog(row)"
+                  >
+                    部署运行
+                  </el-button>
+                  <el-button size="small" :icon="List" @click="openRunsDrawer(row)">运行记录</el-button>
+                  <a
+                    :href="row.webUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="el-button el-button--small el-button--primary is-link"
+                    style="text-decoration: none"
+                  >
+                    云效
+                  </a>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -1636,20 +1638,22 @@ onUnmounted(() => {
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="110" align="right">
+            <el-table-column label="操作" width="110">
               <template #default="{ row }">
-                <el-button
-                  v-if="canTriggerDeploy && (row.status === 'RUNNING' || row.status === 'WAITING')"
-                  link
-                  type="danger"
-                  size="small"
-                  :icon="VideoPause"
-                  :loading="stoppingRunId === row.pipelineRunId"
-                  @click.stop="handleStopRun(row.pipelineRunId)"
-                >
-                  终止
-                </el-button>
-                <el-button link type="primary" size="small" @click.stop="selectRun(row)">详情</el-button>
+                <div class="asset-action-group">
+                  <el-button
+                    v-if="canTriggerDeploy && (row.status === 'RUNNING' || row.status === 'WAITING')"
+                    link
+                    type="danger"
+                    size="small"
+                    :icon="VideoPause"
+                    :loading="stoppingRunId === row.pipelineRunId"
+                    @click.stop="handleStopRun(row.pipelineRunId)"
+                  >
+                    终止
+                  </el-button>
+                  <el-button link type="primary" size="small" @click.stop="selectRun(row)">详情</el-button>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -2407,6 +2411,10 @@ onUnmounted(() => {
 
 .pipeline-name-btn:hover {
   text-decoration: underline;
+}
+
+.deploy-action-group {
+  gap: 8px;
 }
 
 .status-pill {

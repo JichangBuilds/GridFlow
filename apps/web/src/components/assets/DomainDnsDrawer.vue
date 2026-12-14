@@ -447,7 +447,7 @@ onMounted(async () => {
                 <th>线路 / TTL</th>
                 <th>状态</th>
                 <th>备注</th>
-                <th style="text-align: right">操作</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -575,7 +575,7 @@ onMounted(async () => {
                 </td>
 
                 <!-- Actions -->
-                <td class="pm-grid-cell" style="text-align: right">
+                <td class="pm-grid-cell">
                   <div class="asset-action-group">
                     <el-button
                       link

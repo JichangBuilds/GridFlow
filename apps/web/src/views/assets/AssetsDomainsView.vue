@@ -430,7 +430,7 @@ onBeforeUnmount(() => {
                 <th>关联项目</th>
                 <th style="text-align: center">解析记录</th>
                 <th>到期时间</th>
-                <th class="domain-actions-cell">操作</th>
+                <th>操作</th>
               </tr>
             </thead>
 
@@ -638,7 +638,7 @@ onBeforeUnmount(() => {
                 </td>
 
                 <!-- Actions -->
-                <td class="pm-grid-cell domain-actions-cell">
+                <td class="pm-grid-cell">
                   <div class="asset-action-group domain-actions">
                     <el-button
                       link
@@ -650,7 +650,6 @@ onBeforeUnmount(() => {
                       解析管理
                     </el-button>
                     <el-button
-                      class="domain-ns-action"
                       link
                       type="primary"
                       size="small"
@@ -900,21 +899,8 @@ onBeforeUnmount(() => {
   width: clamp(204px, 17cqw, 216px);
 }
 
-.domain-actions-cell {
-  text-align: right;
-}
-
 .domain-actions {
-  display: flex;
-  gap: 6px;
-}
-
-.domain-actions :deep(.el-button.is-link) {
-  padding-inline: 0;
-}
-
-.domain-ns-action {
-  min-inline-size: 62px;
+  gap: 8px;
 }
 
 .ledger-scroll.is-dimmed {
