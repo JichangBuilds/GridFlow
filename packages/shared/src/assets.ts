@@ -173,6 +173,8 @@ export interface AssetDomainDTO extends AssetBase {
   isMultiAccount: boolean
   projectId: number | null
   project: { id: number; name: string } | null
+  projectIds: number[]
+  projects: { id: number; name: string }[]
   cloudAccount: {
     id: number
     entityName: string

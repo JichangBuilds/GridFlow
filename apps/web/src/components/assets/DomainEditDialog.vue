@@ -7,6 +7,7 @@ import type { AssetDomainAccountSummaryDTO, AssetDomainDTO } from '@proj-manager
 import { assetApi } from '@/api'
 import { useAssetsStore } from '@/stores/assets'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useProjectColor } from '@/composables/useProjectColor'
 
 const props = defineProps<{
   domain?: AssetDomainDTO | null
@@ -20,14 +21,39 @@ const emit = defineEmits<{
 
 const assets = useAssetsStore()
 const workspace = useWorkspaceStore()
+const { projectColor } = useProjectColor()
 
 const isEdit = computed(() => Boolean(props.domain))
 const isManual = computed(() => !props.domain || props.domain.source === 'MANUAL')
 
+const initialProjectIds = props.domain?.projectIds?.length
+  ? [...props.domain.projectIds]
+  : props.domain?.projectId
+    ? [props.domain.projectId]
+    : []
+
+const projectOptions = computed(() => {
+  const map = new Map<number, { id: number; name: string }>()
+  for (const p of workspace.projects) {
+    map.set(p.id, { id: p.id, name: p.name })
+  }
+  const existingProjects = props.domain?.projects?.length
+    ? props.domain.projects
+    : props.domain?.project
+      ? [props.domain.project]
+      : []
+  for (const p of existingProjects) {
+    if (!map.has(p.id)) {
+      map.set(p.id, { id: p.id, name: p.name })
+    }
+  }
+  return [...map.values()]
+})
+
 const form = reactive({
   domainName: props.domain?.domainName ?? '',
   cloudAccountId: props.domain?.cloudAccountId ?? (null as number | null),
-  projectId: props.domain?.projectId ?? (null as number | null),
+  projectIds: initialProjectIds,
   expireAt: props.domain?.expireAt ?? (null as string | null),
   isReadOnly: props.domain?.isReadOnly ?? false,
   remark: props.domain?.remark ?? ''
@@ -51,7 +77,7 @@ async function handleSave() {
     if (isEdit.value && props.domain) {
       await assetApi.updateDomain(props.domain.id, {
         ...(isManual.value ? { cloudAccountId: form.cloudAccountId } : {}),
-        projectId: form.projectId,
+        projectIds: form.projectIds,
         expireAt: form.expireAt || null,
         isReadOnly: form.isReadOnly,
         remark: form.remark.trim() || null
@@ -61,7 +87,7 @@ async function handleSave() {
       await assetApi.createDomain({
         domainName: form.domainName.trim(),
         cloudAccountId: form.cloudAccountId,
-        projectId: form.projectId,
+        projectIds: form.projectIds,
         expireAt: form.expireAt || null,
         isReadOnly: form.isReadOnly,
         remark: form.remark.trim() || null
@@ -118,18 +144,6 @@ async function handleSave() {
           </el-select>
         </el-form-item>
 
-        <el-form-item label="关联项目">
-          <el-select
-            v-model="form.projectId"
-            clearable
-            filterable
-            placeholder="可选，绑定项目或客户线"
-            class="w-full"
-          >
-            <el-option v-for="p in workspace.projects" :key="p.id" :label="p.name" :value="p.id" />
-          </el-select>
-        </el-form-item>
-
         <el-form-item label="域名到期时间">
           <el-date-picker
             v-model="form.expireAt"
@@ -140,7 +154,25 @@ async function handleSave() {
           />
         </el-form-item>
 
-        <el-form-item label="单域名防误改保护">
+        <el-form-item label="关联项目（可多选）" class="form-span-2">
+          <el-select
+            v-model="form.projectIds"
+            multiple
+            clearable
+            filterable
+            placeholder="可选，支持同时绑定多个项目或客户线"
+            class="w-full"
+          >
+            <el-option v-for="p in projectOptions" :key="p.id" :label="p.name" :value="p.id">
+              <span class="project-option-item">
+                <span class="asset-project-dot" :style="{ background: projectColor(p.id) }" />
+                <span>{{ p.name }}</span>
+              </span>
+            </el-option>
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="单域名防误改保护" class="form-span-2">
           <div class="readonly-switch">
             <el-switch v-model="form.isReadOnly" />
             <span class="readonly-label">
@@ -190,6 +222,16 @@ async function handleSave() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 14px;
+}
+
+.form-span-2 {
+  grid-column: 1 / -1;
+}
+
+.project-option-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .readonly-switch {

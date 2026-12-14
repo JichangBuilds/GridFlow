@@ -21,6 +21,8 @@ import {
   runWithImportReceipt
 } from '../src/lib/idempotency.ts'
 import { purgeExpiredLogs } from '../src/lib/log-retention.ts'
+import { domainDTO } from '../src/modules/assets/formatters.ts'
+import { registerDomainRoutes, resolveDomainProjectIdsInput } from '../src/modules/assets/domains-routes.ts'
 
 test('日志摘要递归隐藏访问码、Webhook 与令牌，配置只记录修改字段', () => {
   const meta = { method: 'PATCH', isMultipart: () => false }
@@ -598,4 +600,174 @@ test('全局错误处理器保留 Zod 中文校验文案，无中文时回退字
   assert.equal(enRes.statusCode, 400)
   assert.equal(enRes.json().code, 'INVALID_INPUT')
   assert.equal(enRes.json().message, '字段格式有误：port')
+})
+
+test('域名支持关联多个项目：DTO 映射、入参归一化与增改接口校验', async t => {
+  assert.deepEqual(resolveDomainProjectIdsInput({ projectIds: [3, 1, 3] }), [3, 1])
+  assert.deepEqual(resolveDomainProjectIdsInput({ projectIds: [] }), [])
+  assert.deepEqual(resolveDomainProjectIdsInput({ projectId: 5 }), [5])
+  assert.deepEqual(resolveDomainProjectIdsInput({ projectId: null }), [])
+  assert.equal(resolveDomainProjectIdsInput({}), undefined)
+
+  const baseRow = {
+    id: 10,
+    cloudAccountId: null,
+    provider: '阿里云',
+    domainName: 'shared.example.com',
+    punycode: null,
+    source: 'MANUAL',
+    syncStatus: 'ACTIVE',
+    alidnsDomainId: null,
+    domainInstanceId: null,
+    dnsServersJson: null,
+    recordCount: 0,
+    versionCode: null,
+    registerAt: null,
+    expireAt: null,
+    domainStatus: null,
+    isReadOnly: false,
+    projectId: null,
+    remark: null,
+    lastSyncedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    cloudAccount: null,
+    project: null,
+    domainProjects: [
+      { project: { id: 1, name: '核心平台' } },
+      { project: { id: 2, name: '移动端' } }
+    ]
+  }
+  const multiDto = domainDTO(baseRow)
+  assert.deepEqual(multiDto.projectIds, [1, 2])
+  assert.deepEqual(multiDto.projects, [
+    { id: 1, name: '核心平台' },
+    { id: 2, name: '移动端' }
+  ])
+  assert.equal(multiDto.projectId, 1)
+  assert.deepEqual(multiDto.project, { id: 1, name: '核心平台' })
+
+  const legacyFallbackDto = domainDTO({
+    ...baseRow,
+    projectId: 7,
+    project: { id: 7, name: '旧项目' },
+    domainProjects: []
+  })
+  assert.deepEqual(legacyFallbackDto.projectIds, [7])
+  assert.deepEqual(legacyFallbackDto.projects, [{ id: 7, name: '旧项目' }])
+
+  const app = Fastify()
+  t.after(() => app.close())
+  registerErrorHandler(app)
+  const admin = {
+    id: 1,
+    username: 'admin',
+    realName: '管理员',
+    role: 'ADMIN',
+    isSuperAdmin: true,
+    permissions: ['asset:domain:view', 'asset:domain:manage']
+  }
+  const auth = async req => {
+    req.user = admin
+  }
+  app.decorate('authenticate', auth)
+  app.decorate('requirePermission', () => auth)
+
+  const projectsById = new Map([
+    [1, { id: 1, name: '核心平台' }],
+    [2, { id: 2, name: '移动端' }],
+    [3, { id: 3, name: '开放接口' }]
+  ])
+  let lastCreateData = null
+  let lastUpdateData = null
+  const auditLogs = []
+
+  const mockTx = {
+    project: {
+      async findMany({ where }) {
+        return where.id.in.filter(id => projectsById.has(id)).map(id => projectsById.get(id))
+      }
+    },
+    assetDomain: {
+      async findFirst() {
+        return null
+      },
+      async findUniqueOrThrow() {
+        return {
+          id: 10,
+          domainName: 'shared.example.com',
+          source: 'MANUAL',
+          isReadOnly: false,
+          projectId: 1,
+          domainProjects: [{ projectId: 1 }, { projectId: 2 }]
+        }
+      },
+      async create({ data }) {
+        lastCreateData = data
+        return { id: 10, domainName: data.domainName }
+      },
+      async update({ data }) {
+        lastUpdateData = data
+        return { id: 10, domainName: 'shared.example.com' }
+      }
+    },
+    assetAuditLog: {
+      async create({ data }) {
+        auditLogs.push(data)
+      }
+    }
+  }
+  const mockDb = {
+    $transaction: fn => fn(mockTx)
+  }
+
+  registerDomainRoutes(app, mockDb)
+
+  const createRes = await app.inject({
+    method: 'POST',
+    url: '/domains',
+    payload: { domainName: 'shared.example.com', projectIds: [2, 1, 2] }
+  })
+  assert.equal(createRes.statusCode, 200)
+  assert.equal(lastCreateData.projectId, 2)
+  assert.deepEqual(lastCreateData.domainProjects.create, [{ projectId: 2 }, { projectId: 1 }])
+  assert.match(auditLogs.at(-1).detail, /移动端、核心平台|核心平台、移动端/)
+
+  const invalidRes = await app.inject({
+    method: 'POST',
+    url: '/domains',
+    payload: { domainName: 'bad.example.com', projectIds: [1, 999] }
+  })
+  assert.equal(invalidRes.statusCode, 400)
+
+  const patchRes = await app.inject({
+    method: 'PATCH',
+    url: '/domains/10',
+    payload: { projectIds: [1, 3] }
+  })
+  assert.equal(patchRes.statusCode, 200)
+  assert.deepEqual(lastUpdateData.domainProjects, {
+    deleteMany: {},
+    create: [{ projectId: 1 }, { projectId: 3 }]
+  })
+  assert.match(auditLogs.at(-1).detail, /更新关联项目：核心平台、开放接口/)
+
+  const clearRes = await app.inject({
+    method: 'PATCH',
+    url: '/domains/10',
+    payload: { projectIds: [] }
+  })
+  assert.equal(clearRes.statusCode, 200)
+  assert.deepEqual(lastUpdateData.project, { disconnect: true })
+  assert.deepEqual(lastUpdateData.domainProjects, { deleteMany: {}, create: [] })
+  assert.match(auditLogs.at(-1).detail, /清空关联项目/)
+
+  lastUpdateData = null
+  const remarkOnlyRes = await app.inject({
+    method: 'PATCH',
+    url: '/domains/10',
+    payload: { remark: '仅更新备注' }
+  })
+  assert.equal(remarkOnlyRes.statusCode, 200)
+  assert.equal('domainProjects' in lastUpdateData, false)
 })

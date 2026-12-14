@@ -76,6 +76,25 @@ function initSubjectFromQuery(): 'ALL' | 'MANUAL' | number {
 
 const { projectColor } = useProjectColor()
 
+function orderedDomainProjects(row: AssetDomainDTO) {
+  const list = row.projects?.length ? row.projects : row.project ? [row.project] : []
+  const selectedId = Number(filters.projectId)
+  if (!selectedId || list.length <= 1) return list
+  const matched = list.filter((p) => p.id === selectedId)
+  if (matched.length === 0) return list
+  return [...matched, ...list.filter((p) => p.id !== selectedId)]
+}
+
+function visibleDomainProjects(row: AssetDomainDTO) {
+  const list = orderedDomainProjects(row)
+  return list.length > 4 ? list.slice(0, 3) : list
+}
+
+function hiddenDomainProjects(row: AssetDomainDTO) {
+  const list = orderedDomainProjects(row)
+  return list.length > 4 ? list.slice(3) : []
+}
+
 const apiEnabledAccounts = computed(() => accounts.value.filter((a) => a.apiEnabled))
 const totalDomainCount = computed(
   () => assets.summary?.domains?.total ?? accounts.value.reduce((n, a) => n + a.domainCount, 0) + manualCount.value
@@ -329,7 +348,7 @@ onBeforeUnmount(() => {
           size="small"
           clearable
           :prefix-icon="Search"
-          placeholder="搜索域名、所属主体、备注..."
+          placeholder="搜索域名、所属主体、项目、备注..."
           style="width: 248px"
         />
 
@@ -388,13 +407,13 @@ onBeforeUnmount(() => {
         <div v-else class="ledger-scroll" :class="{ 'is-dimmed': loading }">
           <table
             class="pm-grid-table pm-table-sticky-left pm-table-sticky-right"
-            :style="{ minWidth: auth.can('asset:domain:manage') ? '1096px' : '1020px' }"
+            :style="{ minWidth: auth.can('asset:domain:manage') ? '1168px' : '1092px' }"
           >
             <colgroup>
               <col style="width: 236px" />
               <col class="subject-account-column" />
               <col style="width: 132px" />
-              <col style="width: 128px" />
+              <col style="width: 200px" />
               <col style="width: 84px" />
               <col style="width: 144px" />
               <col
@@ -574,12 +593,29 @@ onBeforeUnmount(() => {
                   </div>
                 </td>
 
-                <!-- Project -->
+                <!-- Projects -->
                 <td class="pm-grid-cell">
-                  <span v-if="row.project" class="asset-project-chip">
-                    <span class="asset-project-dot" :style="{ background: projectColor(row.project.id) }" />
-                    <span class="text-xs font-medium text-slate-700">{{ row.project.name }}</span>
-                  </span>
+                  <div v-if="orderedDomainProjects(row).length > 0" class="domain-project-list">
+                    <span
+                      v-for="proj in visibleDomainProjects(row)"
+                      :key="proj.id"
+                      class="domain-project-chip"
+                      :class="{ 'is-matched': Number(filters.projectId) === proj.id }"
+                      :title="proj.name"
+                    >
+                      <span class="asset-project-dot" :style="{ background: projectColor(proj.id) }" />
+                      <span class="domain-project-name">{{ proj.name }}</span>
+                    </span>
+                    <el-tooltip
+                      v-if="hiddenDomainProjects(row).length > 0"
+                      placement="top"
+                      :content="orderedDomainProjects(row).map((p) => p.name).join('、')"
+                    >
+                      <span class="domain-project-more font-mono-code">
+                        +{{ hiddenDomainProjects(row).length }}
+                      </span>
+                    </el-tooltip>
+                  </div>
                   <span v-else class="asset-secondary-text">—</span>
                 </td>
 
@@ -939,6 +975,54 @@ onBeforeUnmount(() => {
 
 .subject-account-pill {
   max-width: 100%;
+}
+
+.domain-project-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.domain-project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: oklch(0.985 0.004 250);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.domain-project-chip.is-matched {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+
+.domain-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.domain-project-more {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-default);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  cursor: default;
 }
 
 .inline-tag {

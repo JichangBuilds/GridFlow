@@ -313,6 +313,14 @@ export async function ensureDatabaseSchema(options?: {
         }
       }
 
+      // 4.4.5 一次性幂等数据回填 SQL（仅在当前迁移尚未记录时执行）
+      if (migration.postMigrateSql?.length && !recordedMigrations.has(migration.id)) {
+        for (const sql of migration.postMigrateSql) {
+          await conn.query(sql)
+        }
+        migrationAppliedChanges = true
+      }
+
       // 4.5 更新迁移记录表
       const checksum = migrationChecksum(migration)
       if (migrationAppliedChanges) {

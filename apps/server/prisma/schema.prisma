@@ -208,6 +208,7 @@ model Project {
   assetServices     AssetService[]
   assetMiniPrograms AssetMiniProgram[]
   assetDomains      AssetDomain[]
+  assetDomainLinks  AssetDomainProject[]
   workItems         WorkItem[]
   defaultFeedbackBoards   CustomerFeedbackBoard[]   @relation("FeedbackBoardDefaultProject")
   defaultFeedbackSections CustomerFeedbackSection[] @relation("FeedbackSectionDefaultProject")
@@ -399,8 +400,9 @@ model AssetDomain {
   createdAt        DateTime              @default(now()) @map("created_at")
   updatedAt        DateTime              @updatedAt @map("updated_at")
 
-  cloudAccount AssetCloudAccount? @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
-  project      Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  cloudAccount   AssetCloudAccount?   @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
+  project        Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  domainProjects AssetDomainProject[]
 
   @@unique([cloudAccountId, domainName])
   @@index([domainName])
@@ -408,6 +410,19 @@ model AssetDomain {
   @@index([projectId])
   @@index([syncStatus])
   @@map("asset_domains")
+}
+
+model AssetDomainProject {
+  domainId  Int      @map("domain_id")
+  projectId Int      @map("project_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  domain  AssetDomain @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  project Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([domainId, projectId])
+  @@index([projectId])
+  @@map("asset_domain_projects")
 }
 
 model AssetServer {

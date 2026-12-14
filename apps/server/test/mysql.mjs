@@ -10,6 +10,7 @@ import { sprintRoutes } from '../src/modules/sprints/routes.ts'
 import { excelRoutes } from '../src/modules/excel/routes.ts'
 import { workItemRoutes } from '../src/modules/work-items/routes.ts'
 import { feedbackRoutes } from '../src/modules/feedback/routes.ts'
+import { registerDomainRoutes } from '../src/modules/assets/domains-routes.ts'
 
 const url = new URL(process.env.DATABASE_URL)
 assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
@@ -51,6 +52,7 @@ function scenario(name, run) {
         await workItemRoutes(app, scoped)
         await excelRoutes(app, scoped)
         await feedbackRoutes(app, scoped, async () => false)
+        await app.register(async sub => registerDomainRoutes(sub, scoped), { prefix: '/api/assets' })
         const { id: projectId } = await tx.project.create({ data: { name: key } })
         const sprint = suffix => tx.sprint.create({ data: {
           name: key + suffix, startDate: new Date('2026-12-01'), endDate: new Date('2026-12-14')
@@ -261,4 +263,53 @@ scenario('反馈批量导入单事务原子回滚并支持 importId 幂等重试
   const replay = await request('POST', 'feedback/import/tencent-docs/commit', okPayload)
   assert.equal(replay.totalBoardsCreated, 1)
   assert.equal(await tx.customerFeedbackBoard.count({ where: { name: newName } }), 1)
+})
+
+scenario('域名支持关联多个项目、按任意关联项目筛选、清空与删除项目级联保留其余关联', async ({ tx, key, projectId, request }) => {
+  const p2 = await tx.project.create({ data: { name: key + 'p2', sortOrder: 20 } })
+  const p3 = await tx.project.create({ data: { name: key + 'p3', sortOrder: 30 } })
+  const domainName = `${key}.example.com`
+
+  const created = await request('POST', 'assets/domains', {
+    domainName,
+    projectIds: [projectId, p2.id]
+  })
+  assert.ok(created.id > 0)
+
+  const byP1 = await request('GET', `assets/domains?projectId=${projectId}&keyword=${encodeURIComponent(domainName)}`)
+  assert.equal(byP1.items.length, 1)
+  assert.deepEqual(byP1.items[0].projectIds, [projectId, p2.id])
+  assert.deepEqual(byP1.items[0].projects.map(p => p.id), [projectId, p2.id])
+
+  const byP2 = await request('GET', `assets/domains?projectId=${p2.id}&keyword=${encodeURIComponent(domainName)}`)
+  assert.equal(byP2.items.length, 1)
+  assert.equal(byP2.items[0].id, created.id)
+
+  const byP3 = await request('GET', `assets/domains?projectId=${p3.id}&keyword=${encodeURIComponent(domainName)}`)
+  assert.equal(byP3.items.length, 0)
+
+  const byProjectKeyword = await request('GET', `assets/domains?keyword=${encodeURIComponent(p2.name)}`)
+  assert.ok(byProjectKeyword.items.some(d => d.id === created.id))
+
+  await request('PATCH', `assets/domains/${created.id}`, { projectIds: [p2.id, p3.id] })
+  const afterPatchP1 = await request('GET', `assets/domains?projectId=${projectId}&keyword=${encodeURIComponent(domainName)}`)
+  assert.equal(afterPatchP1.items.length, 0)
+  const afterPatchP3 = await request('GET', `assets/domains?projectId=${p3.id}&keyword=${encodeURIComponent(domainName)}`)
+  assert.equal(afterPatchP3.items.length, 1)
+  assert.deepEqual(afterPatchP3.items[0].projectIds, [p2.id, p3.id])
+
+  // 删除其中一个关联项目后，级联清理该关联并保留剩余项目关联
+  await tx.project.delete({ where: { id: p2.id } })
+  const afterDeleteP2 = await request('GET', `assets/domains?keyword=${encodeURIComponent(domainName)}`)
+  assert.equal(afterDeleteP2.items.length, 1)
+  assert.deepEqual(afterDeleteP2.items[0].projectIds, [p3.id])
+  assert.equal(afterDeleteP2.items[0].projectId, p3.id)
+
+  // 清空关联项目
+  await request('PATCH', `assets/domains/${created.id}`, { projectIds: [] })
+  const afterClear = await request('GET', `assets/domains?keyword=${encodeURIComponent(domainName)}`)
+  assert.equal(afterClear.items.length, 1)
+  assert.deepEqual(afterClear.items[0].projectIds, [])
+  assert.equal(afterClear.items[0].projectId, null)
+  assert.equal(afterClear.items[0].project, null)
 })

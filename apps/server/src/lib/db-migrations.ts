@@ -40,6 +40,8 @@ export interface DdlMigration {
   columnModifications?: DdlColumnModifySpec[]
   indexes?: DdlIndexSpec[]
   foreignKeys?: DdlForeignKeySpec[]
+  /** One-time idempotent data backfill SQL statements executed before recording this migration */
+  postMigrateSql?: string[]
 }
 
 export const MIGRATION_TABLE_NAME = '_app_schema_migrations'
@@ -1471,6 +1473,53 @@ CREATE TABLE IF NOT EXISTS \`user_server_ssh_credentials\` (
         column: 'internal_ip',
         definitionSql: 'VARCHAR(64) NULL'
       }
+    ]
+  },
+  {
+    id: '20261214_013_asset_domain_projects',
+    description: '新增域名与项目多对多关联表（asset_domain_projects）并回填历史单项目关联数据',
+    tables: [
+      {
+        name: 'asset_domain_projects',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_domain_projects\` (
+  \`domain_id\` INTEGER NOT NULL,
+  \`project_id\` INTEGER NOT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`asset_domain_projects_project_id_idx\`(\`project_id\`),
+  PRIMARY KEY (\`domain_id\`, \`project_id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'domain_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'project_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'asset_domain_projects',
+        referencedTable: 'asset_domains',
+        constraintName: 'asset_domain_projects_domain_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_domain_projects` ADD CONSTRAINT `asset_domain_projects_domain_id_fkey` FOREIGN KEY (`domain_id`) REFERENCES `asset_domains`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_domain_projects',
+        referencedTable: 'projects',
+        constraintName: 'asset_domain_projects_project_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_domain_projects` ADD CONSTRAINT `asset_domain_projects_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      }
+    ],
+    postMigrateSql: [
+      `INSERT IGNORE INTO \`asset_domain_projects\` (\`domain_id\`, \`project_id\`, \`created_at\`)
+SELECT d.\`id\`, d.\`project_id\`, COALESCE(d.\`updated_at\`, d.\`created_at\`, NOW(3))
+FROM \`asset_domains\` d
+INNER JOIN \`projects\` p ON p.\`id\` = d.\`project_id\`
+WHERE d.\`project_id\` IS NOT NULL`
     ]
   }
 ]
