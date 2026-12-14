@@ -64,31 +64,34 @@ function modeStorageKey() {
 }
 
 const canUseAdminView = computed(
-  () => data.value?.capabilities.canUseAdminView ?? resolveDefaultWorkbenchMode(auth.user) === 'admin'
+  () => auth.isAdmin && (data.value?.capabilities.canUseAdminView ?? true)
 )
 
-const viewMode = ref<WorkbenchViewMode>(resolveDefaultWorkbenchMode(auth.user))
+const preferredMode = ref<WorkbenchViewMode>(resolveDefaultWorkbenchMode(auth.user))
+const viewMode = computed<WorkbenchViewMode>(() =>
+  canUseAdminView.value ? preferredMode.value : 'member'
+)
 
 function initViewMode() {
   if (!canUseAdminView.value) {
-    viewMode.value = 'member'
+    preferredMode.value = 'member'
     return
   }
   try {
     const saved = localStorage.getItem(modeStorageKey())
     if (saved === 'admin' || saved === 'member') {
-      viewMode.value = saved
+      preferredMode.value = saved
       return
     }
   } catch {
     // ignore storage errors
   }
-  viewMode.value = 'admin'
+  preferredMode.value = 'admin'
 }
 
 function switchViewMode(mode: WorkbenchViewMode) {
   if (mode === 'admin' && !canUseAdminView.value) return
-  viewMode.value = mode
+  preferredMode.value = mode
   try {
     localStorage.setItem(modeStorageKey(), mode)
   } catch {
@@ -737,7 +740,7 @@ onMounted(async () => {
             @click="switchViewMode('admin')"
           >
             <el-icon :size="13"><Management /></el-icon>
-            <span>管理全局</span>
+            <span>管理员视角</span>
           </button>
           <button
             type="button"
@@ -748,7 +751,7 @@ onMounted(async () => {
             @click="switchViewMode('member')"
           >
             <el-icon :size="13"><User /></el-icon>
-            <span>个人研发</span>
+            <span>研发视角</span>
           </button>
         </div>
 

@@ -559,7 +559,7 @@ async function loadWorkItemsSection(
       myCreatedItems: myCreatedFormatted.slice(0, 12),
       pendingReleaseItems: pendingReleaseAll.slice(0, 12),
       riskItems: riskItemsAll.slice(0, 15),
-      unassignedItems: unassignedAll.slice(0, 12),
+      unassignedItems: includeMemberLoads ? unassignedAll.slice(0, 12) : [],
       projectProgress,
       memberLoads
     }

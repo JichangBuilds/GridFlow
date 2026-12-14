@@ -2,36 +2,19 @@ import type { AssetSummary, AssetUrgency } from './assets.js'
 import type { FeedbackSource, FeedbackStatus, FeedbackType } from './feedback.js'
 import type { SprintStatus, WorkItemDTO, WorkItemPriority } from './index.js'
 import {
-  hasAnyPermission,
   isSuperAdminSubject,
-  type PermissionCode,
   type PermissionSubject
 } from './permissions.js'
 
 export type WorkbenchViewMode = 'admin' | 'member'
 
 /**
- * 具备全局管控/管理视角能力的权限集合：
- * 拥有任一权限（或超级管理员）的账号默认进入「管理全局」工作台，并支持切换至「个人研发」视角；
- * 不具备上述权限的普通研发/只读成员默认进入「个人研发」工作台。
+ * 工作台视角权限判定：
+ * - 管理员视角（admin）：仅对超级管理员（isSuperAdmin）开放；
+ * - 研发视角（member）：管理员与研发等所有已登录成员均可访问（管理员可在两个视角间切换）。
  */
-export const WORKBENCH_ADMIN_PERMISSIONS: readonly PermissionCode[] = [
-  'work_item:manage_all',
-  'sprint:manage',
-  'feedback:review',
-  'feedback:convert',
-  'feedback:board:manage',
-  'system:project:manage',
-  'system:user:manage',
-  'system:role:manage',
-  'asset:server:manage',
-  'asset:domain:manage',
-  'asset:cloud_account:manage'
-]
-
 export function canUseAdminWorkbench(subject: PermissionSubject | null | undefined): boolean {
-  if (!subject) return false
-  return isSuperAdminSubject(subject) || hasAnyPermission(subject, WORKBENCH_ADMIN_PERMISSIONS)
+  return isSuperAdminSubject(subject)
 }
 
 export function resolveDefaultWorkbenchMode(

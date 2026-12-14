@@ -19,13 +19,20 @@ import {
   workbenchRoutes
 } from '../src/modules/workbench/routes.ts'
 
-test('工作台默认视角按管理权限与研发执行角色准确分流，且任务与资产预警排序正确', async t => {
+test('工作台管理员视角仅对管理员开放，研发视角对管理员与非管理员均开放，且排序正确', async t => {
+  assert.equal(canUseAdminWorkbench({ isSuperAdmin: true, permissions: [] }), true)
   assert.equal(resolveDefaultWorkbenchMode({ isSuperAdmin: true, permissions: [] }), 'admin')
-  assert.equal(resolveDefaultWorkbenchMode({ isSuperAdmin: false, permissions: PM_DEFAULT_PERMISSIONS }), 'admin')
-  assert.equal(resolveDefaultWorkbenchMode({ isSuperAdmin: false, permissions: OPS_DEFAULT_PERMISSIONS }), 'admin')
-  assert.equal(resolveDefaultWorkbenchMode({ isSuperAdmin: false, permissions: MEMBER_DEFAULT_PERMISSIONS }), 'member')
-  assert.equal(resolveDefaultWorkbenchMode({ isSuperAdmin: false, permissions: VIEWER_DEFAULT_PERMISSIONS }), 'member')
-  assert.equal(canUseAdminWorkbench({ isSuperAdmin: false, permissions: MEMBER_DEFAULT_PERMISSIONS }), false)
+
+  // 非管理员（即使具备 PM / OPS / 研发 / 访客等业务权限）均不可进入管理员视角，统一落研发视角
+  for (const perms of [
+    PM_DEFAULT_PERMISSIONS,
+    OPS_DEFAULT_PERMISSIONS,
+    MEMBER_DEFAULT_PERMISSIONS,
+    VIEWER_DEFAULT_PERMISSIONS
+  ]) {
+    assert.equal(canUseAdminWorkbench({ isSuperAdmin: false, permissions: perms }), false)
+    assert.equal(resolveDefaultWorkbenchMode({ isSuperAdmin: false, permissions: perms }), 'member')
+  }
 
   const baseItem = (id, overrides = {}) => ({
     id,
