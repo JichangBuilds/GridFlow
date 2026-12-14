@@ -482,7 +482,7 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="196" align="right" fixed="right">
+          <el-table-column label="操作" width="196" fixed="right">
             <template #default="{ row }">
               <div class="action-group">
                 <el-button size="small" link type="primary" @click="openEditProject(row)">编辑</el-button>
@@ -867,8 +867,13 @@ onMounted(async () => {
 .action-group {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 8px;
+}
+
+.action-group :deep(.el-button.is-link) {
+  padding-inline: 0;
+  border-inline-width: 0;
 }
 
 .action-group :deep(.el-button + .el-button) {

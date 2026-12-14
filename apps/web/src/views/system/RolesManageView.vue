@@ -816,7 +816,7 @@ onMounted(async () => {
                     <th style="width: 140px">账号</th>
                     <th style="width: 90px">状态</th>
                     <th>所拥有的全部角色</th>
-                    <th style="width: 170px; text-align: right">操作</th>
+                    <th style="width: 170px">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -861,20 +861,22 @@ onMounted(async () => {
                         </span>
                       </div>
                     </td>
-                    <td class="pm-grid-cell text-right">
-                      <el-button link type="primary" size="small" :icon="View" @click="openUserPermDrawer(m)">
-                        生效权限
-                      </el-button>
-                      <el-button
-                        v-if="canEditSelectedMembers"
-                        link
-                        type="danger"
-                        size="small"
-                        :disabled="selectedRole.isSuperAdmin && m.id === auth.user?.id"
-                        @click="handleRemoveMember(m)"
-                      >
-                        移出
-                      </el-button>
+                    <td class="pm-grid-cell">
+                      <div class="asset-action-group">
+                        <el-button link type="primary" size="small" :icon="View" @click="openUserPermDrawer(m)">
+                          生效权限
+                        </el-button>
+                        <el-button
+                          v-if="canEditSelectedMembers"
+                          link
+                          type="danger"
+                          size="small"
+                          :disabled="selectedRole.isSuperAdmin && m.id === auth.user?.id"
+                          @click="handleRemoveMember(m)"
+                        >
+                          移出
+                        </el-button>
+                      </div>
                     </td>
                   </tr>
                 </tbody>

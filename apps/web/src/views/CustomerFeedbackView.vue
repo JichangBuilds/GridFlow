@@ -2286,7 +2286,7 @@ async function handleImportedOrPasted() {
                     <th>状态</th>
                     <th>研发联动</th>
                     <th>答复 / 备注</th>
-                    <th class="text-right">操作</th>
+                    <th>操作</th>
                   </tr>
                 </thead>
 
@@ -4772,14 +4772,14 @@ async function handleImportedOrPasted() {
 
 /* Always-Visible Calm Compact Row Operations */
 .cell-ops {
-  text-align: right;
+  text-align: left;
   white-space: nowrap;
 }
 
 .row-ops {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 4px;
 }
 

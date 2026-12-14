@@ -949,7 +949,7 @@ defineExpose({
     <div v-else ref="gridScrollRef" class="grid-scroll" @scroll="closePicker">
       <table
         class="pm-grid-table"
-        :style="{ minWidth: showSprintColumn ? '1428px' : '1286px' }"
+        :style="{ minWidth: showSprintColumn ? '1434px' : '1292px' }"
       >
         <colgroup>
           <col style="width: 36px" />
@@ -963,7 +963,7 @@ defineExpose({
           <col v-if="showSprintColumn" style="width: 142px" />
           <col style="width: 108px" />
           <col style="width: 150px" />
-          <col style="width: 66px" />
+          <col style="width: 72px" />
         </colgroup>
 
         <thead>
@@ -1002,7 +1002,7 @@ defineExpose({
             <th v-if="showSprintColumn">所属迭代</th>
             <th>完成状态</th>
             <th>备注</th>
-            <th class="text-center">操作</th>
+            <th>操作</th>
           </tr>
         </thead>
 
@@ -1438,7 +1438,7 @@ defineExpose({
               </td>
 
               <!-- Actions -->
-              <td class="pm-grid-cell text-center">
+              <td class="pm-grid-cell">
                 <div class="row-actions">
                   <button
                     type="button"

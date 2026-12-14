@@ -678,7 +678,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="268" align="right" fixed="right">
+          <el-table-column label="操作" width="268" fixed="right">
             <template #default="{ row }">
               <div class="action-group">
                 <el-tooltip
@@ -1224,8 +1224,13 @@ onMounted(() => {
 .action-group {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 10px;
+}
+
+.action-group :deep(.el-button.is-link) {
+  padding-inline: 0;
+  border-inline-width: 0;
 }
 
 .action-group :deep(.el-button + .el-button) {
