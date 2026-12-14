@@ -30,6 +30,7 @@ import {
   type WorkItemType
 } from '@proj-manager/shared'
 import { storageApi, workItemApi, type CreateWorkItemPayload } from '@/api'
+import { useDragSelect } from '@/composables/useDragSelect'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import WorkItemDraftRow, { type DraftModel } from './WorkItemDraftRow.vue'
@@ -140,40 +141,22 @@ watch(
   }
 )
 
+const dragSelect = useDragSelect<number>({
+  selectedIds,
+  getOrderedIds: () =>
+    displayRows.value
+      .filter((r): r is Extract<RenderRow, { kind: 'item' }> => r.kind === 'item' && canEditItem(r.item))
+      .map((r) => r.item.id),
+  canSelect: (id) => {
+    const item = props.items.find((i) => i.id === id)
+    return item ? canEditItem(item) : false
+  }
+})
+
 function toggleSelectAll() {
   if (props.readonly || editableItems.value.length === 0) return
-  lastToggledId.value = null
+  dragSelect.resetAnchor()
   selectedIds.value = allSelected.value ? [] : editableItems.value.map((i) => i.id)
-}
-
-const lastToggledId = ref<number | null>(null)
-
-function toggleSelectRow(item: WorkItemDTO, event?: Event) {
-  if (!canEditItem(item)) return
-  const mouseEvt = event as MouseEvent | undefined
-  const isShift = Boolean(mouseEvt?.shiftKey)
-
-  if (isShift && lastToggledId.value !== null && lastToggledId.value !== item.id) {
-    const visibleEditableIds = displayRows.value
-      .filter((r): r is Extract<RenderRow, { kind: 'item' }> => r.kind === 'item' && canEditItem(r.item))
-      .map((r) => r.item.id)
-    const startIdx = visibleEditableIds.indexOf(lastToggledId.value)
-    const endIdx = visibleEditableIds.indexOf(item.id)
-    if (startIdx >= 0 && endIdx >= 0) {
-      const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx]
-      const rangeIds = visibleEditableIds.slice(lo, hi + 1)
-      const next = new Set(selectedIds.value)
-      for (const id of rangeIds) next.add(id)
-      selectedIds.value = Array.from(next)
-      lastToggledId.value = item.id
-      return
-    }
-  }
-
-  const idx = selectedIds.value.indexOf(item.id)
-  if (idx >= 0) selectedIds.value.splice(idx, 1)
-  else selectedIds.value.push(item.id)
-  lastToggledId.value = item.id
 }
 
 // Collapsible groups
@@ -1116,14 +1099,20 @@ defineExpose({
             <tr
               v-else
               :data-item-id="row.item.id"
+              :data-drag-select-id="canEditItem(row.item) ? row.item.id : undefined"
               class="pm-grid-row"
               :class="{
                 'is-selected': selectedSet.has(row.item.id),
                 'is-just-created': highlightedRowId === row.item.id,
                 'is-readonly-row': !canEditItem(row.item)
               }"
+              @mouseenter="dragSelect.onRowMouseEnter(row.item.id)"
             >
-              <td class="pm-grid-cell text-center">
+              <td
+                class="pm-grid-cell text-center"
+                :class="{ 'is-drag-select-cell': canEditItem(row.item) }"
+                @mousedown.stop="dragSelect.onRowMouseDown(row.item.id, $event)"
+              >
                 <input
                   type="checkbox"
                   class="pm-checkbox"
@@ -1132,9 +1121,10 @@ defineExpose({
                   :title="
                     !canEditItem(row.item)
                       ? '仅可勾选自己负责或创建的需求进行批量操作'
-                      : '勾选（支持按住 Shift 连续区间多选）'
+                      : '点击勾选，按住上下拖动可连选（也支持 Shift 区间多选）'
                   "
-                  @click.stop="toggleSelectRow(row.item, $event)"
+                  @click.stop.prevent
+                  @keydown.space.prevent="dragSelect.toggleSingle(row.item.id)"
                 />
               </td>
 
@@ -1638,6 +1628,11 @@ defineExpose({
   height: 15px;
   accent-color: var(--brand-primary);
   cursor: pointer;
+}
+
+.is-drag-select-cell {
+  cursor: pointer;
+  user-select: none;
 }
 
 .pm-checkbox:disabled {

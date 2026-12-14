@@ -96,6 +96,13 @@ body,
   outline-offset: 1px;
 }
 
+/* Global lock to prevent stray text selection while drag-selecting checkboxes */
+body.pm-drag-selecting,
+body.pm-drag-selecting * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
 /* Smooth compact scrollbars */
 ::-webkit-scrollbar {
   width: 7px;

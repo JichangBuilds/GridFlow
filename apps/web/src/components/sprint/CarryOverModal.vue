@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { nextTick, reactive, ref, watch } from 'vue'
-import { ElMessage, type TableInstance } from 'element-plus'
+import { computed, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getStatusMeta, type SprintDTO, type WorkItemDTO } from '@proj-manager/shared'
 import { sprintApi } from '@/api'
+import { useDragSelect } from '@/composables/useDragSelect'
 
 const props = defineProps<{
   modelValue: boolean
@@ -17,11 +18,27 @@ const emit = defineEmits<{
 
 const loading = ref(false)
 const submitting = ref(false)
-const tableRef = ref<TableInstance | null>(null)
 const sourceSprint = ref<SprintDTO | null>(null)
 const unfinishedItems = ref<WorkItemDTO[]>([])
 const candidateSprints = ref<SprintDTO[]>([])
 const selectedIds = ref<number[]>([])
+const selectedSet = computed(() => new Set(selectedIds.value))
+const allSelected = computed(
+  () =>
+    unfinishedItems.value.length > 0 &&
+    unfinishedItems.value.every((i) => selectedSet.value.has(i.id))
+)
+const isIndeterminate = computed(() => selectedIds.value.length > 0 && !allSelected.value)
+
+const dragSelect = useDragSelect<number>({
+  selectedIds,
+  getOrderedIds: () => unfinishedItems.value.map((i) => i.id)
+})
+
+function toggleSelectAll() {
+  dragSelect.resetAnchor()
+  selectedIds.value = allSelected.value ? [] : unfinishedItems.value.map((i) => i.id)
+}
 
 const targetMode = ref<'existing' | 'new'>('new')
 const targetSprintId = ref<number | undefined>(undefined)
@@ -60,10 +77,7 @@ async function loadPreview(sid: number) {
       targetMode.value = 'new'
       targetSprintId.value = undefined
     }
-    await nextTick()
-    if (seq === previewSeq) {
-      tableRef.value?.toggleAllSelection()
-    }
+    dragSelect.resetAnchor()
   } finally {
     if (seq === previewSeq) loading.value = false
   }
@@ -76,10 +90,6 @@ watch(
     await loadPreview(sid)
   }
 )
-
-function handleSelectionChange(rows: WorkItemDTO[]) {
-  selectedIds.value = rows.map((r) => r.id)
-}
 
 async function handleExecute() {
   if (!props.sprintId || loading.value || submitting.value || sourceSprint.value?.id !== props.sprintId) return
@@ -166,17 +176,43 @@ async function handleExecute() {
 
       <div v-if="unfinishedItems.length > 0">
         <div class="text-xs font-semibold text-slate-600 mb-1.5">
-          勾选需要顺延到下一迭代的需求（已选 {{ selectedIds.length }} 条）
+          勾选需要顺延到下一迭代的需求（已选 {{ selectedIds.length }} 条，支持按住勾选框上下拖动连选）
         </div>
-        <div class="border border-slate-200 rounded-lg overflow-hidden">
+        <div data-drag-select-root class="border border-slate-200 rounded-lg overflow-hidden">
           <el-table
-            ref="tableRef"
             :data="unfinishedItems"
             size="small"
             max-height="240"
-            @selection-change="handleSelectionChange"
+            @cell-mouse-enter="(row: WorkItemDTO) => dragSelect.onRowMouseEnter(row.id)"
           >
-            <el-table-column type="selection" width="42" :selectable="() => true" />
+            <el-table-column width="42" align="center">
+              <template #header>
+                <input
+                  type="checkbox"
+                  class="carry-checkbox"
+                  :checked="allSelected"
+                  :indeterminate="isIndeterminate"
+                  title="全选未完成需求"
+                  @change="toggleSelectAll"
+                />
+              </template>
+              <template #default="{ row }">
+                <div
+                  class="carry-check-hit"
+                  :data-drag-select-id="row.id"
+                  @mousedown.stop="dragSelect.onRowMouseDown(row.id, $event)"
+                >
+                  <input
+                    type="checkbox"
+                    class="carry-checkbox"
+                    :checked="selectedSet.has(row.id)"
+                    title="点击勾选，按住上下拖动可连选（也支持 Shift 区间多选）"
+                    @click.stop.prevent
+                    @keydown.space.prevent="dragSelect.toggleSingle(row.id)"
+                  />
+                </div>
+              </template>
+            </el-table-column>
             <el-table-column label="项目" width="105">
               <template #default="{ row }">{{ row.project?.name }}</template>
             </el-table-column>
@@ -272,3 +308,22 @@ async function handleExecute() {
     </template>
   </el-dialog>
 </template>
+
+<style scoped>
+.carry-check-hit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 28px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.carry-checkbox {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
+}
+</style>

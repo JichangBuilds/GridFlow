@@ -55,6 +55,7 @@ import {
 } from '@proj-manager/shared'
 import { storageApi, workItemApi } from '@/api'
 import { feedbackApi, type UpdateFeedbackItemPayload } from '@/api/feedback'
+import { useDragSelect } from '@/composables/useDragSelect'
 import { useAuthStore } from '@/stores/auth'
 import { useFeedbackStore } from '@/stores/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -212,6 +213,9 @@ const selectedIds = ref<number[]>([])
 const selectedSet = computed(() => new Set(selectedIds.value))
 const allSelected = computed(
   () => items.value.length > 0 && items.value.every((i) => selectedSet.value.has(i.id))
+)
+const isIndeterminate = computed(
+  () => selectedIds.value.length > 0 && !allSelected.value
 )
 
 // On-demand inline quick-add bar (Single Board Mode)
@@ -1002,15 +1006,15 @@ function hasRowMoreMenu(item: CustomerFeedbackItemDTO): boolean {
   )
 }
 
-// Selection & Bulk Actions
-function toggleSelectAll() {
-  selectedIds.value = allSelected.value ? [] : items.value.map((i) => i.id)
-}
+// Selection & Bulk Actions (supports click-drag up/down & Shift range select)
+const dragSelect = useDragSelect<number>({
+  selectedIds,
+  getOrderedIds: () => items.value.map((i) => i.id)
+})
 
-function toggleSelectRow(id: number) {
-  const idx = selectedIds.value.indexOf(id)
-  if (idx >= 0) selectedIds.value.splice(idx, 1)
-  else selectedIds.value.push(id)
+function toggleSelectAll() {
+  dragSelect.resetAnchor()
+  selectedIds.value = allSelected.value ? [] : items.value.map((i) => i.id)
 }
 
 async function batchSetStatus(status: FeedbackStatus) {
@@ -1960,6 +1964,8 @@ async function handleImportedOrPasted() {
                         type="checkbox"
                         class="row-checkbox"
                         :checked="allSelected"
+                        :indeterminate="isIndeterminate"
+                        title="全选当前页反馈"
                         @change="toggleSelectAll"
                       />
                     </th>
@@ -2030,6 +2036,7 @@ async function handleImportedOrPasted() {
                   <tr
                     v-for="item in items"
                     :key="item.id"
+                    :data-drag-select-id="canBatchOperate ? item.id : undefined"
                     class="fb-row"
                     :class="{
                       'is-selected': selectedSet.has(item.id),
@@ -2039,14 +2046,21 @@ async function handleImportedOrPasted() {
                       'is-p1': item.priority === 'P1',
                       'is-muted': item.status === 'REJECTED' || item.status === 'DEFERRED'
                     }"
+                    @mouseenter="canBatchOperate && dragSelect.onRowMouseEnter(item.id)"
                   >
-                    <!-- 1. Selection Checkbox -->
-                    <td v-if="canBatchOperate" class="fb-cell cell-check">
+                    <!-- 1. Selection Checkbox (Click & drag up/down to multi-select) -->
+                    <td
+                      v-if="canBatchOperate"
+                      class="fb-cell cell-check"
+                      @mousedown.stop="dragSelect.onRowMouseDown(item.id, $event)"
+                    >
                       <input
                         type="checkbox"
                         class="row-checkbox"
                         :checked="selectedSet.has(item.id)"
-                        @change="toggleSelectRow(item.id)"
+                        title="点击勾选，按住上下拖动可连选（也支持 Shift 区间多选）"
+                        @click.stop.prevent
+                        @keydown.space.prevent="dragSelect.toggleSingle(item.id)"
                       />
                     </td>
 
@@ -3602,6 +3616,8 @@ async function handleImportedOrPasted() {
 .cell-check {
   text-align: center;
   padding-top: 13px;
+  cursor: pointer;
+  user-select: none;
 }
 .fb-table.is-compact .cell-check {
   padding-top: 9px;
