@@ -40,6 +40,10 @@ function toggleSelectAll() {
   selectedIds.value = allSelected.value ? [] : unfinishedItems.value.map((i) => i.id)
 }
 
+function rowClassName({ row }: { row: WorkItemDTO }) {
+  return selectedSet.value.has(row.id) ? 'is-selected' : ''
+}
+
 const targetMode = ref<'existing' | 'new'>('new')
 const targetSprintId = ref<number | undefined>(undefined)
 const activateTarget = ref(true)
@@ -187,7 +191,7 @@ async function handleExecute() {
             :data="unfinishedItems"
             size="small"
             max-height="240"
-            @cell-mouse-enter="(row: WorkItemDTO) => dragSelect.onRowMouseEnter(row.id)"
+            :row-class-name="rowClassName"
           >
             <el-table-column width="42" align="center">
               <template #header>
@@ -329,5 +333,9 @@ async function handleExecute() {
   height: 14px;
   accent-color: var(--brand-primary);
   cursor: pointer;
+}
+
+:deep(.el-table__body tr.is-selected > td.el-table__cell) {
+  background-color: var(--surface-selected) !important;
 }
 </style>

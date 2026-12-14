@@ -9,13 +9,23 @@ export interface UseDragSelectOptions<T extends string | number = number> {
   canSelect?: (id: T) => boolean
   /** 可选：当选区更新后回调 */
   onChange?: (nextIds: T[]) => void
-  /** 可选：在数据行非勾选框区域长按触发连选的延迟（默认 220ms） */
+  /** 可选：在数据行非勾选框区域长按触发连选的延迟（默认 180ms） */
   longPressDelayMs?: number
 }
 
+interface RowMetric<T> {
+  idx: number
+  id: T
+  rowEl: HTMLElement
+  checkboxEl: HTMLInputElement | null
+  top: number
+  bottom: number
+}
+
 const EDGE_ZONE_PX = 36
-const DEFAULT_LONG_PRESS_MS = 220
+const DEFAULT_LONG_PRESS_MS = 180
 const LONG_PRESS_MOVE_TOLERANCE_PX = 6
+const CHECKBOX_DRAG_THRESHOLD_PX = 3
 
 const INTERACTIVE_SELECTOR = [
   'input',
@@ -69,6 +79,10 @@ function findScopeRoot(el: HTMLElement | null): HTMLElement | null {
   )
 }
 
+function resolveRowHighlightEl(el: HTMLElement): HTMLElement {
+  return el.closest('tr') ?? el.closest<HTMLElement>('[data-drag-select-id]') ?? el
+}
+
 function swallowNextClick() {
   const handler = (e: MouseEvent) => {
     e.preventDefault()
@@ -83,10 +97,11 @@ function swallowNextClick() {
 }
 
 /**
- * 通用鼠标按住上下滑动连选 composable：
- * - 勾选框列：按下即刻（0ms）触发，支持上下滑连选/反选与 Shift 区间多选
- * - 数据行任意非按钮区域：支持「长按 (~220ms) 触发连选」以及「按下直接垂直跨行滑动连选」
- *   （短按仍正常触发行内编辑，同行水平拖选仍可正常复制文本）
+ * 零回流 120fps 批量滑动连选引擎：
+ * - 拖动开始时一次性采样各行纵坐标，拖动过程中纯内存二分查找（零 getBoundingClientRect / elementFromPoint）
+ * - 拖动过程中直接按增量（仅变更的 1~2 行）更新 DOM 选中态，松手后一次性同步 Vue 响应式数组
+ * - 启用单节点透明遮罩阻断底层 hover / tooltip 重排风暴，并彻底避免 `body *` 全局样式失效
+ * - 同时支持：勾选框 0ms 即滑连选、任意数据行长按 (180ms) 或垂直跨行滑选、Shift 区间多选、边缘自动滚动
  */
 export function useDragSelect<T extends string | number = number>(
   options: UseDragSelectOptions<T>
@@ -98,35 +113,47 @@ export function useDragSelect<T extends string | number = number>(
 
   // Active drag state
   let dragOrderedIds: T[] = []
-  let dragIdByString = new Map<string, T>()
   let dragAnchorIdx = -1
-  let dragTargetChecked: boolean | null = true // null => adaptive (when long-pressing an already-checked row body)
+  let dragTargetChecked: boolean | null = true
   let dragBaseSet = new Set<T>()
   let dragScopeRoot: HTMLElement | null = null
   let dragScrollContainer: HTMLElement | null = null
+  let cachedContainerTop = 0
+  let cachedContainerBottom = 0
   let dragHeaderOffset = 0
-  let lastClientX = 0
-  let lastClientY = 0
+  let rowMetrics: RowMetric<T>[] = []
+  let metricByIdx = new Map<number, RowMetric<T>>()
+  let metricsMeasured = false
+
+  let paintedLo = -1
+  let paintedHi = -1
+  let liveSelectedCount = 0
   let lastAppliedIdx = -1
   let startedFromRowBody = false
   let dragCrossedRow = false
-  let rafId: number | null = null
-  let appliedBodyClass = false
-  let appliedCursorClass = false
-  let dragStartClientX = 0
-  let dragStartClientY = 0
+  let dragStartX = 0
+  let dragStartY = 0
+  let lastClientX = 0
+  let lastClientY = 0
+  let moveRafId: number | null = null
+  let autoScrollRafId: number | null = null
+  let anchorSingleMetric: RowMetric<T> | null = null
 
-  // Pending row-body press state (waiting for 220ms long-press OR cross-row vertical drag)
+  // Single-node shield & GPU-positioned live count pill
+  let shieldEl: HTMLDivElement | null = null
+  let badgeEl: HTMLSpanElement | null = null
+
+  // Pending row-body press state (0 DOM queries during mousemove!)
   let pendingRowPress: {
     id: T
     orderedIds: T[]
-    idByString: Map<string, T>
     anchorIdx: number
     startX: number
     startY: number
+    anchorTop: number
+    anchorBottom: number
     scopeRoot: HTMLElement | null
     scrollContainer: HTMLElement | null
-    headerOffset: number
     timerId: number | null
   } | null = null
 
@@ -136,23 +163,141 @@ export function useDragSelect<T extends string | number = number>(
     options.onChange?.(nextArr)
   }
 
-  function enableCursorFeedback() {
-    if (!appliedCursorClass) {
-      document.body.classList.add('pm-drag-selecting-active')
-      appliedCursorClass = true
+  function updateBadgePositionAndText(x: number, y: number) {
+    if (!badgeEl) return
+    badgeEl.style.transform = `translate3d(${Math.round(x + 16)}px, ${Math.round(y - 14)}px, 0)`
+    const actionText = dragTargetChecked === false ? '取消勾选' : '已选'
+    badgeEl.textContent =
+      dragTargetChecked === false
+        ? `${actionText} · 剩 ${liveSelectedCount} 项`
+        : `${actionText} ${liveSelectedCount} 项`
+  }
+
+  function mountDragShield(x: number, y: number) {
+    if (shieldEl) return
+    const shield = document.createElement('div')
+    shield.className = 'pm-drag-shield'
+    const badge = document.createElement('span')
+    badge.className = 'pm-drag-badge'
+    shield.appendChild(badge)
+    document.body.appendChild(shield)
+    shieldEl = shield
+    badgeEl = badge
+    updateBadgePositionAndText(x, y)
+  }
+
+  function unmountDragShield() {
+    if (shieldEl) {
+      shieldEl.remove()
+      shieldEl = null
+      badgeEl = null
     }
   }
 
-  function applyRangeToIndex(targetIdx: number) {
+  function measureRowMetricsOnce() {
+    if (metricsMeasured) return
+    metricsMeasured = true
+    rowMetrics = []
+    metricByIdx.clear()
+
+    if (!dragScopeRoot) return
+
+    let refTop = 0
+    if (dragScrollContainer) {
+      const cRect = dragScrollContainer.getBoundingClientRect()
+      cachedContainerTop = cRect.top
+      cachedContainerBottom = cRect.bottom
+      refTop = cRect.top - dragScrollContainer.scrollTop
+      const thead = dragScrollContainer.querySelector('thead')
+      dragHeaderOffset = thead ? thead.getBoundingClientRect().height : 0
+    } else {
+      cachedContainerTop = 0
+      cachedContainerBottom = window.innerHeight
+      dragHeaderOffset = 0
+    }
+
+    const idxByString = new Map<string, number>()
+    for (let i = 0; i < dragOrderedIds.length; i++) {
+      idxByString.set(String(dragOrderedIds[i]), i)
+    }
+
+    const nodes = dragScopeRoot.querySelectorAll<HTMLElement>('[data-drag-select-id]')
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]
+      const rawId = node.dataset.dragSelectId
+      if (rawId === undefined) continue
+      const idx = idxByString.get(rawId)
+      if (idx === undefined) continue
+      const rowEl = resolveRowHighlightEl(node)
+      const rect = rowEl.getBoundingClientRect()
+      if (rect.height <= 0) continue
+      const metric: RowMetric<T> = {
+        idx,
+        id: dragOrderedIds[idx],
+        rowEl,
+        checkboxEl: rowEl.querySelector<HTMLInputElement>('input[type="checkbox"]'),
+        top: rect.top - refTop,
+        bottom: rect.bottom - refTop
+      }
+      rowMetrics.push(metric)
+      metricByIdx.set(idx, metric)
+    }
+
+    rowMetrics.sort((a, b) => a.top - b.top)
+  }
+
+  function findRowIdxByClientY(clientY: number): number {
+    const n = rowMetrics.length
+    if (n === 0) return -1
+
+    const contentY = dragScrollContainer
+      ? clientY - cachedContainerTop + dragScrollContainer.scrollTop
+      : clientY
+
+    if (contentY <= rowMetrics[0].bottom) return rowMetrics[0].idx
+    if (contentY >= rowMetrics[n - 1].top) return rowMetrics[n - 1].idx
+
+    let lo = 0
+    let hi = n - 1
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      const m = rowMetrics[mid]
+      if (contentY < m.top) {
+        hi = mid - 1
+      } else if (contentY > m.bottom) {
+        lo = mid + 1
+      } else {
+        return m.idx
+      }
+    }
+
+    // Pointer fell in a gap (e.g., group header row between rowMetrics[hi] and rowMetrics[lo])
+    const upper = rowMetrics[Math.max(0, hi)]
+    const lower = rowMetrics[Math.min(n - 1, lo)]
+    if (!upper) return lower.idx
+    if (!lower) return upper.idx
+    return Math.abs(contentY - upper.bottom) <= Math.abs(lower.top - contentY)
+      ? upper.idx
+      : lower.idx
+  }
+
+  function paintSingleRowEl(idx: number, checked: boolean) {
+    const metric = metricByIdx.get(idx) ?? (idx === dragAnchorIdx ? anchorSingleMetric : null)
+    if (!metric) return
+    metric.rowEl.classList.toggle('is-selected', checked)
+    if (metric.checkboxEl) {
+      metric.checkboxEl.checked = checked
+    }
+  }
+
+  function applyRangeVisual(targetIdx: number) {
     if (dragAnchorIdx < 0 || targetIdx < 0 || targetIdx >= dragOrderedIds.length) return
 
     if (targetIdx !== dragAnchorIdx) {
       dragCrossedRow = true
-      enableCursorFeedback()
     }
 
-    // Adaptive target resolution when starting from an already-checked row body:
-    // sweeping into an unchecked neighbor extends selection (true); sweeping into a checked neighbor deselects (false).
+    // Adaptive mode when starting from an already-checked row body
     if (dragTargetChecked === null) {
       if (targetIdx === dragAnchorIdx) return
       const targetId = dragOrderedIds[targetIdx]
@@ -162,94 +307,99 @@ export function useDragSelect<T extends string | number = number>(
     if (targetIdx === lastAppliedIdx) return
     lastAppliedIdx = targetIdx
 
-    const [lo, hi] = dragAnchorIdx <= targetIdx ? [dragAnchorIdx, targetIdx] : [targetIdx, dragAnchorIdx]
-    const next = new Set<T>(dragBaseSet)
-    for (let i = lo; i <= hi; i++) {
-      const id = dragOrderedIds[i]
-      if (dragTargetChecked) next.add(id)
-      else next.delete(id)
+    const nextLo = dragAnchorIdx <= targetIdx ? dragAnchorIdx : targetIdx
+    const nextHi = dragAnchorIdx <= targetIdx ? targetIdx : dragAnchorIdx
+
+    if (paintedLo < 0) {
+      for (let i = nextLo; i <= nextHi; i++) {
+        const id = dragOrderedIds[i]
+        const was = dragBaseSet.has(id)
+        if (was !== dragTargetChecked) {
+          liveSelectedCount += dragTargetChecked ? 1 : -1
+        }
+        paintSingleRowEl(i, dragTargetChecked)
+      }
+    } else {
+      // Restore rows that left the swept range
+      for (let i = paintedLo; i <= paintedHi; i++) {
+        if (i >= nextLo && i <= nextHi) continue
+        const id = dragOrderedIds[i]
+        const baseChecked = dragBaseSet.has(id)
+        if (dragTargetChecked !== baseChecked) {
+          liveSelectedCount += baseChecked ? 1 : -1
+        }
+        paintSingleRowEl(i, baseChecked)
+      }
+      // Paint rows that entered the swept range
+      for (let i = nextLo; i <= nextHi; i++) {
+        if (i >= paintedLo && i <= paintedHi) continue
+        const id = dragOrderedIds[i]
+        const baseChecked = dragBaseSet.has(id)
+        if (baseChecked !== dragTargetChecked) {
+          liveSelectedCount += dragTargetChecked ? 1 : -1
+        }
+        paintSingleRowEl(i, dragTargetChecked)
+      }
     }
-    writeSelection(next)
+
+    paintedLo = nextLo
+    paintedHi = nextHi
+    updateBadgePositionAndText(lastClientX, lastClientY)
   }
 
-  function resolveRowIdAtPoint(
-    clientX: number,
-    clientY: number,
-    scopeRoot: HTMLElement | null,
-    scrollContainer: HTMLElement | null,
-    headerOffset: number,
-    idByString: Map<string, T>
-  ): T | undefined {
-    const boundsEl = scrollContainer ?? scopeRoot
-    let sampleX = clientX
-    let sampleY = clientY
-
-    if (boundsEl) {
-      const rect = boundsEl.getBoundingClientRect()
-      const minX = rect.left + 8
-      const maxX = rect.right - 8
-      const minY = rect.top + headerOffset + 4
-      const maxY = rect.bottom - 4
-      if (minX <= maxX) sampleX = Math.max(minX, Math.min(maxX, clientX))
-      if (minY <= maxY) sampleY = Math.max(minY, Math.min(maxY, clientY))
-    }
-
-    const hit = document.elementFromPoint(sampleX, sampleY)
-    const rowEl =
-      hit?.closest<HTMLElement>('[data-drag-select-id]') ??
-      hit?.closest('tr')?.querySelector<HTMLElement>('[data-drag-select-id]') ??
-      null
-    if (!rowEl) return undefined
-    if (scopeRoot && !scopeRoot.contains(rowEl)) return undefined
-    const rawId = rowEl.dataset.dragSelectId
-    if (rawId === undefined) return undefined
-    return idByString.get(rawId)
-  }
-
-  function hitTestAndApply(clientX: number, clientY: number) {
+  function processPointerFrame() {
+    moveRafId = null
     if (!isDragging.value) return
-    const resolvedId = resolveRowIdAtPoint(
-      clientX,
-      clientY,
-      dragScopeRoot,
-      dragScrollContainer,
-      dragHeaderOffset,
-      dragIdByString
-    )
-    if (resolvedId === undefined) return
-    const idx = dragOrderedIds.indexOf(resolvedId)
+
+    if (!shieldEl) {
+      const movedEnough =
+        Math.abs(lastClientX - dragStartX) >= CHECKBOX_DRAG_THRESHOLD_PX ||
+        Math.abs(lastClientY - dragStartY) >= CHECKBOX_DRAG_THRESHOLD_PX
+      if (!movedEnough) return
+      measureRowMetricsOnce()
+      mountDragShield(lastClientX, lastClientY)
+      if (dragScrollContainer && autoScrollRafId === null) {
+        autoScrollRafId = window.requestAnimationFrame(autoScrollTick)
+      }
+    } else {
+      updateBadgePositionAndText(lastClientX, lastClientY)
+    }
+
+    const idx = findRowIdxByClientY(lastClientY)
     if (idx >= 0) {
-      applyRangeToIndex(idx)
+      applyRangeVisual(idx)
     }
   }
 
   function autoScrollTick() {
-    if (!isDragging.value || !dragScrollContainer) {
-      rafId = null
+    if (!isDragging.value || !dragScrollContainer || !shieldEl) {
+      autoScrollRafId = null
       return
     }
-    const rect = dragScrollContainer.getBoundingClientRect()
-    const topEdge = rect.top + dragHeaderOffset + EDGE_ZONE_PX
-    const bottomEdge = rect.bottom - EDGE_ZONE_PX
+    const topEdge = cachedContainerTop + dragHeaderOffset + EDGE_ZONE_PX
+    const bottomEdge = cachedContainerBottom - EDGE_ZONE_PX
     let delta = 0
 
     if (lastClientY > bottomEdge) {
       const over = Math.min(EDGE_ZONE_PX * 2, lastClientY - bottomEdge)
-      delta = Math.max(4, Math.round((over / EDGE_ZONE_PX) * 10))
+      delta = Math.max(4, Math.round((over / EDGE_ZONE_PX) * 12))
     } else if (lastClientY < topEdge) {
       const over = Math.min(EDGE_ZONE_PX * 2, topEdge - lastClientY)
-      delta = -Math.max(4, Math.round((over / EDGE_ZONE_PX) * 10))
+      delta = -Math.max(4, Math.round((over / EDGE_ZONE_PX) * 12))
     }
 
     if (delta !== 0) {
       const prevTop = dragScrollContainer.scrollTop
       dragScrollContainer.scrollTop = prevTop + delta
       if (dragScrollContainer.scrollTop !== prevTop) {
-        hitTestAndApply(lastClientX, lastClientY)
+        const idx = findRowIdxByClientY(lastClientY)
+        if (idx >= 0) {
+          applyRangeVisual(idx)
+        }
       }
     }
 
-    rafId = window.requestAnimationFrame(autoScrollTick)
+    autoScrollRafId = window.requestAnimationFrame(autoScrollTick)
   }
 
   function onWindowMouseMove(event: MouseEvent) {
@@ -260,14 +410,9 @@ export function useDragSelect<T extends string | number = number>(
     }
     lastClientX = event.clientX
     lastClientY = event.clientY
-    if (
-      !appliedCursorClass &&
-      (Math.abs(event.clientX - dragStartClientX) >= 4 ||
-        Math.abs(event.clientY - dragStartClientY) >= 4)
-    ) {
-      enableCursorFeedback()
+    if (moveRafId === null) {
+      moveRafId = window.requestAnimationFrame(processPointerFrame)
     }
-    hitTestAndApply(event.clientX, event.clientY)
   }
 
   function clearPendingRowPress() {
@@ -283,86 +428,100 @@ export function useDragSelect<T extends string | number = number>(
 
   function activateDrag(params: {
     orderedIds: T[]
-    idByString: Map<string, T>
     anchorIdx: number
     anchorId: T
+    anchorRowEl: HTMLElement | null
     targetChecked: boolean | null
     scopeRoot: HTMLElement | null
     scrollContainer: HTMLElement | null
-    headerOffset: number
     clientX: number
     clientY: number
     fromRowBody: boolean
-    showCursorImmediately: boolean
-    initialHoverIdx?: number
+    mountShieldImmediately: boolean
+    initialClientY?: number
   }) {
     dragOrderedIds = params.orderedIds
-    dragIdByString = params.idByString
     dragAnchorIdx = params.anchorIdx
     dragTargetChecked = params.targetChecked
     dragBaseSet = new Set<T>(options.selectedIds.value)
+    liveSelectedCount = dragBaseSet.size
     dragScopeRoot = params.scopeRoot
     dragScrollContainer = params.scrollContainer
-    dragHeaderOffset = params.headerOffset
-    dragStartClientX = params.clientX
-    dragStartClientY = params.clientY
-    lastClientX = params.clientX
-    lastClientY = params.clientY
+    metricsMeasured = false
+    rowMetrics = []
+    metricByIdx.clear()
+    paintedLo = -1
+    paintedHi = -1
     lastAppliedIdx = -1
     startedFromRowBody = params.fromRowBody
     dragCrossedRow = false
+    dragStartX = params.clientX
+    dragStartY = params.clientY
+    lastClientX = params.clientX
+    lastClientY = params.clientY
     lastAnchorId.value = params.anchorId
+
+    anchorSingleMetric = params.anchorRowEl
+      ? {
+          idx: params.anchorIdx,
+          id: params.anchorId,
+          rowEl: params.anchorRowEl,
+          checkboxEl: params.anchorRowEl.querySelector<HTMLInputElement>('input[type="checkbox"]'),
+          top: 0,
+          bottom: 0
+        }
+      : null
 
     if (params.fromRowBody) {
       window.getSelection()?.removeAllRanges()
     }
 
     isDragging.value = true
-    document.body.classList.add('pm-drag-selecting')
-    appliedBodyClass = true
-    if (params.showCursorImmediately) {
-      enableCursorFeedback()
-    }
 
-    if (params.initialHoverIdx !== undefined) {
-      applyRangeToIndex(params.initialHoverIdx)
+    if (params.mountShieldImmediately) {
+      measureRowMetricsOnce()
+      if (params.initialClientY !== undefined) {
+        const hoverIdx = findRowIdxByClientY(params.initialClientY)
+        applyRangeVisual(hoverIdx >= 0 ? hoverIdx : params.anchorIdx)
+      } else if (params.targetChecked !== null) {
+        applyRangeVisual(params.anchorIdx)
+      }
+      mountDragShield(params.clientX, params.clientY)
+      if (dragScrollContainer && autoScrollRafId === null) {
+        autoScrollRafId = window.requestAnimationFrame(autoScrollTick)
+      }
     } else if (params.targetChecked !== null) {
-      applyRangeToIndex(params.anchorIdx)
+      // Instant 0ms visual toggle on checkbox click without mounting shield or measuring all rows yet
+      applyRangeVisual(params.anchorIdx)
     }
 
-    window.addEventListener('mousemove', onWindowMouseMove)
+    window.addEventListener('mousemove', onWindowMouseMove, { passive: true })
     window.addEventListener('mouseup', stopDrag)
     window.addEventListener('blur', stopDrag)
-    if (dragScrollContainer) {
-      rafId = window.requestAnimationFrame(autoScrollTick)
-    }
   }
 
-  function promotePendingToDrag(clientX: number, clientY: number, initialHoverIdx?: number) {
+  function promotePendingToDrag(clientX: number, clientY: number, useCurrentY: boolean) {
     const p = pendingRowPress
     if (!p) return
     clearPendingRowPress()
 
     const currentSet = new Set<T>(options.selectedIds.value)
     const wasAnchorChecked = currentSet.has(p.id)
-    // If anchor is unchecked -> check immediately.
-    // If anchor is already checked -> adaptive mode: sweeping to unchecked neighbors extends selection!
     const targetChecked = wasAnchorChecked ? null : true
 
     activateDrag({
       orderedIds: p.orderedIds,
-      idByString: p.idByString,
       anchorIdx: p.anchorIdx,
       anchorId: p.id,
+      anchorRowEl: null,
       targetChecked,
       scopeRoot: p.scopeRoot,
       scrollContainer: p.scrollContainer,
-      headerOffset: p.headerOffset,
       clientX,
       clientY,
       fromRowBody: true,
-      showCursorImmediately: true,
-      initialHoverIdx
+      mountShieldImmediately: true,
+      initialClientY: useCurrentY ? clientY : undefined
     })
   }
 
@@ -379,27 +538,17 @@ export function useDragSelect<T extends string | number = number>(
     const absDx = Math.abs(dx)
     const absDy = Math.abs(dy)
 
-    // Cancel stationary long-press timer once pointer moves noticeably (preserves intra-row text highlight)
+    // Cancel stationary long-press timer when user starts dragging text horizontally within the same row
     if (p.timerId !== null && (absDx > LONG_PRESS_MOVE_TOLERANCE_PX || absDy > LONG_PRESS_MOVE_TOLERANCE_PX)) {
       window.clearTimeout(p.timerId)
       p.timerId = null
     }
 
-    // Immediate cross-row vertical drag detection (no need to pause 220ms when swiping across rows!)
-    if (absDy >= 8 && absDy >= absDx * 0.65) {
-      const hoveredId = resolveRowIdAtPoint(
-        event.clientX,
-        event.clientY,
-        p.scopeRoot,
-        p.scrollContainer,
-        p.headerOffset,
-        p.idByString
-      )
-      if (hoveredId !== undefined && hoveredId !== p.id) {
-        const hoverIdx = p.orderedIds.indexOf(hoveredId)
-        if (hoverIdx >= 0) {
-          promotePendingToDrag(event.clientX, event.clientY, hoverIdx)
-        }
+    // Pure arithmetic cross-row check (zero DOM reads!)
+    if (absDy >= 6 && absDy >= absDx * 0.65) {
+      const crossedRow = event.clientY < p.anchorTop || event.clientY > p.anchorBottom
+      if (crossedRow) {
+        promotePendingToDrag(event.clientX, event.clientY, true)
       }
     }
   }
@@ -407,46 +556,55 @@ export function useDragSelect<T extends string | number = number>(
   function stopDrag() {
     if (!isDragging.value) return
 
-    const wasRowBody = startedFromRowBody
-    const wasAdaptiveUnmoved = wasRowBody && dragTargetChecked === null && !dragCrossedRow && dragAnchorIdx >= 0
-    const anchorIdForToggle = wasAdaptiveUnmoved ? dragOrderedIds[dragAnchorIdx] : undefined
-
-    isDragging.value = false
-    if (rafId !== null) {
-      window.cancelAnimationFrame(rafId)
-      rafId = null
+    if (moveRafId !== null) {
+      window.cancelAnimationFrame(moveRafId)
+      moveRafId = null
     }
+    if (autoScrollRafId !== null) {
+      window.cancelAnimationFrame(autoScrollRafId)
+      autoScrollRafId = null
+    }
+
     window.removeEventListener('mousemove', onWindowMouseMove)
     window.removeEventListener('mouseup', stopDrag)
     window.removeEventListener('blur', stopDrag)
-    if (appliedBodyClass) {
-      document.body.classList.remove('pm-drag-selecting')
-      appliedBodyClass = false
-    }
-    if (appliedCursorClass) {
-      document.body.classList.remove('pm-drag-selecting-active')
-      appliedCursorClass = false
+    unmountDragShield()
+
+    const wasRowBody = startedFromRowBody
+    const finalSet = new Set<T>(dragBaseSet)
+
+    if (wasRowBody && dragTargetChecked === null && !dragCrossedRow && dragAnchorIdx >= 0) {
+      // Long-pressed an already-selected row without sweeping elsewhere -> deselect it
+      finalSet.delete(dragOrderedIds[dragAnchorIdx])
+    } else if (paintedLo >= 0 && paintedHi >= paintedLo && dragTargetChecked !== null) {
+      for (let i = paintedLo; i <= paintedHi; i++) {
+        const id = dragOrderedIds[i]
+        if (dragTargetChecked) finalSet.add(id)
+        else finalSet.delete(id)
+      }
     }
 
-    if (wasAdaptiveUnmoved && anchorIdForToggle !== undefined) {
-      // User long-pressed an already-selected row without sweeping elsewhere -> deselect it cleanly
-      const next = new Set<T>(dragBaseSet)
-      next.delete(anchorIdForToggle)
-      writeSelection(next)
-    }
+    isDragging.value = false
+    dragScopeRoot = null
+    dragScrollContainer = null
+    dragOrderedIds = []
+    rowMetrics = []
+    metricByIdx.clear()
+    metricsMeasured = false
+    anchorSingleMetric = null
+    paintedLo = -1
+    paintedHi = -1
+    lastAppliedIdx = -1
+    dragTargetChecked = true
+    startedFromRowBody = false
+    dragCrossedRow = false
+
+    // Single Vue reactive sync after drag completes (zero per-frame VNode churn!)
+    writeSelection(finalSet)
 
     if (wasRowBody) {
       swallowNextClick()
     }
-
-    dragScopeRoot = null
-    dragScrollContainer = null
-    dragOrderedIds = []
-    dragIdByString.clear()
-    dragTargetChecked = true
-    startedFromRowBody = false
-    dragCrossedRow = false
-    lastAppliedIdx = -1
   }
 
   /**
@@ -488,22 +646,20 @@ export function useDragSelect<T extends string | number = number>(
         : (event.currentTarget as HTMLElement | null)
     const scopeRoot = findScopeRoot(originEl)
     const scrollContainer = findScrollableAncestor(originEl)
-    const thead = scrollContainer?.querySelector('thead')
-    const headerOffset = thead ? thead.getBoundingClientRect().height : 0
+    const anchorRowEl = originEl ? resolveRowHighlightEl(originEl) : null
 
     activateDrag({
       orderedIds,
-      idByString: new Map(orderedIds.map((itemId) => [String(itemId), itemId])),
       anchorIdx: clickedIdx,
       anchorId: id,
+      anchorRowEl,
       targetChecked: !currentSet.has(id),
       scopeRoot,
       scrollContainer,
-      headerOffset,
       clientX: event.clientX,
       clientY: event.clientY,
       fromRowBody: false,
-      showCursorImmediately: false
+      mountShieldImmediately: false
     })
   }
 
@@ -511,8 +667,7 @@ export function useDragSelect<T extends string | number = number>(
    * 数据行主体 mousedown（无需点击勾选框）：
    * - 短按：不干扰行内编辑与正常点击
    * - 同行水平划选：不干扰复制文字
-   * - 长按 (~220ms) 或 按下直接上下跨行滑动：自动激活批量滑动连选
-   * - Shift + 点击非交互区域：同样支持区间多选
+   * - 长按 (~180ms) 或 按下直接上下跨行滑动：自动激活 120fps 批量滑动连选
    */
   function onRowBodyMouseDown(id: T, event: MouseEvent) {
     if (event.button !== 0) return
@@ -549,38 +704,39 @@ export function useDragSelect<T extends string | number = number>(
       event.target instanceof HTMLElement
         ? event.target
         : (event.currentTarget as HTMLElement | null)
+    const anchorRowEl = originEl ? resolveRowHighlightEl(originEl) : null
+    if (!anchorRowEl) return
+
+    const anchorRect = anchorRowEl.getBoundingClientRect()
     const scopeRoot = findScopeRoot(originEl)
     const scrollContainer = findScrollableAncestor(originEl)
-    const thead = scrollContainer?.querySelector('thead')
-    const headerOffset = thead ? thead.getBoundingClientRect().height : 0
     const startX = event.clientX
     const startY = event.clientY
 
     const timerId = window.setTimeout(() => {
-      promotePendingToDrag(startX, startY)
+      promotePendingToDrag(startX, startY, false)
     }, longPressDelay)
 
     pendingRowPress = {
       id,
       orderedIds,
-      idByString: new Map(orderedIds.map((itemId) => [String(itemId), itemId])),
       anchorIdx: clickedIdx,
       startX,
       startY,
+      anchorTop: anchorRect.top,
+      anchorBottom: anchorRect.bottom,
       scopeRoot,
       scrollContainer,
-      headerOffset,
       timerId
     }
 
-    window.addEventListener('mousemove', onPendingMouseMove)
+    window.addEventListener('mousemove', onPendingMouseMove, { passive: true })
     window.addEventListener('mouseup', clearPendingRowPress)
     window.addEventListener('blur', clearPendingRowPress)
   }
 
   /**
-   * 适用于 Element Plus <el-table> 等无法直接给 <tr> 绑事件的容器：
-   * 绑在列表外层容器的 @mousedown 上，自动从事件目标解析所属行的 data-drag-select-id。
+   * 适用于 Element Plus <el-table> 等无法直接给 <tr> 绑事件的容器。
    */
   function onContainerMouseDown(event: MouseEvent) {
     if (event.button !== 0) return
@@ -599,12 +755,9 @@ export function useDragSelect<T extends string | number = number>(
     onRowBodyMouseDown(matched, event)
   }
 
-  function onRowMouseEnter(id: T) {
-    if (!isDragging.value) return
-    const idx = dragOrderedIds.indexOf(id)
-    if (idx >= 0) {
-      applyRangeToIndex(idx)
-    }
+  /** 兼容保留接口（现由零回流二分查找统一驱动，无需逐行监听 mouseenter） */
+  function onRowMouseEnter(_id: T) {
+    // intentionally no-op: handled at 120fps via binary search in rAF
   }
 
   function toggleSingle(id: T) {

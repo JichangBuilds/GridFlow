@@ -505,6 +505,7 @@ async function loadItems() {
 
 function selectBoard(boardId: number | null) {
   cancelInlineEdit()
+  closeRowPicker()
   selectedBoardId.value = boardId
   selectedSectionId.value = 'all'
   boardViewTab.value = 'items'
@@ -523,6 +524,7 @@ function selectBoard(boardId: number | null) {
 
 function selectOverviewTab(tab: TriageTab) {
   cancelInlineEdit()
+  closeRowPicker()
   overviewTab.value = tab
   filters.statuses = []
   filters.onlyUnlinked = false
@@ -591,6 +593,8 @@ async function handleRouteQueryDeepLink() {
 }
 
 onMounted(async () => {
+  window.addEventListener('mousedown', handlePickerOutsideMousedown)
+  window.addEventListener('keydown', handlePickerKeydown)
   if (!workspace.loaded) await workspace.refreshAll()
   await loadBoards()
   if (route.query.boardId) {
@@ -602,6 +606,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (filterTimer) clearTimeout(filterTimer)
+  window.removeEventListener('mousedown', handlePickerOutsideMousedown)
+  window.removeEventListener('keydown', handlePickerKeydown)
 })
 
 // Board dialogs & commands
@@ -793,6 +799,7 @@ async function startInlineEdit(item: CustomerFeedbackItemDTO, field: InlineEdita
   if (!canInlineEditField(item, field)) return
   if (window.getSelection()?.toString().trim()) return
   if (isEditingCell(item.id, field)) return
+  closeRowPicker()
 
   editingCell.value = { id: item.id, field }
   const rawVal = (item[field] ?? '') as string
@@ -940,6 +947,92 @@ async function commitInlineEdit(item: CustomerFeedbackItemDTO, field: InlineEdit
 async function handleChangeSection(item: CustomerFeedbackItemDTO, sectionId: number | null) {
   if ((item.sectionId ?? null) === sectionId) return
   await quickPatchItem(item, { sectionId })
+}
+
+// ==================== Single Shared Floating Row Menu (Zero per-row el-dropdowns!) ====================
+type RowPickerField = 'section' | 'priority' | 'type' | 'status' | 'more'
+
+const activePicker = ref<{
+  item: CustomerFeedbackItemDTO
+  field: RowPickerField
+  top: number
+  left: number
+} | null>(null)
+
+function closeRowPicker() {
+  activePicker.value = null
+  activeRowMenuId.value = null
+}
+
+function openRowPicker(
+  event: MouseEvent,
+  item: CustomerFeedbackItemDTO,
+  field: RowPickerField,
+  alignRight = false
+) {
+  if (activePicker.value?.item.id === item.id && activePicker.value.field === field) {
+    closeRowPicker()
+    return
+  }
+  const trigger = event.currentTarget as HTMLElement | null
+  if (!trigger) return
+  const rect = trigger.getBoundingClientRect()
+  const estWidth = field === 'more' ? 178 : field === 'section' ? 188 : 152
+  const estHeight = field === 'status' ? 276 : field === 'more' ? 216 : 168
+  const rawLeft = alignRight ? rect.right - estWidth : rect.left
+  const left = Math.max(8, Math.min(rawLeft, window.innerWidth - estWidth - 8))
+  const fitsBelow = rect.bottom + 4 + estHeight <= window.innerHeight - 8
+  const top = fitsBelow
+    ? rect.bottom + 4
+    : Math.max(8, rect.top - estHeight - 4)
+
+  activePicker.value = { item, field, top, left }
+  activeRowMenuId.value = field === 'more' ? item.id : null
+}
+
+function handlePickerOutsideMousedown(event: MouseEvent) {
+  if (!activePicker.value) return
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest('.fb-float-menu') || target?.closest('[data-picker-trigger]')) return
+  closeRowPicker()
+}
+
+function handlePickerKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && activePicker.value) {
+    closeRowPicker()
+  }
+}
+
+function pickSection(sectionId: number | null) {
+  const item = activePicker.value?.item
+  closeRowPicker()
+  if (item) void handleChangeSection(item, sectionId)
+}
+
+function pickPriority(priority: WorkItemPriority) {
+  const item = activePicker.value?.item
+  closeRowPicker()
+  if (item && item.priority !== priority) void quickPatchItem(item, { priority })
+}
+
+function pickType(type: FeedbackType) {
+  const item = activePicker.value?.item
+  closeRowPicker()
+  if (item && item.type !== type) void quickPatchItem(item, { type })
+}
+
+function pickStatus(status: FeedbackStatus) {
+  const item = activePicker.value?.item
+  closeRowPicker()
+  if (item && item.status !== status) {
+    void quickPatchItem(item, { status }, `状态已切为「${getFeedbackStatusMeta(status).label}」`)
+  }
+}
+
+function pickRowMoreCommand(cmd: string) {
+  const item = activePicker.value?.item
+  closeRowPicker()
+  if (item) handleRowMoreCommand(item, cmd)
 }
 
 async function promptQuickReject(item: CustomerFeedbackItemDTO) {
@@ -1945,7 +2038,7 @@ async function handleImportedOrPasted() {
               <el-skeleton :rows="8" animated />
             </div>
 
-            <div v-else class="table-scroll" :class="{ 'is-dimmed': loadingItems }">
+            <div v-else class="table-scroll" :class="{ 'is-dimmed': loadingItems }" @scroll.passive="activePicker && closeRowPicker()">
               <table class="fb-table" :class="`is-${density}`">
                 <colgroup>
                   <col v-if="canBatchOperate" style="width: 34px" />
@@ -2047,7 +2140,6 @@ async function handleImportedOrPasted() {
                       'is-muted': item.status === 'REJECTED' || item.status === 'DEFERRED'
                     }"
                     @mousedown="canBatchOperate && dragSelect.onRowBodyMouseDown(item.id, $event)"
-                    @mouseenter="canBatchOperate && dragSelect.onRowMouseEnter(item.id)"
                   >
                     <!-- 1. Selection Checkbox (Click & drag up/down to multi-select) -->
                     <td
@@ -2079,32 +2171,17 @@ async function handleImportedOrPasted() {
                         </button>
 
                         <div class="board-sub-row">
-                          <el-dropdown
+                          <button
                             v-if="canReview && getBoardSections(item.boardId).length > 0"
-                            trigger="click"
-                            @command="(sid: number | string) => handleChangeSection(item, sid === 'none' ? null : Number(sid))"
+                            type="button"
+                            data-picker-trigger
+                            class="section-inline-trigger"
+                            :class="{ 'is-empty': !item.sectionName }"
+                            title="点击切换专题"
+                            @click.stop="openRowPicker($event, item, 'section')"
                           >
-                            <button
-                              type="button"
-                              class="section-inline-trigger"
-                              :class="{ 'is-empty': !item.sectionName }"
-                              title="点击切换专题"
-                            >
-                              {{ item.sectionName || '专题' }}
-                            </button>
-                            <template #dropdown>
-                              <el-dropdown-menu>
-                                <el-dropdown-item command="none">不归属专题</el-dropdown-item>
-                                <el-dropdown-item
-                                  v-for="sec in getBoardSections(item.boardId)"
-                                  :key="sec.id"
-                                  :command="sec.id"
-                                >
-                                  {{ sec.name }}
-                                </el-dropdown-item>
-                              </el-dropdown-menu>
-                            </template>
-                          </el-dropdown>
+                            {{ item.sectionName || '专题' }}
+                          </button>
                           <span v-else-if="item.sectionName" class="section-static-text truncate">
                             {{ item.sectionName }}
                           </span>
@@ -2148,32 +2225,17 @@ async function handleImportedOrPasted() {
 
                       <template v-else>
                         <div v-if="currentBoard.sections.length > 0" class="board-sec-primary">
-                          <el-dropdown
+                          <button
                             v-if="canReview"
-                            trigger="click"
-                            @command="(sid: number | string) => handleChangeSection(item, sid === 'none' ? null : Number(sid))"
+                            type="button"
+                            data-picker-trigger
+                            class="section-primary-trigger"
+                            :class="{ 'is-empty': !item.sectionName }"
+                            title="点击切换专题"
+                            @click.stop="openRowPicker($event, item, 'section')"
                           >
-                            <button
-                              type="button"
-                              class="section-primary-trigger"
-                              :class="{ 'is-empty': !item.sectionName }"
-                              title="点击切换专题"
-                            >
-                              <span class="truncate">{{ item.sectionName || '未分专题' }}</span>
-                            </button>
-                            <template #dropdown>
-                              <el-dropdown-menu>
-                                <el-dropdown-item command="none">不归属专题</el-dropdown-item>
-                                <el-dropdown-item
-                                  v-for="sec in currentBoard.sections"
-                                  :key="sec.id"
-                                  :command="sec.id"
-                                >
-                                  {{ sec.name }}
-                                </el-dropdown-item>
-                              </el-dropdown-menu>
-                            </template>
-                          </el-dropdown>
+                            <span class="truncate">{{ item.sectionName || '未分专题' }}</span>
+                          </button>
                           <span v-else class="section-primary-static truncate">
                             {{ item.sectionName || '未分专题' }}
                           </span>
@@ -2296,57 +2358,37 @@ async function handleImportedOrPasted() {
                           {{ item.displayCode }}
                         </button>
 
-                        <!-- Inline Priority Dropdown -->
-                        <el-dropdown
+                        <!-- Inline Priority Trigger (Shared Floating Menu) -->
+                        <button
                           v-if="canReview"
-                          trigger="click"
-                          @command="(v: WorkItemPriority) => quickPatchItem(item, { priority: v })"
+                          type="button"
+                          data-picker-trigger
+                          class="meta-inline-trigger"
+                          :class="{
+                            'is-p0-text': item.priority === 'P0',
+                            'is-p1-text': item.priority === 'P1'
+                          }"
+                          title="点击调整优先级"
+                          @click.stop="openRowPicker($event, item, 'priority')"
                         >
-                          <button
-                            type="button"
-                            class="meta-inline-trigger"
-                            :class="{
-                              'is-p0-text': item.priority === 'P0',
-                              'is-p1-text': item.priority === 'P1'
-                            }"
-                            title="点击调整优先级"
-                          >
-                            {{ item.priority }}
-                          </button>
-                          <template #dropdown>
-                            <el-dropdown-menu>
-                              <el-dropdown-item v-for="p in FEEDBACK_PRIORITY_LIST" :key="p.value" :command="p.value">
-                                {{ p.label }}
-                              </el-dropdown-item>
-                            </el-dropdown-menu>
-                          </template>
-                        </el-dropdown>
+                          {{ item.priority }}
+                        </button>
                         <span v-else-if="item.priority === 'P0'" class="meta-p0-static">P0</span>
 
                         <span class="meta-dot">·</span>
 
-                        <!-- Inline Type Dropdown -->
-                        <el-dropdown
+                        <!-- Inline Type Trigger (Shared Floating Menu) -->
+                        <button
                           v-if="canEditDraftFields(item)"
-                          trigger="click"
-                          @command="(v: FeedbackType) => quickPatchItem(item, { type: v })"
+                          type="button"
+                          data-picker-trigger
+                          class="meta-inline-trigger"
+                          :class="{ 'is-bug-text': item.type === 'BUG' }"
+                          title="点击调整反馈类型"
+                          @click.stop="openRowPicker($event, item, 'type')"
                         >
-                          <button
-                            type="button"
-                            class="meta-inline-trigger"
-                            :class="{ 'is-bug-text': item.type === 'BUG' }"
-                            title="点击调整反馈类型"
-                          >
-                            {{ getFeedbackTypeMeta(item.type).label }}
-                          </button>
-                          <template #dropdown>
-                            <el-dropdown-menu>
-                              <el-dropdown-item v-for="t in FEEDBACK_TYPE_LIST" :key="t.value" :command="t.value">
-                                {{ t.label }}
-                              </el-dropdown-item>
-                            </el-dropdown-menu>
-                          </template>
-                        </el-dropdown>
+                          {{ getFeedbackTypeMeta(item.type).label }}
+                        </button>
                         <span v-else :class="{ 'is-bug-text': item.type === 'BUG' }">
                           {{ getFeedbackTypeMeta(item.type).label }}
                         </span>
@@ -2386,35 +2428,24 @@ async function handleImportedOrPasted() {
                       </div>
                     </td>
 
-                    <!-- 4. Status (The SINGLE Color Focal Pill per Row) -->
+                    <!-- 4. Status (The SINGLE Color Focal Pill per Row — Shared Floating Menu) -->
                     <td class="fb-cell cell-status">
-                      <el-dropdown
+                      <button
                         v-if="canReview"
-                        trigger="click"
-                        @command="(v: FeedbackStatus) => quickPatchItem(item, { status: v }, `状态已切为「${getFeedbackStatusMeta(v).label}」`)"
+                        type="button"
+                        data-picker-trigger
+                        class="status-pill is-clickable"
+                        :style="{
+                          color: getFeedbackStatusMeta(item.status).color,
+                          backgroundColor: getFeedbackStatusMeta(item.status).bgColor,
+                          borderColor: getFeedbackStatusMeta(item.status).borderColor
+                        }"
+                        title="点击切换反馈状态"
+                        @click.stop="openRowPicker($event, item, 'status')"
                       >
-                        <span
-                          class="status-pill is-clickable"
-                          :style="{
-                            color: getFeedbackStatusMeta(item.status).color,
-                            backgroundColor: getFeedbackStatusMeta(item.status).bgColor,
-                            borderColor: getFeedbackStatusMeta(item.status).borderColor
-                          }"
-                        >
-                          <span class="pm-pill-dot" :style="{ background: getFeedbackStatusMeta(item.status).dotColor }" />
-                          <span>{{ getFeedbackStatusMeta(item.status).label }}</span>
-                        </span>
-                        <template #dropdown>
-                          <el-dropdown-menu>
-                            <el-dropdown-item v-for="st in FEEDBACK_STATUS_LIST" :key="st.value" :command="st.value">
-                              <span class="inline-flex items-center gap-1.5">
-                                <span class="pm-pill-dot" :style="{ background: st.dotColor }" />
-                                <span>{{ st.label }}</span>
-                              </span>
-                            </el-dropdown-item>
-                          </el-dropdown-menu>
-                        </template>
-                      </el-dropdown>
+                        <span class="pm-pill-dot" :style="{ background: getFeedbackStatusMeta(item.status).dotColor }" />
+                        <span>{{ getFeedbackStatusMeta(item.status).label }}</span>
+                      </button>
                       <span
                         v-else
                         class="status-pill"
@@ -2600,21 +2631,15 @@ async function handleImportedOrPasted() {
                         </div>
                       </div>
                       <div v-else-if="item.internalNote || canSubmit" class="note-row">
-                        <el-tooltip
+                        <button
                           v-if="item.internalNote"
-                          :content="formatRichTextSummary(item.internalNote, 240)"
-                          placement="top"
-                          :show-after="150"
+                          type="button"
+                          class="note-indicator"
+                          :title="`${formatRichTextSummary(item.internalNote, 240)}${canSubmit ? '\n（点击直接编辑）' : ''}`"
+                          @click="canSubmit ? startInlineEdit(item, 'internalNote') : openFeedbackDrawer(item)"
                         >
-                          <button
-                            type="button"
-                            class="note-indicator"
-                            :title="canSubmit ? '点击直接编辑内部备注' : undefined"
-                            @click="canSubmit ? startInlineEdit(item, 'internalNote') : openFeedbackDrawer(item)"
-                          >
-                            内部备注
-                          </button>
-                        </el-tooltip>
+                          内部备注
+                        </button>
                         <button
                           v-else-if="canSubmit"
                           type="button"
@@ -2654,52 +2679,17 @@ async function handleImportedOrPasted() {
                           详情
                         </button>
 
-                        <el-dropdown
+                        <button
                           v-if="hasRowMoreMenu(item)"
-                          trigger="click"
-                          placement="bottom-end"
-                          @visible-change="(vis: boolean) => (activeRowMenuId = vis ? item.id : null)"
-                          @command="(cmd: string) => handleRowMoreCommand(item, cmd)"
+                          type="button"
+                          data-picker-trigger
+                          class="op-more-btn"
+                          :class="{ 'is-open': activeRowMenuId === item.id }"
+                          title="更多操作"
+                          @click.stop="openRowPicker($event, item, 'more', true)"
                         >
-                          <button type="button" class="op-more-btn" title="更多操作">
-                            <el-icon :size="13"><MoreFilled /></el-icon>
-                          </button>
-                          <template #dropdown>
-                            <el-dropdown-menu>
-                              <el-dropdown-item v-if="canReview && item.status === 'PENDING'" command="confirm" :icon="Check">
-                                确认反馈
-                              </el-dropdown-item>
-                              <el-dropdown-item v-if="canConvert" command="convert" :icon="Plus">
-                                拆分转入研发需求
-                              </el-dropdown-item>
-                              <el-dropdown-item v-if="canConvert" command="link" :icon="Link">
-                                关联已有研发需求
-                              </el-dropdown-item>
-                              <el-dropdown-item
-                                v-if="canReview && item.status !== 'DEFERRED' && item.status !== 'RELEASED'"
-                                command="defer"
-                                divided
-                              >
-                                移入暂缓池
-                              </el-dropdown-item>
-                              <el-dropdown-item
-                                v-if="canReview && item.status !== 'REJECTED' && item.status !== 'RELEASED'"
-                                command="reject"
-                                :icon="Close"
-                              >
-                                标记不处理并答复
-                              </el-dropdown-item>
-                              <el-dropdown-item
-                                v-if="canDeleteRowItem(item)"
-                                command="delete"
-                                :icon="Delete"
-                                divided
-                              >
-                                <span class="text-red-600">删除该反馈</span>
-                              </el-dropdown-item>
-                            </el-dropdown-menu>
-                          </template>
-                        </el-dropdown>
+                          <el-icon :size="13"><MoreFilled /></el-icon>
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -2813,6 +2803,139 @@ async function handleImportedOrPasted() {
       :item="activeWorkItem"
       @updated="handleWorkItemUpdated"
     />
+
+    <!-- Single Shared Floating Menu (Replaces ~300 per-row Popper instances!) -->
+    <Teleport to="body">
+      <div
+        v-if="activePicker"
+        class="fb-float-menu"
+        :style="{ top: `${activePicker.top}px`, left: `${activePicker.left}px` }"
+        @mousedown.stop
+      >
+        <template v-if="activePicker.field === 'section'">
+          <button
+            type="button"
+            class="fb-menu-opt"
+            :class="{ 'is-active': !activePicker.item.sectionId }"
+            @click="pickSection(null)"
+          >
+            不归属专题
+          </button>
+          <button
+            v-for="sec in getBoardSections(activePicker.item.boardId)"
+            :key="sec.id"
+            type="button"
+            class="fb-menu-opt"
+            :class="{ 'is-active': activePicker.item.sectionId === sec.id }"
+            @click="pickSection(sec.id)"
+          >
+            {{ sec.name }}
+          </button>
+        </template>
+
+        <template v-else-if="activePicker.field === 'priority'">
+          <button
+            v-for="p in FEEDBACK_PRIORITY_LIST"
+            :key="p.value"
+            type="button"
+            class="fb-menu-opt"
+            :class="{ 'is-active': activePicker.item.priority === p.value }"
+            @click="pickPriority(p.value)"
+          >
+            <span class="pm-pill-dot" :style="{ background: p.color }" />
+            <span>{{ p.label }}</span>
+          </button>
+        </template>
+
+        <template v-else-if="activePicker.field === 'type'">
+          <button
+            v-for="t in FEEDBACK_TYPE_LIST"
+            :key="t.value"
+            type="button"
+            class="fb-menu-opt"
+            :class="{ 'is-active': activePicker.item.type === t.value }"
+            @click="pickType(t.value)"
+          >
+            {{ t.label }}
+          </button>
+        </template>
+
+        <template v-else-if="activePicker.field === 'status'">
+          <button
+            v-for="st in FEEDBACK_STATUS_LIST"
+            :key="st.value"
+            type="button"
+            class="fb-menu-opt"
+            :class="{ 'is-active': activePicker.item.status === st.value }"
+            @click="pickStatus(st.value)"
+          >
+            <span class="pm-pill-dot" :style="{ background: st.dotColor }" />
+            <span>{{ st.label }}</span>
+          </button>
+        </template>
+
+        <template v-else-if="activePicker.field === 'more'">
+          <button
+            v-if="canReview && activePicker.item.status === 'PENDING'"
+            type="button"
+            class="fb-menu-opt"
+            @click="pickRowMoreCommand('confirm')"
+          >
+            <el-icon :size="13"><Check /></el-icon>
+            <span>确认反馈</span>
+          </button>
+          <button
+            v-if="canConvert"
+            type="button"
+            class="fb-menu-opt"
+            @click="pickRowMoreCommand('convert')"
+          >
+            <el-icon :size="13"><Plus /></el-icon>
+            <span>拆分转入研发需求</span>
+          </button>
+          <button
+            v-if="canConvert"
+            type="button"
+            class="fb-menu-opt"
+            @click="pickRowMoreCommand('link')"
+          >
+            <el-icon :size="13"><Link /></el-icon>
+            <span>关联已有研发需求</span>
+          </button>
+          <div
+            v-if="canReview && activePicker.item.status !== 'RELEASED' && (canConvert || activePicker.item.status === 'PENDING')"
+            class="fb-menu-sep"
+          />
+          <button
+            v-if="canReview && activePicker.item.status !== 'DEFERRED' && activePicker.item.status !== 'RELEASED'"
+            type="button"
+            class="fb-menu-opt"
+            @click="pickRowMoreCommand('defer')"
+          >
+            <span>移入暂缓池</span>
+          </button>
+          <button
+            v-if="canReview && activePicker.item.status !== 'REJECTED' && activePicker.item.status !== 'RELEASED'"
+            type="button"
+            class="fb-menu-opt"
+            @click="pickRowMoreCommand('reject')"
+          >
+            <el-icon :size="13"><Close /></el-icon>
+            <span>标记不处理并答复</span>
+          </button>
+          <div v-if="canDeleteRowItem(activePicker.item)" class="fb-menu-sep" />
+          <button
+            v-if="canDeleteRowItem(activePicker.item)"
+            type="button"
+            class="fb-menu-opt is-danger"
+            @click="pickRowMoreCommand('delete')"
+          >
+            <el-icon :size="13"><Delete /></el-icon>
+            <span>删除该反馈</span>
+          </button>
+        </template>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -4061,6 +4184,7 @@ async function handleImportedOrPasted() {
   border: 1px solid transparent;
   font-size: 11.5px;
   font-weight: 600;
+  font-family: inherit;
   white-space: nowrap;
 }
 .status-pill.is-clickable {
@@ -4279,7 +4403,8 @@ async function handleImportedOrPasted() {
   cursor: pointer;
   transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
-.op-more-btn:hover {
+.op-more-btn:hover,
+.op-more-btn.is-open {
   border-color: var(--border-strong);
   background: var(--surface-hover);
   color: var(--text-primary);
@@ -4428,5 +4553,63 @@ async function handleImportedOrPasted() {
 .batch-slide-leave-to {
   opacity: 0;
   transform: translate(-50%, 10px);
+}
+</style>
+
+<style>
+.fb-float-menu {
+  position: fixed;
+  z-index: 3200;
+  min-width: 148px;
+  max-width: 220px;
+  max-height: 296px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 9px;
+  background: #ffffff;
+  border: 1px solid oklch(0.89 0.01 250);
+  box-shadow:
+    0 12px 28px rgba(15, 23, 42, 0.12),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fb-menu-opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-primary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 90ms ease, color 90ms ease;
+}
+.fb-menu-opt:hover {
+  background: var(--surface-hover);
+}
+.fb-menu-opt.is-active {
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+.fb-menu-opt.is-danger {
+  color: #dc2626;
+}
+.fb-menu-opt.is-danger:hover {
+  background: #fef2f2;
+}
+.fb-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border-subtle);
 }
 </style>

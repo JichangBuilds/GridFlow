@@ -1107,7 +1107,6 @@ defineExpose({
                 'is-readonly-row': !canEditItem(row.item)
               }"
               @mousedown="dragSelect.onRowBodyMouseDown(row.item.id, $event)"
-              @mouseenter="dragSelect.onRowMouseEnter(row.item.id)"
             >
               <td
                 class="pm-grid-cell text-center"

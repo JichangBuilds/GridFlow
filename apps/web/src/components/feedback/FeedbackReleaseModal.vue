@@ -183,10 +183,9 @@ async function submit() {
             role="option"
             :aria-selected="selectedIds.includes(it.id)"
             :data-drag-select-id="it.id"
-            class="flex items-start gap-2.5 px-3 py-2 cursor-pointer select-none hover:bg-slate-50"
-            :class="{ 'bg-blue-50/50': selectedIds.includes(it.id) }"
+            class="release-pick-row flex items-start gap-2.5 px-3 py-2 cursor-pointer select-none hover:bg-slate-50"
+            :class="{ 'is-selected': selectedIds.includes(it.id) }"
             @mousedown="dragSelect.onRowMouseDown(it.id, $event)"
-            @mouseenter="dragSelect.onRowMouseEnter(it.id)"
           >
             <input
               type="checkbox"
@@ -245,3 +244,9 @@ async function submit() {
     </template>
   </el-dialog>
 </template>
+
+<style scoped>
+.release-pick-row.is-selected {
+  background: var(--surface-selected);
+}
+</style>
