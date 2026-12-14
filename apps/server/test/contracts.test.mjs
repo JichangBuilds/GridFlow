@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import Fastify from 'fastify'
+import { z } from 'zod'
 import { buildRequestSummary } from '../src/lib/request-meta.ts'
 import { resolveOperationMeta } from '../src/modules/system/operation-catalog.ts'
 import {
@@ -572,4 +573,29 @@ test('成员建号与重置密码留空时生成 12 位高强度随机临时密�
   assert.equal(newPassword.length, 12)
   assert.notEqual(newPassword, '123456')
   assert.ok(savedHash.startsWith('$2'))
+})
+
+test('全局错误处理器保留 Zod 中文校验文案，无中文时回退字段路径提示', async t => {
+  const app = Fastify()
+  t.after(() => app.close())
+  registerErrorHandler(app)
+
+  app.post('/zod-zh', async req => {
+    z.object({ rr: z.string().min(1, '请填写主机记录') }).parse(req.body)
+    return { ok: true }
+  })
+  app.post('/zod-en', async req => {
+    z.object({ port: z.number().int().min(1) }).parse(req.body)
+    return { ok: true }
+  })
+
+  const zhRes = await app.inject({ method: 'POST', url: '/zod-zh', payload: { rr: '' } })
+  assert.equal(zhRes.statusCode, 400)
+  assert.equal(zhRes.json().code, 'INVALID_INPUT')
+  assert.equal(zhRes.json().message, '请填写主机记录')
+
+  const enRes = await app.inject({ method: 'POST', url: '/zod-en', payload: { port: 'bad' } })
+  assert.equal(enRes.statusCode, 400)
+  assert.equal(enRes.json().code, 'INVALID_INPUT')
+  assert.equal(enRes.json().message, '字段格式有误：port')
 })

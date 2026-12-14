@@ -13,10 +13,25 @@ const transientCodes = new Set([
   'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT'
 ])
 
+function formatZodErrorMessage(error: ZodError): string {
+  const chineseMessages = [
+    ...new Set(
+      error.issues
+        .map((i) => i.message.trim())
+        .filter((msg) => /[\u4e00-\u9fa5]/.test(msg))
+    )
+  ]
+  if (chineseMessages.length > 0) {
+    return chineseMessages.slice(0, 3).join('；')
+  }
+  const fields = [...new Set(error.issues.map((i) => i.path.join('.')).filter(Boolean))]
+  return fields.length > 0 ? `字段格式有误：${fields.join('、')}` : '请求参数格式有误'
+}
+
 function toHttpError(error: unknown): HttpError {
   if (error instanceof HttpError) return error
   if (error instanceof ZodError) {
-    return new HttpError(400, 'INVALID_INPUT', '字段格式有误：' + error.issues.map(i => i.path.join('.')).join('、'))
+    return new HttpError(400, 'INVALID_INPUT', formatZodErrorMessage(error))
   }
   const err = error as { code?: string; errorCode?: string; statusCode?: number; message?: string }
   const code = err?.code ?? err?.errorCode

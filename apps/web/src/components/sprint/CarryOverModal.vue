@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage, type TableInstance } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import { getStatusMeta, type SprintDTO, type WorkItemDTO } from '@proj-manager/shared'
 import { sprintApi } from '@/api'
 
@@ -34,35 +35,45 @@ const newSprintForm = reactive({
   goal: ''
 })
 
+let previewSeq = 0
+
+async function loadPreview(sid: number) {
+  const seq = ++previewSeq
+  sourceSprint.value = null
+  selectedIds.value = []
+  unfinishedItems.value = []
+  closeSource.value = true
+  loading.value = true
+  try {
+    const data = await sprintApi.carryOverPreview(sid)
+    if (seq !== previewSeq) return
+    sourceSprint.value = data.sourceSprint
+    unfinishedItems.value = data.unfinishedItems
+    candidateSprints.value = data.candidateSprints
+    selectedIds.value = data.unfinishedItems.map((i) => i.id)
+    Object.assign(newSprintForm, { ...data.suggestedNextSprint, goal: '' })
+
+    if (data.candidateSprints.length > 0) {
+      targetMode.value = 'existing'
+      targetSprintId.value = data.candidateSprints[0].id
+    } else {
+      targetMode.value = 'new'
+      targetSprintId.value = undefined
+    }
+    await nextTick()
+    if (seq === previewSeq) {
+      tableRef.value?.toggleAllSelection()
+    }
+  } finally {
+    if (seq === previewSeq) loading.value = false
+  }
+}
+
 watch(
   () => [props.modelValue, props.sprintId] as const,
   async ([open, sid]) => {
     if (!open || !sid) return
-    sourceSprint.value = null
-    selectedIds.value = []
-    unfinishedItems.value = []
-    closeSource.value = true
-    loading.value = true
-    try {
-      const data = await sprintApi.carryOverPreview(sid)
-      sourceSprint.value = data.sourceSprint
-      unfinishedItems.value = data.unfinishedItems
-      candidateSprints.value = data.candidateSprints
-      selectedIds.value = data.unfinishedItems.map((i) => i.id)
-      Object.assign(newSprintForm, { ...data.suggestedNextSprint, goal: '' })
-
-      if (data.candidateSprints.length > 0) {
-        targetMode.value = 'existing'
-        targetSprintId.value = data.candidateSprints[0].id
-      } else {
-        targetMode.value = 'new'
-        targetSprintId.value = undefined
-      }
-      await nextTick()
-      tableRef.value?.toggleAllSelection()
-    } finally {
-      loading.value = false
-    }
+    await loadPreview(sid)
   }
 )
 
@@ -107,6 +118,17 @@ async function handleExecute() {
     )
     emit('update:modelValue', false)
     emit('completed', res.targetSprint?.id ?? null)
+  } catch (err: unknown) {
+    const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code
+    if (code === 'SOURCE_CLOSED') {
+      emit('update:modelValue', false)
+      emit('completed', null)
+    } else if (
+      props.sprintId &&
+      (code === 'ITEMS_CHANGED' || code === 'TARGET_CLOSED' || code === 'TARGET_NOT_FOUND')
+    ) {
+      await loadPreview(props.sprintId)
+    }
   } finally {
     submitting.value = false
   }
@@ -124,9 +146,22 @@ async function handleExecute() {
     <el-skeleton v-if="loading" :rows="6" animated />
 
     <div v-else class="space-y-4">
-      <div class="rounded-lg bg-blue-50 border border-blue-200 px-3.5 py-2.5 text-xs text-blue-900">
-        当前迭代共有 <strong>{{ unfinishedItems.length }}</strong> 条未闭环需求（未开始 / 开发中 / 联调中 / 待上线）。
-        未勾选的需求将留在当前迭代。
+      <div class="rounded-lg bg-blue-50 border border-blue-200 px-3.5 py-2.5 text-xs text-blue-900 flex items-center justify-between gap-3">
+        <div>
+          当前迭代共有 <strong>{{ unfinishedItems.length }}</strong> 条未闭环需求（未开始 / 开发中 / 联调中 / 待上线）。
+          未勾选的需求将留在当前迭代。
+        </div>
+        <el-button
+          v-if="sprintId"
+          size="small"
+          link
+          type="primary"
+          :icon="Refresh"
+          :disabled="loading || submitting"
+          @click="loadPreview(sprintId)"
+        >
+          刷新预览
+        </el-button>
       </div>
 
       <div v-if="unfinishedItems.length > 0">
