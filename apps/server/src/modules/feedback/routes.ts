@@ -2647,6 +2647,58 @@ export async function feedbackRoutes(
             importId: parsed.data.importId,
             payload: parsed.data,
             run: async () => {
+              // 先完成整批目标与重名校验，避免写入前几本后因后续项冲突触发无谓回滚与锁占用
+              const appendIds = new Set<number>()
+              const createNames = new Set<string>()
+              for (const entry of parsed.data.boards) {
+                if (entry.mode === 'append') {
+                  if (!entry.boardId) {
+                    throw new HttpError(400, 'INVALID_BOARD', '追加导入模式下必须指定目标客户反馈本')
+                  }
+                  appendIds.add(entry.boardId)
+                } else {
+                  const boardName = (entry.boardName || '').trim()
+                  if (!boardName) {
+                    throw new HttpError(400, 'INVALID_BOARD_NAME', '新建反馈本时必须填写客户名称')
+                  }
+                  const lower = boardName.toLowerCase()
+                  if (createNames.has(lower)) {
+                    throw new HttpError(409, 'DUPLICATE_BOARD', `待新建的客户反馈本名称「${boardName}」重复`)
+                  }
+                  createNames.add(lower)
+                }
+              }
+
+              const targetBoardMap = new Map<
+                number,
+                { id: number; name: string; code: string; externalDocUrl: string | null }
+              >()
+              if (appendIds.size > 0) {
+                const existingTargets = await tx.customerFeedbackBoard.findMany({
+                  where: { id: { in: [...appendIds] } },
+                  select: { id: true, name: true, code: true, externalDocUrl: true }
+                })
+                for (const tb of existingTargets) targetBoardMap.set(tb.id, tb)
+                for (const bid of appendIds) {
+                  if (!targetBoardMap.has(bid)) {
+                    throw new HttpError(404, 'BOARD_NOT_FOUND', `目标客户反馈本 #${bid} 不存在`)
+                  }
+                }
+              }
+
+              for (const entry of parsed.data.boards) {
+                if (entry.mode !== 'create') continue
+                const boardName = (entry.boardName || '').trim()
+                const dupBoard = await tx.customerFeedbackBoard.findUnique({ where: { name: boardName } })
+                if (dupBoard) {
+                  throw new HttpError(
+                    409,
+                    'DUPLICATE_BOARD',
+                    `客户反馈本「${boardName}」已存在，请修改名称或切换为「追加到已有反馈本」`
+                  )
+                }
+              }
+
               const results: TencentDocsBatchCommitResultItemDTO[] = []
               const existingCount = await tx.customerFeedbackBoard.count()
               let colorOffset = existingCount
@@ -2655,15 +2707,7 @@ export async function feedbackRoutes(
 
               for (const entry of parsed.data.boards) {
                 if (entry.mode === 'append') {
-                  if (!entry.boardId) {
-                    throw new HttpError(400, 'INVALID_BOARD', '追加导入模式下必须指定目标客户反馈本')
-                  }
-                  const targetBoard = await tx.customerFeedbackBoard.findUnique({
-                    where: { id: entry.boardId }
-                  })
-                  if (!targetBoard) {
-                    throw new HttpError(404, 'BOARD_NOT_FOUND', `目标客户反馈本 #${entry.boardId} 不存在`)
-                  }
+                  const targetBoard = targetBoardMap.get(entry.boardId!)!
                   const summary = await commitFeedbackImportTx(tx, targetBoard.id, request.user.id, {
                     conflictStrategy: entry.conflictStrategy,
                     externalDocUrl: targetBoard.externalDocUrl || entry.externalDocUrl || null,
@@ -2679,18 +2723,6 @@ export async function feedbackRoutes(
                   })
                 } else {
                   const boardName = (entry.boardName || '').trim()
-                  if (!boardName) {
-                    throw new HttpError(400, 'INVALID_BOARD_NAME', '新建反馈本时必须填写客户名称')
-                  }
-                  const dupBoard = await tx.customerFeedbackBoard.findUnique({ where: { name: boardName } })
-                  if (dupBoard) {
-                    throw new HttpError(
-                      409,
-                      'DUPLICATE_BOARD',
-                      `客户反馈本「${boardName}」已存在，请修改名称或切换为「追加到已有反馈本」`
-                    )
-                  }
-
                   const code = await ensureUniqueBoardCode(tx, suggestBoardCode(boardName))
                   const color = BOARD_PALETTE[colorOffset++ % BOARD_PALETTE.length]
                   nextSortOrder += 10
