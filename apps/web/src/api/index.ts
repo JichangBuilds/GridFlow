@@ -29,6 +29,7 @@ import type {
   WorkItemPriority,
   WorkItemStatus,
   WorkItemType,
+  WorkbenchOverviewDTO,
   YunxiaoBindingSummaryDTO,
   YunxiaoBranchDTO,
   YunxiaoChangeRequestDTO,
@@ -1018,6 +1019,14 @@ export const systemLogApi = {
     const { data } = await apiClient.get<OperationLogPagedResponse>('/system/operation-logs', {
       params: serializeLogQuery(params)
     })
+    return data
+  }
+}
+
+// Workbench · 首页工作台聚合概览
+export const workbenchApi = {
+  async overview() {
+    const { data } = await apiClient.get<WorkbenchOverviewDTO>('/workbench/overview')
     return data
   }
 }

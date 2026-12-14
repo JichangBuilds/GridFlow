@@ -663,14 +663,29 @@ watch(includeArchived, () => {
   void loadBoards()
 })
 
+const VALID_STATUS_TABS: ReadonlySet<StatusTab> = new Set([
+  'pending',
+  'unlinked_confirmed',
+  'active',
+  'completed',
+  'released',
+  'deferred',
+  'rejected',
+  'all'
+])
+
 async function handleRouteQueryDeepLink() {
   const qBoardId = Number(route.query.boardId)
   const qFeedbackId = Number(route.query.feedbackId)
+  const rawTab = Array.isArray(route.query.statusTab) ? route.query.statusTab[0] : route.query.statusTab
+  const qStatusTab = typeof rawTab === 'string' && VALID_STATUS_TABS.has(rawTab as StatusTab) ? (rawTab as StatusTab) : null
+
   if (Number.isInteger(qBoardId) && qBoardId > 0 && boards.value.some((b) => b.id === qBoardId)) {
     selectedBoardId.value = qBoardId
     boardViewTab.value = 'items'
     selectedSectionId.value = 'all'
-    statusTab.value = Number.isInteger(qFeedbackId) && qFeedbackId > 0 ? 'all' : 'pending'
+    statusTab.value =
+      qStatusTab ?? (Number.isInteger(qFeedbackId) && qFeedbackId > 0 ? 'all' : 'pending')
     await Promise.all([loadBoardFacets(qBoardId), loadReleases(qBoardId), loadItems()])
     if (Number.isInteger(qFeedbackId) && qFeedbackId > 0) {
       const found = items.value.find((i) => i.id === qFeedbackId)
@@ -680,6 +695,10 @@ async function handleRouteQueryDeepLink() {
       }
     }
     void router.replace({ query: {} })
+  } else if (qStatusTab) {
+    statusTab.value = qStatusTab
+    await loadItems()
+    void router.replace({ query: {} })
   }
 }
 
@@ -688,7 +707,7 @@ onMounted(async () => {
   window.addEventListener('keydown', handlePickerKeydown)
   if (!workspace.loaded) await workspace.refreshAll()
   await loadBoards()
-  if (route.query.boardId) {
+  if (route.query.boardId || route.query.statusTab) {
     await handleRouteQueryDeepLink()
   } else {
     await loadItems()

@@ -10,6 +10,7 @@ import {
   DataAnalysis,
   Files,
   FolderOpened,
+  HomeFilled,
   Key,
   Link,
   List,
@@ -75,6 +76,7 @@ interface CommandEntry {
 
 const navEntries = computed<CommandEntry[]>(() => {
   const allNavs: CommandEntry[] = [
+    { id: 'nav-workbench', group: '页面导航', label: '工作台', sub: '首页 · 管理全局与个人研发双视角概览', icon: HomeFilled, keywords: 'workbench home dashboard 工作台 首页 概览 看板 待办', action: () => void router.push('/workbench') },
     { id: 'nav-customer-feedback', group: '页面导航', label: '客户反馈', sub: '项目管理 · 各客户产线独立反馈跟踪与评估排期', icon: ChatDotRound, keywords: 'feedback 客户 反馈 评估 排期 分享 腾讯文档', permission: 'feedback:view', action: () => void router.push('/customer-feedback') },
     { id: 'nav-sprints', group: '页面导航', label: '双周迭代', sub: '项目管理 · 表格 / 看板 / 成员负载', icon: Calendar, keywords: 'sprints 迭代 看板 排期', permission: 'project:sprints:view', action: () => void router.push('/sprints') },
     { id: 'nav-backlog', group: '页面导航', label: '产品待办', sub: '项目管理 · 未排期需求池', icon: Collection, keywords: 'backlog 待办 需求池', permission: 'project:backlog:view', action: () => void router.push('/backlog') },

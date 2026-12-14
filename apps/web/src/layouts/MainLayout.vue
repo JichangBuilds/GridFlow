@@ -15,6 +15,7 @@ import {
   Files,
   Fold,
   FolderOpened,
+  HomeFilled,
   Key,
   Link,
   List,
@@ -276,7 +277,7 @@ function handleLogout() {
   <div class="app-shell">
     <aside class="app-sidebar" :class="{ 'is-collapsed': collapsed }">
       <div class="sidebar-top">
-        <div class="logo-row" @click="router.push('/sprints')">
+        <div class="logo-row" @click="router.push('/workbench')">
           <img :src="gridflowLogo" alt="GridFlow · 格流" class="logo-img" />
           <div v-if="!collapsed" class="logo-text">
             <div class="logo-name">GridFlow · 格流</div>
@@ -320,6 +321,35 @@ function handleLogout() {
       </div>
 
       <nav class="sidebar-nav">
+        <template v-if="!collapsed">
+          <router-link
+            to="/workbench"
+            class="nav-home-item"
+            :class="{ 'is-active': activeRouteName === 'workbench' }"
+            @mouseenter="prefetchRoute('workbench')"
+            @focus="prefetchRoute('workbench')"
+          >
+            <el-icon :size="16" class="nav-home-icon"><HomeFilled /></el-icon>
+            <span class="nav-label">工作台</span>
+          </router-link>
+          <div class="nav-home-divider" />
+        </template>
+        <template v-else>
+          <el-tooltip content="工作台 · 首页概览" placement="right" :show-after="100">
+            <router-link
+              to="/workbench"
+              class="nav-item"
+              :class="{ 'is-active': activeRouteName === 'workbench' }"
+              aria-label="工作台"
+              @mouseenter="prefetchRoute('workbench')"
+              @focus="prefetchRoute('workbench')"
+            >
+              <el-icon :size="17" class="nav-icon"><HomeFilled /></el-icon>
+            </router-link>
+          </el-tooltip>
+          <div class="nav-divider" />
+        </template>
+
         <template v-for="(group, gIdx) in navGroups" :key="group.key">
           <div v-if="collapsed && gIdx > 0" class="nav-divider" />
 
@@ -669,6 +699,47 @@ function handleLogout() {
   flex-direction: column;
   gap: 6px;
   overflow-y: auto;
+}
+
+.nav-home-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  transition:
+    background-color 120ms var(--ease-out-expo),
+    color 120ms var(--ease-out-expo);
+}
+
+.nav-home-item:hover {
+  background: oklch(0.935 0.012 250);
+  color: var(--text-primary);
+}
+
+.nav-home-item.is-active {
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+
+.nav-home-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.nav-home-item.is-active .nav-home-icon {
+  color: var(--brand-primary);
+}
+
+.nav-home-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 2px 6px 4px;
 }
 
 .nav-group {

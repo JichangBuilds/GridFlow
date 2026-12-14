@@ -16,6 +16,7 @@ declare module 'vue-router' {
 const routeLoaders = {
   login: () => import('@/views/LoginView.vue'),
   layout: () => import('@/layouts/MainLayout.vue'),
+  workbench: () => import('@/views/WorkbenchView.vue'),
   'public-feedback': () => import('@/views/PublicFeedbackView.vue'),
   'customer-feedback': () => import('@/views/CustomerFeedbackView.vue'),
   'assets-servers': () => import('@/views/assets/AssetsServersView.vue'),
@@ -78,6 +79,12 @@ const router = createRouter({
         return auth.getLandingPath()
       },
       children: [
+        {
+          path: 'workbench',
+          name: 'workbench',
+          component: routeLoaders.workbench,
+          meta: { title: '工作台' }
+        },
         {
           path: 'customer-feedback',
           name: 'customer-feedback',

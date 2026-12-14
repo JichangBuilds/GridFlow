@@ -266,10 +266,48 @@ async function loadItems() {
   }
 }
 
+function getQueryString(key: string): string | null {
+  const raw = route.query[key]
+  const val = Array.isArray(raw) ? raw[0] : raw
+  return typeof val === 'string' && val.trim() ? val.trim() : null
+}
+
 function getQuerySprintId(): number | null {
-  const raw = Array.isArray(route.query.sprintId) ? route.query.sprintId[0] : route.query.sprintId
+  const raw = getQueryString('sprintId')
   const parsed = Number(raw)
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null
+}
+
+function applyRouteFilterQuery() {
+  const onlyMine = getQueryString('onlyMine')
+  if (onlyMine === '1' || onlyMine === 'true') {
+    filters.onlyMine = true
+  }
+  const carriedOver = getQueryString('carriedOver')
+  if (carriedOver === '1' || carriedOver === 'true') {
+    filters.onlyCarriedOver = true
+  }
+  const status = getQueryString('status')
+  if (status && WORK_ITEM_STATUS_LIST.some((s) => s.value === status)) {
+    filters.statuses = [status as WorkItemStatus]
+  }
+  const priority = getQueryString('priority')
+  if (priority && WORK_ITEM_PRIORITY_LIST.some((p) => p.value === priority)) {
+    filters.priorities = [priority as WorkItemPriority]
+  }
+  const projectId = Number(getQueryString('projectId'))
+  if (Number.isInteger(projectId) && projectId > 0) {
+    filters.projectIds = [projectId]
+  }
+  const ownerId = getQueryString('ownerId')
+  if (ownerId === 'unassigned') {
+    filters.ownerIds = ['unassigned']
+  } else if (ownerId) {
+    const parsedOwner = Number(ownerId)
+    if (Number.isInteger(parsedOwner) && parsedOwner > 0) {
+      filters.ownerIds = [parsedOwner]
+    }
+  }
 }
 
 watch(
@@ -320,6 +358,7 @@ watch(
 )
 
 onMounted(async () => {
+  applyRouteFilterQuery()
   if (!workspace.loaded) {
     await workspace.refreshAll()
   }
