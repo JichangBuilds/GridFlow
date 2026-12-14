@@ -18,7 +18,9 @@ import {
   Grid,
   Link,
   List,
+  Loading,
   MoreFilled,
+  Picture,
   Plus,
   Promotion,
   Refresh,
@@ -34,22 +36,25 @@ import {
   FEEDBACK_PRIORITY_LIST,
   FEEDBACK_STATUS_LIST,
   FEEDBACK_TYPE_LIST,
+  composeTextWithImages,
   formatRichTextSummary,
   getFeedbackPriorityMeta,
   getFeedbackStatusMeta,
   getFeedbackTypeMeta,
   getStatusMeta,
+  parseEmbeddedImages,
   type CustomerFeedbackBoardDTO,
   type CustomerFeedbackBoardStatsDTO,
   type CustomerFeedbackItemDTO,
   type CustomerReleaseDTO,
+  type EmbeddedImage,
   type FeedbackStatus,
   type FeedbackType,
   type WorkItemDTO,
   type WorkItemPriority
 } from '@proj-manager/shared'
-import { workItemApi } from '@/api'
-import { feedbackApi } from '@/api/feedback'
+import { storageApi, workItemApi } from '@/api'
+import { feedbackApi, type UpdateFeedbackItemPayload } from '@/api/feedback'
 import { useAuthStore } from '@/stores/auth'
 import { useFeedbackStore } from '@/stores/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -113,6 +118,12 @@ function canDeleteRowItem(item: CustomerFeedbackItemDTO) {
     item.status === 'PENDING' &&
     item.linkedWorkItems.length === 0
   )
+}
+
+function canEditDraftFields(item: CustomerFeedbackItemDTO) {
+  if (canReview.value) return true
+  if (!canSubmit.value) return false
+  return item.createdById === auth.user?.id && item.status === 'PENDING'
 }
 
 // Persistent UI Preferences
@@ -489,6 +500,7 @@ async function loadItems() {
 }
 
 function selectBoard(boardId: number | null) {
+  cancelInlineEdit()
   selectedBoardId.value = boardId
   selectedSectionId.value = 'all'
   boardViewTab.value = 'items'
@@ -506,6 +518,7 @@ function selectBoard(boardId: number | null) {
 }
 
 function selectOverviewTab(tab: TriageTab) {
+  cancelInlineEdit()
   overviewTab.value = tab
   filters.statuses = []
   filters.onlyUnlinked = false
@@ -732,7 +745,7 @@ async function handleQuickAdd() {
 // Inline single item update
 async function quickPatchItem(
   item: CustomerFeedbackItemDTO,
-  patch: { status?: FeedbackStatus; priority?: WorkItemPriority; type?: FeedbackType; customerReply?: string | null },
+  patch: UpdateFeedbackItemPayload,
   toast?: string
 ) {
   const updated = await feedbackApi.updateItem(item.id, patch)
@@ -741,6 +754,188 @@ async function quickPatchItem(
   if (activeFeedback.value?.id === updated.id) activeFeedback.value = updated
   if (toast) ElMessage.success(toast)
   void loadBoards()
+}
+
+// ==================== Inline Cell Editing (Single-Click Edit) ====================
+type InlineEditableField = 'content' | 'moduleName' | 'reporterName' | 'customerReply' | 'internalNote'
+
+const editingCell = ref<{ id: number; field: InlineEditableField } | null>(null)
+const editingValue = ref('')
+const editingImages = ref<EmbeddedImage[]>([])
+const inlineUploading = ref(false)
+const suppressInlineBlur = ref(false)
+const inlineEditorRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null)
+const inlineFileInputRef = ref<HTMLInputElement | null>(null)
+
+function isRichInlineField(field: InlineEditableField): boolean {
+  return field === 'content' || field === 'customerReply' || field === 'internalNote'
+}
+
+function isEditingCell(id: number, field: InlineEditableField): boolean {
+  return editingCell.value?.id === id && editingCell.value?.field === field
+}
+
+function canInlineEditField(item: CustomerFeedbackItemDTO, field: InlineEditableField): boolean {
+  if (field === 'customerReply') return canReview.value
+  if (field === 'internalNote') return canSubmit.value
+  return canEditDraftFields(item)
+}
+
+function getBoardSections(boardId: number) {
+  return boards.value.find((b) => b.id === boardId)?.sections ?? []
+}
+
+async function startInlineEdit(item: CustomerFeedbackItemDTO, field: InlineEditableField) {
+  if (!canInlineEditField(item, field)) return
+  if (window.getSelection()?.toString().trim()) return
+  if (isEditingCell(item.id, field)) return
+
+  editingCell.value = { id: item.id, field }
+  const rawVal = (item[field] ?? '') as string
+  if (isRichInlineField(field)) {
+    const parsed = parseEmbeddedImages(rawVal)
+    editingValue.value = parsed.text
+    editingImages.value = [...parsed.images]
+  } else {
+    editingValue.value = rawVal
+    editingImages.value = []
+  }
+
+  await nextTick()
+  const el = Array.isArray(inlineEditorRef.value) ? inlineEditorRef.value[0] : inlineEditorRef.value
+  el?.focus()
+  if (el && 'select' in el && (field === 'moduleName' || field === 'reporterName')) {
+    el.select()
+  }
+}
+
+function cancelInlineEdit() {
+  editingCell.value = null
+  editingValue.value = ''
+  editingImages.value = []
+  inlineUploading.value = false
+  suppressInlineBlur.value = false
+}
+
+function handleInlineBlur(item: CustomerFeedbackItemDTO, field: InlineEditableField) {
+  if (suppressInlineBlur.value || inlineUploading.value) return
+  void commitInlineEdit(item, field)
+}
+
+function triggerInlineImageUpload() {
+  suppressInlineBlur.value = true
+  inlineFileInputRef.value?.click()
+  const restore = () => {
+    window.removeEventListener('focus', restore)
+    setTimeout(() => {
+      if (!inlineUploading.value) {
+        suppressInlineBlur.value = false
+        const el = Array.isArray(inlineEditorRef.value) ? inlineEditorRef.value[0] : inlineEditorRef.value
+        el?.focus()
+      }
+    }, 250)
+  }
+  window.addEventListener('focus', restore)
+}
+
+async function uploadInlineFiles(files: File[]) {
+  const imageFiles = files.filter((f) => f.type.startsWith('image/'))
+  if (imageFiles.length === 0) return
+  inlineUploading.value = true
+  suppressInlineBlur.value = true
+  let okCount = 0
+  try {
+    for (const file of imageFiles) {
+      try {
+        const uploaded = await storageApi.uploadImage(file)
+        const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
+        editingImages.value = [...editingImages.value, { alt, url: uploaded.url }]
+        okCount++
+      } catch {
+        // axios interceptor shows error toast
+      }
+    }
+    if (okCount > 0) {
+      ElMessage.success(okCount > 1 ? `已上传 ${okCount} 张截图` : '截图已上传')
+    }
+  } finally {
+    inlineUploading.value = false
+    suppressInlineBlur.value = false
+    await nextTick()
+    const el = Array.isArray(inlineEditorRef.value) ? inlineEditorRef.value[0] : inlineEditorRef.value
+    el?.focus()
+  }
+}
+
+function handleInlinePaste(event: ClipboardEvent) {
+  const clipItems = event.clipboardData?.items
+  if (!clipItems) return
+  const files: File[] = []
+  for (const clipItem of Array.from(clipItems)) {
+    if (clipItem.kind === 'file' && clipItem.type.startsWith('image/')) {
+      const f = clipItem.getAsFile()
+      if (f) files.push(f)
+    }
+  }
+  if (files.length > 0) {
+    event.preventDefault()
+    void uploadInlineFiles(files)
+  }
+}
+
+function handleInlineFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (files.length > 0) {
+    void uploadInlineFiles(files)
+  } else {
+    suppressInlineBlur.value = false
+  }
+}
+
+function removeInlineImage(idx: number) {
+  editingImages.value = editingImages.value.filter((_, i) => i !== idx)
+}
+
+function onInlineSingleLineEnter(
+  event: KeyboardEvent,
+  item: CustomerFeedbackItemDTO,
+  field: 'moduleName' | 'reporterName'
+) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  void commitInlineEdit(item, field)
+}
+
+async function commitInlineEdit(item: CustomerFeedbackItemDTO, field: InlineEditableField) {
+  if (!isEditingCell(item.id, field)) return
+  const nextVal = isRichInlineField(field)
+    ? composeTextWithImages(editingValue.value, editingImages.value)
+    : editingValue.value.trim()
+  const prevVal = ((item[field] ?? '') as string).trim()
+  cancelInlineEdit()
+
+  if (field === 'content' && !nextVal) {
+    ElMessage.warning('反馈内容不能为空')
+    return
+  }
+  if (nextVal === prevVal) return
+
+  const patch: UpdateFeedbackItemPayload =
+    field === 'customerReply' || field === 'internalNote'
+      ? { [field]: nextVal || null }
+      : { [field]: nextVal }
+
+  await quickPatchItem(item, patch)
+  if ((field === 'moduleName' || field === 'reporterName') && selectedBoardId.value) {
+    void loadBoardFacets(selectedBoardId.value)
+  }
+}
+
+async function handleChangeSection(item: CustomerFeedbackItemDTO, sectionId: number | null) {
+  if ((item.sectionId ?? null) === sectionId) return
+  await quickPatchItem(item, { sectionId })
 }
 
 async function promptQuickReject(item: CustomerFeedbackItemDTO) {
@@ -1725,8 +1920,23 @@ async function handleImportedOrPasted() {
             </button>
           </div>
 
-          <!-- Clean 6-Column Scannable Table Card -->
+          <!-- Clean Scannable Table Card (Inline-Editable + Dedicated Customer Line Column) -->
           <div class="table-card">
+            <input
+              ref="inlineFileInputRef"
+              type="file"
+              accept="image/*"
+              multiple
+              class="hidden"
+              @change="handleInlineFileChange"
+            />
+            <datalist id="inline-fb-modules">
+              <option v-for="m in boardFacets.modules" :key="m" :value="m" />
+            </datalist>
+            <datalist id="inline-fb-reporters">
+              <option v-for="r in boardFacets.reporters" :key="r" :value="r" />
+            </datalist>
+
             <div v-if="loadingItems && items.length === 0" class="p-6">
               <el-skeleton :rows="8" animated />
             </div>
@@ -1734,12 +1944,13 @@ async function handleImportedOrPasted() {
             <div v-else class="table-scroll" :class="{ 'is-dimmed': loadingItems }">
               <table class="fb-table" :class="`is-${density}`">
                 <colgroup>
-                  <col v-if="canBatchOperate" style="width: 36px" />
+                  <col v-if="canBatchOperate" style="width: 34px" />
+                  <col :style="{ width: currentBoard ? '136px' : '152px' }" />
                   <col />
-                  <col style="width: 108px" />
-                  <col style="width: 168px" />
+                  <col style="width: 98px" />
+                  <col style="width: 146px" />
                   <col style="width: 184px" />
-                  <col style="width: 96px" />
+                  <col style="width: 142px" />
                 </colgroup>
 
                 <thead>
@@ -1752,6 +1963,7 @@ async function handleImportedOrPasted() {
                         @change="toggleSelectAll"
                       />
                     </th>
+                    <th>{{ currentBoard ? '专题 / 模块' : '客户产线' }}</th>
                     <th>反馈内容</th>
                     <th>状态</th>
                     <th>研发联动</th>
@@ -1762,7 +1974,7 @@ async function handleImportedOrPasted() {
 
                 <tbody>
                   <tr v-if="items.length === 0">
-                    <td :colspan="canBatchOperate ? 6 : 5" class="empty-td">
+                    <td :colspan="canBatchOperate ? 7 : 6" class="empty-td">
                       <div class="text-sm font-medium text-slate-600">
                         {{
                           !currentBoard && boards.length === 0
@@ -1822,14 +2034,14 @@ async function handleImportedOrPasted() {
                     :class="{
                       'is-selected': selectedSet.has(item.id),
                       'is-menu-open': activeRowMenuId === item.id,
+                      'is-editing': editingCell?.id === item.id,
                       'is-p0': item.priority === 'P0',
                       'is-p1': item.priority === 'P1',
                       'is-muted': item.status === 'REJECTED' || item.status === 'DEFERRED'
                     }"
-                    @click="openFeedbackDrawer(item)"
                   >
                     <!-- 1. Selection Checkbox -->
-                    <td v-if="canBatchOperate" class="fb-cell cell-check" @click.stop>
+                    <td v-if="canBatchOperate" class="fb-cell cell-check">
                       <input
                         type="checkbox"
                         class="row-checkbox"
@@ -1838,20 +2050,238 @@ async function handleImportedOrPasted() {
                       />
                     </td>
 
-                    <!-- 2. Core Wide Content + Calm Metadata Subline -->
+                    <!-- 2. Dedicated Customer Product Line / Section & Module Column -->
+                    <td class="fb-cell cell-board">
+                      <template v-if="!currentBoard">
+                        <button
+                          type="button"
+                          class="board-cell-link"
+                          :title="`进入「${item.boardName}」产线视图`"
+                          @click="selectBoard(item.boardId)"
+                        >
+                          <span class="board-cell-dot" :style="{ background: item.boardColor }" />
+                          <span class="truncate">{{ item.boardName }}</span>
+                        </button>
+
+                        <div class="board-sub-row">
+                          <el-dropdown
+                            v-if="canReview && getBoardSections(item.boardId).length > 0"
+                            trigger="click"
+                            @command="(sid: number | string) => handleChangeSection(item, sid === 'none' ? null : Number(sid))"
+                          >
+                            <button
+                              type="button"
+                              class="section-inline-trigger"
+                              :class="{ 'is-empty': !item.sectionName }"
+                              title="点击切换专题"
+                            >
+                              {{ item.sectionName || '专题' }}
+                            </button>
+                            <template #dropdown>
+                              <el-dropdown-menu>
+                                <el-dropdown-item command="none">不归属专题</el-dropdown-item>
+                                <el-dropdown-item
+                                  v-for="sec in getBoardSections(item.boardId)"
+                                  :key="sec.id"
+                                  :command="sec.id"
+                                >
+                                  {{ sec.name }}
+                                </el-dropdown-item>
+                              </el-dropdown-menu>
+                            </template>
+                          </el-dropdown>
+                          <span v-else-if="item.sectionName" class="section-static-text truncate">
+                            {{ item.sectionName }}
+                          </span>
+
+                          <span
+                            v-if="
+                              (item.sectionName || (canReview && getBoardSections(item.boardId).length > 0)) &&
+                              (item.moduleName || isEditingCell(item.id, 'moduleName'))
+                            "
+                            class="board-sub-sep"
+                          >
+                            /
+                          </span>
+
+                          <input
+                            v-if="isEditingCell(item.id, 'moduleName')"
+                            ref="inlineEditorRef"
+                            v-model="editingValue"
+                            list="inline-fb-modules"
+                            class="inline-mini-input"
+                            placeholder="模块名"
+                            @blur="handleInlineBlur(item, 'moduleName')"
+                            @keydown.enter="onInlineSingleLineEnter($event, item, 'moduleName')"
+                            @keydown.esc.prevent="cancelInlineEdit"
+                          />
+                          <button
+                            v-else-if="canEditDraftFields(item)"
+                            type="button"
+                            class="module-inline-trigger"
+                            :class="{ 'is-empty': !item.moduleName }"
+                            title="点击直接编辑模块"
+                            @click="startInlineEdit(item, 'moduleName')"
+                          >
+                            {{ item.moduleName || '+ 模块' }}
+                          </button>
+                          <span v-else-if="item.moduleName" class="section-static-text truncate">
+                            {{ item.moduleName }}
+                          </span>
+                        </div>
+                      </template>
+
+                      <template v-else>
+                        <div v-if="currentBoard.sections.length > 0" class="board-sec-primary">
+                          <el-dropdown
+                            v-if="canReview"
+                            trigger="click"
+                            @command="(sid: number | string) => handleChangeSection(item, sid === 'none' ? null : Number(sid))"
+                          >
+                            <button
+                              type="button"
+                              class="section-primary-trigger"
+                              :class="{ 'is-empty': !item.sectionName }"
+                              title="点击切换专题"
+                            >
+                              <span class="truncate">{{ item.sectionName || '未分专题' }}</span>
+                            </button>
+                            <template #dropdown>
+                              <el-dropdown-menu>
+                                <el-dropdown-item command="none">不归属专题</el-dropdown-item>
+                                <el-dropdown-item
+                                  v-for="sec in currentBoard.sections"
+                                  :key="sec.id"
+                                  :command="sec.id"
+                                >
+                                  {{ sec.name }}
+                                </el-dropdown-item>
+                              </el-dropdown-menu>
+                            </template>
+                          </el-dropdown>
+                          <span v-else class="section-primary-static truncate">
+                            {{ item.sectionName || '未分专题' }}
+                          </span>
+                        </div>
+
+                        <div :class="currentBoard.sections.length > 0 ? 'board-sub-row' : 'board-sec-primary'">
+                          <input
+                            v-if="isEditingCell(item.id, 'moduleName')"
+                            ref="inlineEditorRef"
+                            v-model="editingValue"
+                            list="inline-fb-modules"
+                            class="inline-mini-input"
+                            placeholder="输入模块名..."
+                            @blur="handleInlineBlur(item, 'moduleName')"
+                            @keydown.enter="onInlineSingleLineEnter($event, item, 'moduleName')"
+                            @keydown.esc.prevent="cancelInlineEdit"
+                          />
+                          <button
+                            v-else-if="canEditDraftFields(item)"
+                            type="button"
+                            class="module-inline-trigger"
+                            :class="{
+                              'is-empty': !item.moduleName,
+                              'is-primary': currentBoard.sections.length === 0
+                            }"
+                            title="点击直接编辑模块"
+                            @click="startInlineEdit(item, 'moduleName')"
+                          >
+                            {{ item.moduleName || '+ 填写模块' }}
+                          </button>
+                          <span v-else class="section-static-text truncate">
+                            {{ item.moduleName || '—' }}
+                          </span>
+                        </div>
+                      </template>
+                    </td>
+
+                    <!-- 3. Core Wide Content (Click to Edit Inline) + Calm Metadata Subline -->
                     <td class="fb-cell cell-main">
-                      <div class="main-body">
+                      <div v-if="isEditingCell(item.id, 'content')" class="inline-rich-editor">
+                        <textarea
+                          ref="inlineEditorRef"
+                          v-model="editingValue"
+                          rows="3"
+                          class="inline-textarea"
+                          placeholder="输入客户需求或问题描述，支持 ⌘/Ctrl+V 粘贴截图..."
+                          @blur="handleInlineBlur(item, 'content')"
+                          @paste="handleInlinePaste"
+                          @keydown.meta.enter.prevent="commitInlineEdit(item, 'content')"
+                          @keydown.ctrl.enter.prevent="commitInlineEdit(item, 'content')"
+                          @keydown.esc.prevent="cancelInlineEdit"
+                        />
+                        <div class="inline-rich-bar" @mousedown.prevent>
+                          <div class="inline-thumbs">
+                            <div
+                              v-for="(img, idx) in editingImages"
+                              :key="`${img.url}-${idx}`"
+                              class="inline-thumb"
+                            >
+                              <img :src="img.url" :alt="img.alt" class="inline-thumb-img" />
+                              <button
+                                type="button"
+                                class="inline-thumb-del"
+                                title="移除截图"
+                                @click="removeInlineImage(idx)"
+                              >
+                                <el-icon :size="9"><Close /></el-icon>
+                              </button>
+                            </div>
+                          </div>
+                          <div class="inline-rich-actions">
+                            <button
+                              type="button"
+                              class="inline-upload-btn"
+                              :disabled="inlineUploading"
+                              @click="triggerInlineImageUpload"
+                            >
+                              <el-icon v-if="inlineUploading" :size="11" class="is-loading"><Loading /></el-icon>
+                              <el-icon v-else :size="11"><Picture /></el-icon>
+                              <span>{{ inlineUploading ? '上传中' : '截图' }}</span>
+                            </button>
+                            <button type="button" class="inline-cancel-btn" @click="cancelInlineEdit">取消</button>
+                            <button
+                              type="button"
+                              class="inline-save-btn"
+                              :disabled="inlineUploading"
+                              title="⌘/Ctrl + Enter 保存"
+                              @click="commitInlineEdit(item, 'content')"
+                            >
+                              保存 ⌘↵
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div
+                        v-else
+                        class="main-body"
+                        :class="{ 'is-editable': canEditDraftFields(item) }"
+                        :title="canEditDraftFields(item) ? '点击直接行内编辑' : undefined"
+                        @click="canEditDraftFields(item) ? startInlineEdit(item, 'content') : openFeedbackDrawer(item)"
+                      >
                         <RichCellContent
                           :content="item.content"
                           :max-lines="density === 'compact' ? 2 : 3"
                           :compact="density === 'compact'"
                         />
+                        <span v-if="canEditDraftFields(item)" class="edit-hint-ico" aria-hidden="true">
+                          <el-icon :size="11"><Edit /></el-icon>
+                        </span>
                       </div>
 
-                      <div class="meta-line" @click.stop>
-                        <span class="meta-code font-mono-code">{{ item.displayCode }}</span>
+                      <div class="meta-line">
+                        <button
+                          type="button"
+                          class="meta-code-btn font-mono-code"
+                          title="打开详情抽屉"
+                          @click="openFeedbackDrawer(item)"
+                        >
+                          {{ item.displayCode }}
+                        </button>
 
-                        <!-- Quiet Priority Indicator (Only P0 stands out; click to change if reviewer) -->
+                        <!-- Inline Priority Dropdown -->
                         <el-dropdown
                           v-if="canReview"
                           trigger="click"
@@ -1876,18 +2306,13 @@ async function handleImportedOrPasted() {
                             </el-dropdown-menu>
                           </template>
                         </el-dropdown>
-                        <span
-                          v-else-if="item.priority === 'P0'"
-                          class="meta-p0-static"
-                        >
-                          P0
-                        </span>
+                        <span v-else-if="item.priority === 'P0'" class="meta-p0-static">P0</span>
 
                         <span class="meta-dot">·</span>
 
-                        <!-- Quiet Type Label (Only BUG tinted subtly; click to change if reviewer) -->
+                        <!-- Inline Type Dropdown -->
                         <el-dropdown
-                          v-if="canReview"
+                          v-if="canEditDraftFields(item)"
                           trigger="click"
                           @command="(v: FeedbackType) => quickPatchItem(item, { type: v })"
                         >
@@ -1911,35 +2336,32 @@ async function handleImportedOrPasted() {
                           {{ getFeedbackTypeMeta(item.type).label }}
                         </span>
 
-                        <!-- Board name in overview mode -->
-                        <template v-if="!currentBoard">
-                          <span class="meta-dot">·</span>
-                          <button
-                            type="button"
-                            class="meta-board-link"
-                            @click="selectBoard(item.boardId)"
-                          >
-                            <span class="meta-board-dot" :style="{ background: item.boardColor }" />
-                            <span class="truncate max-w-[110px]">{{ item.boardName }}</span>
-                          </button>
-                        </template>
-
-                        <!-- Section / Module -->
-                        <template v-if="item.sectionName || item.moduleName">
-                          <span class="meta-dot">·</span>
-                          <span class="meta-context truncate max-w-[160px]">
-                            {{ [item.sectionName, item.moduleName].filter(Boolean).join(' / ') }}
-                          </span>
-                        </template>
-
-                        <!-- Reporter & Date -->
-                        <template v-if="item.reporterName || item.reportedAt">
-                          <span class="meta-dot">·</span>
-                          <span class="meta-reporter">
-                            {{ item.reporterName || '客户' }}
-                            <span class="font-mono-code ml-1">{{ formatShortDate(item.reportedAt) }}</span>
-                          </span>
-                        </template>
+                        <!-- Inline Editable Reporter & Short Date -->
+                        <span class="meta-dot">·</span>
+                        <input
+                          v-if="isEditingCell(item.id, 'reporterName')"
+                          ref="inlineEditorRef"
+                          v-model="editingValue"
+                          list="inline-fb-reporters"
+                          class="inline-reporter-input"
+                          placeholder="提出人"
+                          @blur="handleInlineBlur(item, 'reporterName')"
+                          @keydown.enter="onInlineSingleLineEnter($event, item, 'reporterName')"
+                          @keydown.esc.prevent="cancelInlineEdit"
+                        />
+                        <button
+                          v-else-if="canEditDraftFields(item)"
+                          type="button"
+                          class="meta-inline-trigger"
+                          title="点击编辑提出人"
+                          @click="startInlineEdit(item, 'reporterName')"
+                        >
+                          {{ item.reporterName || '填写提出人' }}
+                        </button>
+                        <span v-else class="meta-reporter">{{ item.reporterName || '客户' }}</span>
+                        <span v-if="item.reportedAt" class="font-mono-code meta-date">
+                          {{ formatShortDate(item.reportedAt) }}
+                        </span>
 
                         <!-- Source or Release Version -->
                         <span v-if="item.source === 'PUBLIC_FORM'" class="meta-source-tag">客户提单</span>
@@ -1949,8 +2371,8 @@ async function handleImportedOrPasted() {
                       </div>
                     </td>
 
-                    <!-- 3. Status (The SINGLE Color Focal Pill per Row) -->
-                    <td class="fb-cell cell-status" @click.stop>
+                    <!-- 4. Status (The SINGLE Color Focal Pill per Row) -->
+                    <td class="fb-cell cell-status">
                       <el-dropdown
                         v-if="canReview"
                         trigger="click"
@@ -1992,8 +2414,8 @@ async function handleImportedOrPasted() {
                       </span>
                     </td>
 
-                    <!-- 4. Linked R&D WorkItems (Quiet by default; Hover reveals + Convert) -->
-                    <td class="fb-cell cell-rd" @click.stop>
+                    <!-- 5. Linked R&D WorkItems -->
+                    <td class="fb-cell cell-rd">
                       <div v-if="item.linkedWorkItems.length > 0" class="flex flex-col gap-1">
                         <button
                           v-for="wi in item.linkedWorkItems.slice(0, 2)"
@@ -2020,63 +2442,198 @@ async function handleImportedOrPasted() {
                         <span v-if="item.plannedReleaseHint" class="rd-hint truncate" :title="item.plannedReleaseHint">
                           预计 {{ item.plannedReleaseHint }}
                         </span>
-                        <template v-else-if="canConvert && item.status !== 'REJECTED'">
-                          <span class="rd-dash">—</span>
-                          <button
-                            type="button"
-                            class="convert-hover-btn"
-                            @click="openConvertModal(item, 'create')"
-                          >
-                            + 转入研发
-                          </button>
-                        </template>
+                        <button
+                          v-else-if="canConvert && item.status !== 'REJECTED'"
+                          type="button"
+                          class="convert-inline-btn"
+                          @click="openConvertModal(item, 'create')"
+                        >
+                          + 转入研发
+                        </button>
                         <span v-else class="rd-dash-static">—</span>
                       </div>
                     </td>
 
-                    <!-- 5. Customer Reply & Quiet Internal Note Indicator -->
+                    <!-- 6. Inline-Editable Customer Reply & Internal Note -->
                     <td class="fb-cell cell-reply">
-                      <div v-if="item.customerReply" class="reply-text">
-                        {{ formatRichTextSummary(item.customerReply, 72) }}
+                      <!-- Customer Reply -->
+                      <div v-if="isEditingCell(item.id, 'customerReply')" class="inline-rich-editor">
+                        <div class="inline-field-tag">对外答复（客户可见）</div>
+                        <textarea
+                          ref="inlineEditorRef"
+                          v-model="editingValue"
+                          rows="2"
+                          class="inline-textarea is-sm"
+                          placeholder="输入给客户的答复，支持粘贴截图..."
+                          @blur="handleInlineBlur(item, 'customerReply')"
+                          @paste="handleInlinePaste"
+                          @keydown.meta.enter.prevent="commitInlineEdit(item, 'customerReply')"
+                          @keydown.ctrl.enter.prevent="commitInlineEdit(item, 'customerReply')"
+                          @keydown.esc.prevent="cancelInlineEdit"
+                        />
+                        <div class="inline-rich-bar" @mousedown.prevent>
+                          <div class="inline-thumbs">
+                            <div
+                              v-for="(img, idx) in editingImages"
+                              :key="`${img.url}-${idx}`"
+                              class="inline-thumb"
+                            >
+                              <img :src="img.url" :alt="img.alt" class="inline-thumb-img" />
+                              <button
+                                type="button"
+                                class="inline-thumb-del"
+                                title="移除截图"
+                                @click="removeInlineImage(idx)"
+                              >
+                                <el-icon :size="9"><Close /></el-icon>
+                              </button>
+                            </div>
+                          </div>
+                          <div class="inline-rich-actions">
+                            <button
+                              type="button"
+                              class="inline-upload-btn"
+                              :disabled="inlineUploading"
+                              @click="triggerInlineImageUpload"
+                            >
+                              <el-icon v-if="inlineUploading" :size="11" class="is-loading"><Loading /></el-icon>
+                              <el-icon v-else :size="11"><Picture /></el-icon>
+                            </button>
+                            <button type="button" class="inline-cancel-btn" @click="cancelInlineEdit">取消</button>
+                            <button
+                              type="button"
+                              class="inline-save-btn"
+                              :disabled="inlineUploading"
+                              @click="commitInlineEdit(item, 'customerReply')"
+                            >
+                              保存
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                      <div v-if="item.internalNote" class="mt-1">
+                      <div
+                        v-else
+                        class="reply-box"
+                        :class="{ 'is-editable': canReview }"
+                        :title="canReview ? '点击直接编辑对外答复' : undefined"
+                        @click="canReview && startInlineEdit(item, 'customerReply')"
+                      >
+                        <RichCellContent
+                          v-if="item.customerReply"
+                          :content="item.customerReply"
+                          compact
+                          :max-lines="2"
+                          :max-thumbs="2"
+                        />
+                        <span v-else-if="canReview" class="reply-placeholder">点击填写答复...</span>
+                        <span v-else class="rd-dash-static">—</span>
+                      </div>
+
+                      <!-- Internal Note -->
+                      <div v-if="isEditingCell(item.id, 'internalNote')" class="inline-rich-editor mt-1.5">
+                        <div class="inline-field-tag is-note">内部备注（仅团队可见）</div>
+                        <textarea
+                          ref="inlineEditorRef"
+                          v-model="editingValue"
+                          rows="2"
+                          class="inline-textarea is-sm"
+                          placeholder="输入内部评估/研发备注..."
+                          @blur="handleInlineBlur(item, 'internalNote')"
+                          @paste="handleInlinePaste"
+                          @keydown.meta.enter.prevent="commitInlineEdit(item, 'internalNote')"
+                          @keydown.ctrl.enter.prevent="commitInlineEdit(item, 'internalNote')"
+                          @keydown.esc.prevent="cancelInlineEdit"
+                        />
+                        <div class="inline-rich-bar" @mousedown.prevent>
+                          <div class="inline-thumbs">
+                            <div
+                              v-for="(img, idx) in editingImages"
+                              :key="`${img.url}-${idx}`"
+                              class="inline-thumb"
+                            >
+                              <img :src="img.url" :alt="img.alt" class="inline-thumb-img" />
+                              <button
+                                type="button"
+                                class="inline-thumb-del"
+                                title="移除截图"
+                                @click="removeInlineImage(idx)"
+                              >
+                                <el-icon :size="9"><Close /></el-icon>
+                              </button>
+                            </div>
+                          </div>
+                          <div class="inline-rich-actions">
+                            <button
+                              type="button"
+                              class="inline-upload-btn"
+                              :disabled="inlineUploading"
+                              @click="triggerInlineImageUpload"
+                            >
+                              <el-icon v-if="inlineUploading" :size="11" class="is-loading"><Loading /></el-icon>
+                              <el-icon v-else :size="11"><Picture /></el-icon>
+                            </button>
+                            <button type="button" class="inline-cancel-btn" @click="cancelInlineEdit">取消</button>
+                            <button
+                              type="button"
+                              class="inline-save-btn"
+                              :disabled="inlineUploading"
+                              @click="commitInlineEdit(item, 'internalNote')"
+                            >
+                              保存
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                      <div v-else-if="item.internalNote || canSubmit" class="note-row">
                         <el-tooltip
+                          v-if="item.internalNote"
                           :content="formatRichTextSummary(item.internalNote, 240)"
                           placement="top"
                           :show-after="150"
                         >
-                          <span class="note-indicator" @click.stop="openFeedbackDrawer(item)">
+                          <button
+                            type="button"
+                            class="note-indicator"
+                            :title="canSubmit ? '点击直接编辑内部备注' : undefined"
+                            @click="canSubmit ? startInlineEdit(item, 'internalNote') : openFeedbackDrawer(item)"
+                          >
                             内部备注
-                          </span>
+                          </button>
                         </el-tooltip>
+                        <button
+                          v-else-if="canSubmit"
+                          type="button"
+                          class="note-add-trigger"
+                          @click="startInlineEdit(item, 'internalNote')"
+                        >
+                          + 内部备注
+                        </button>
                       </div>
-                      <span v-if="!item.customerReply && !item.internalNote" class="rd-dash-static">—</span>
                     </td>
 
-                    <!-- 6. Hover-Revealed Contextual Action + Overflow Menu -->
-                    <td class="fb-cell cell-ops" @click.stop>
-                      <div class="row-hover-ops">
+                    <!-- 7. Always-Visible Calm Compact Operations -->
+                    <td class="fb-cell cell-ops">
+                      <div class="row-ops">
                         <button
                           v-if="canReview && item.status === 'PENDING'"
                           type="button"
-                          class="op-primary-btn is-confirm"
+                          class="op-btn is-confirm"
                           @click="quickPatchItem(item, { status: 'CONFIRMED' }, `已确认 ${item.displayCode}`)"
                         >
-                          <el-icon :size="11"><Check /></el-icon>
-                          <span>确认</span>
+                          确认
                         </button>
                         <button
                           v-else-if="canConvert && item.linkedWorkItems.length === 0 && item.status !== 'REJECTED' && item.status !== 'RELEASED'"
                           type="button"
-                          class="op-primary-btn"
+                          class="op-btn is-convert"
                           @click="openConvertModal(item, 'create')"
                         >
                           转研发
                         </button>
+
                         <button
-                          v-else
                           type="button"
-                          class="op-primary-btn"
+                          class="op-btn"
                           @click="openFeedbackDrawer(item)"
                         >
                           详情
@@ -2970,7 +3527,7 @@ async function handleImportedOrPasted() {
 
 .fb-table {
   width: 100%;
-  min-width: 780px;
+  min-width: 920px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
@@ -2981,7 +3538,7 @@ async function handleImportedOrPasted() {
   top: 0;
   z-index: 4;
   height: 36px;
-  padding: 0 12px;
+  padding: 0 10px;
   background: #fafafa;
   border-bottom: 1px solid var(--border-subtle);
   font-size: 11.5px;
@@ -2992,14 +3549,16 @@ async function handleImportedOrPasted() {
 }
 
 .fb-row {
-  cursor: pointer;
   transition: background-color 110ms ease;
 }
 .fb-row:hover {
-  background: oklch(0.98 0.006 250);
+  background: oklch(0.985 0.005 250);
 }
 .fb-row.is-selected {
   background: var(--surface-selected);
+}
+.fb-row.is-editing {
+  background: #ffffff;
 }
 .fb-row.is-muted .main-body {
   opacity: 0.58;
@@ -3007,37 +3566,34 @@ async function handleImportedOrPasted() {
 
 .fb-cell {
   vertical-align: top;
-  padding: 12px 12px;
+  padding: 11px 10px;
   border-bottom: 1px solid oklch(0.945 0.006 250);
   position: relative;
 }
 .fb-table.is-compact .fb-cell {
-  padding: 8px 10px;
+  padding: 7px 9px;
 }
 .fb-row:last-child .fb-cell {
   border-bottom: none;
 }
 
-/* Subtle Priority Accent Bar on Left Edge of Main Cell */
-.cell-main {
-  padding-left: 14px;
-}
-.fb-row.is-p0 .cell-main::before {
+/* Subtle Priority Accent Bar on Leftmost Edge of Row */
+.fb-row.is-p0 > td:first-child::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 8px;
-  bottom: 8px;
+  top: 7px;
+  bottom: 7px;
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: #ef4444;
 }
-.fb-row.is-p1 .cell-main::before {
+.fb-row.is-p1 > td:first-child::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 10px;
-  bottom: 10px;
+  top: 9px;
+  bottom: 9px;
   width: 2px;
   border-radius: 0 2px 2px 0;
   background: rgba(245, 158, 11, 0.45);
@@ -3045,16 +3601,337 @@ async function handleImportedOrPasted() {
 
 .cell-check {
   text-align: center;
-  padding-top: 14px;
+  padding-top: 13px;
 }
 .fb-table.is-compact .cell-check {
-  padding-top: 10px;
+  padding-top: 9px;
 }
 .row-checkbox {
   width: 14px;
   height: 14px;
   cursor: pointer;
   accent-color: var(--brand-primary);
+}
+
+/* Dedicated Customer Product Line / Section-Module Column */
+.cell-board {
+  padding-right: 8px;
+}
+
+.board-cell-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  border: none;
+  background: transparent;
+  padding: 1px 4px;
+  margin: -1px -4px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-primary);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.board-cell-link:hover {
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+
+.board-cell-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.board-sec-primary {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.section-primary-trigger {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border: none;
+  background: transparent;
+  padding: 1px 5px;
+  margin: -1px -5px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-primary);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.section-primary-trigger:hover {
+  background: var(--surface-hover);
+  color: var(--brand-primary);
+}
+.section-primary-trigger.is-empty {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.section-primary-static {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.board-sub-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 3px;
+  min-width: 0;
+}
+.board-sub-sep {
+  font-size: 11px;
+  color: var(--border-strong);
+  user-select: none;
+}
+
+.section-inline-trigger,
+.module-inline-trigger {
+  max-width: 100%;
+  border: none;
+  background: transparent;
+  padding: 1px 4px;
+  margin: 0 -2px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  font-family: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease, opacity 110ms ease;
+}
+.section-inline-trigger:hover,
+.module-inline-trigger:hover {
+  background: oklch(0.95 0.018 255);
+  color: var(--brand-primary);
+}
+.section-inline-trigger.is-empty,
+.module-inline-trigger.is-empty {
+  color: #94a3b8;
+  opacity: 0.55;
+}
+.fb-row:hover .section-inline-trigger.is-empty,
+.fb-row:hover .module-inline-trigger.is-empty {
+  opacity: 1;
+}
+.module-inline-trigger.is-primary {
+  font-size: 12.5px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.module-inline-trigger.is-primary.is-empty {
+  font-weight: 400;
+  color: #94a3b8;
+  opacity: 0.7;
+}
+.section-static-text {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.inline-mini-input {
+  width: 100%;
+  max-width: 120px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--brand-primary);
+  background: #ffffff;
+  font-size: 11.5px;
+  font-family: inherit;
+  color: var(--text-primary);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--brand-ring);
+}
+
+/* Editable Content Area */
+.main-body {
+  position: relative;
+  border-radius: 6px;
+  padding: 2px 20px 2px 4px;
+  margin: -2px -4px;
+  transition: background-color 110ms ease;
+}
+.main-body.is-editable {
+  cursor: text;
+}
+.main-body.is-editable:hover {
+  background: oklch(0.96 0.015 255 / 0.72);
+}
+
+.edit-hint-ico {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  color: var(--brand-primary);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease;
+}
+.main-body.is-editable:hover .edit-hint-ico {
+  opacity: 0.78;
+}
+
+/* Inline Rich Editor (Unified with WorkItemGrid) */
+.inline-rich-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--brand-primary);
+  background: #ffffff;
+  box-shadow: 0 0 0 2px var(--brand-ring);
+}
+
+.inline-field-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--brand-primary);
+  line-height: 1.2;
+}
+.inline-field-tag.is-note {
+  color: #b45309;
+}
+
+.inline-textarea {
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.5;
+  font-family: inherit;
+  color: var(--text-primary);
+  resize: vertical;
+  padding: 0;
+}
+.inline-textarea.is-sm {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.inline-rich-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.inline-thumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.inline-thumb {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+}
+.inline-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.inline-thumb-del {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  border: none;
+  border-radius: 0 0 0 4px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.inline-thumb-del:hover {
+  background: #dc2626;
+}
+
+.inline-rich-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.inline-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px dashed var(--border-strong);
+  background: #f8fafc;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.inline-upload-btn:hover:not(:disabled) {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+
+.inline-cancel-btn,
+.inline-save-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.inline-cancel-btn {
+  border: 1px solid var(--border-default);
+  background: #ffffff;
+  color: var(--text-secondary);
+}
+.inline-cancel-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.inline-save-btn {
+  border: 1px solid var(--brand-primary);
+  background: var(--brand-primary);
+  color: #ffffff;
+  font-weight: 600;
+}
+.inline-save-btn:hover:not(:disabled) {
+  filter: brightness(0.95);
 }
 
 /* Calm Metadata Subline under Content */
@@ -3069,9 +3946,21 @@ async function handleImportedOrPasted() {
   color: var(--text-muted);
 }
 
-.meta-code {
+.meta-code-btn {
+  border: none;
+  background: transparent;
+  padding: 0 3px;
+  margin: 0 -3px;
+  border-radius: 4px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   font-weight: 500;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.meta-code-btn:hover {
+  background: var(--brand-soft);
+  color: var(--brand-primary);
 }
 
 .meta-dot {
@@ -3091,8 +3980,8 @@ async function handleImportedOrPasted() {
   transition: background-color 110ms ease, color 110ms ease;
 }
 .meta-inline-trigger:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
+  background: oklch(0.95 0.016 255);
+  color: var(--brand-primary);
 }
 .meta-inline-trigger.is-p0-text,
 .meta-p0-static {
@@ -3108,33 +3997,24 @@ async function handleImportedOrPasted() {
   font-weight: 500;
 }
 
-.meta-board-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: none;
-  background: transparent;
-  padding: 0;
-  font: inherit;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-.meta-board-link:hover {
-  color: var(--brand-primary);
-}
-.meta-board-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-
-.meta-context {
-  color: var(--text-secondary);
+.inline-reporter-input {
+  width: 82px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--brand-primary);
+  background: #ffffff;
+  font-size: 11.5px;
+  font-family: inherit;
+  color: var(--text-primary);
+  outline: none;
 }
 
 .meta-reporter {
   color: var(--text-muted);
+}
+.meta-date {
+  color: #94a3b8;
 }
 
 .meta-source-tag {
@@ -3171,7 +4051,7 @@ async function handleImportedOrPasted() {
   transition: filter 120ms ease;
 }
 .status-pill.is-clickable:hover {
-  filter: brightness(0.96);
+  filter: brightness(0.95);
 }
 
 /* R&D Linkage Cell */
@@ -3222,94 +4102,122 @@ async function handleImportedOrPasted() {
   font-size: 11.5px;
   color: var(--text-secondary);
 }
-.rd-dash,
 .rd-dash-static {
   font-size: 12px;
   color: #cbd5e1;
 }
-.convert-hover-btn {
-  display: none;
-  padding: 2px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border-default);
-  background: var(--surface-card);
-  color: var(--brand-primary);
+.convert-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px dashed var(--border-default);
+  background: transparent;
+  color: var(--text-muted);
   font-size: 11.5px;
-  font-weight: 500;
   font-family: inherit;
   cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
-.convert-hover-btn:hover {
+.convert-inline-btn:hover {
+  border-style: solid;
   border-color: var(--brand-primary);
   background: var(--brand-soft);
-}
-.fb-row:hover .rd-dash,
-.fb-row.is-menu-open .rd-dash {
-  display: none;
-}
-.fb-row:hover .convert-hover-btn,
-.fb-row.is-menu-open .convert-hover-btn {
-  display: inline-flex;
+  color: var(--brand-primary);
 }
 
-/* Reply & Calm Internal Note */
-.reply-text {
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-secondary);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  word-break: break-word;
+/* Inline-Editable Reply & Internal Note */
+.reply-box {
+  border-radius: 6px;
+  padding: 2px 5px;
+  margin: -2px -5px;
+  min-height: 22px;
+  transition: background-color 110ms ease;
+}
+.reply-box.is-editable {
+  cursor: text;
+}
+.reply-box.is-editable:hover {
+  background: oklch(0.96 0.015 255 / 0.72);
+}
+
+.reply-placeholder {
+  font-size: 11.5px;
+  color: #cbd5e1;
+  transition: color 110ms ease;
+}
+.reply-box.is-editable:hover .reply-placeholder {
+  color: var(--text-muted);
+}
+
+.note-row {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
 }
 
 .note-indicator {
   display: inline-flex;
   align-items: center;
+  border: none;
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--surface-hover);
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 10.5px;
   font-weight: 500;
+  font-family: inherit;
   cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 .note-indicator:hover {
-  color: var(--text-primary);
-  background: var(--border-subtle);
+  color: var(--brand-primary);
+  background: var(--brand-soft);
 }
 
-/* Hover-Revealed Row Operations */
+.note-add-trigger {
+  border: none;
+  background: transparent;
+  padding: 0 3px;
+  margin-left: -3px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 110ms ease, background-color 110ms ease;
+}
+.fb-row:hover .note-add-trigger {
+  color: #94a3b8;
+}
+.note-add-trigger:hover {
+  color: var(--brand-primary) !important;
+  background: var(--brand-soft);
+}
+
+/* Always-Visible Calm Compact Row Operations */
 .cell-ops {
   text-align: right;
+  white-space: nowrap;
 }
 
-.row-hover-ops {
+.row-ops {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease;
-}
-.fb-row:hover .row-hover-ops,
-.fb-row.is-selected .row-hover-ops,
-.fb-row.is-menu-open .row-hover-ops {
-  opacity: 1;
-  pointer-events: auto;
 }
 
-.op-primary-btn {
+.op-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  justify-content: center;
   height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border-default);
-  background: var(--surface-card);
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 500;
@@ -3318,35 +4226,50 @@ async function handleImportedOrPasted() {
   white-space: nowrap;
   transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
-.op-primary-btn:hover {
-  border-color: var(--brand-primary);
-  color: var(--brand-primary);
-  background: var(--brand-soft);
+.op-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  background: var(--surface-hover);
 }
-.op-primary-btn.is-confirm {
-  border-color: #86efac;
+.op-btn.is-confirm {
+  border-color: #bbf7d0;
   background: #f0fdf4;
   color: #15803d;
 }
-.op-primary-btn.is-confirm:hover {
+.op-btn.is-confirm:hover {
+  border-color: #86efac;
   background: #dcfce7;
+}
+.op-btn.is-convert {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.op-btn.is-convert:hover {
+  border-color: #93c5fd;
+  background: #dbeafe;
 }
 
 .op-more-btn {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  background: transparent;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
   color: var(--text-muted);
   display: inline-grid;
   place-items: center;
   cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
 .op-more-btn:hover {
-  border-color: var(--border-subtle);
-  background: var(--surface-card);
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
   color: var(--text-primary);
+}
+
+.hidden {
+  display: none;
 }
 
 .empty-td {
