@@ -28,6 +28,13 @@ async function start() {
   try {
     await app.listen({ port: env.PORT, host: env.HOST })
     console.log(`ProjManager Server running at http://${env.HOST}:${env.PORT}`)
+    if (env.LOGIN_CAPTCHA_IGNORED_DISABLE_FLAG) {
+      app.log.warn(
+        '检测到生产环境配置了 LOGIN_CAPTCHA_ENABLED=false，出于公网安全策略已强制保持登录滑块验证开启'
+      )
+    } else if (!env.LOGIN_CAPTCHA_ENABLED) {
+      app.log.warn('本地开发环境已通过 LOGIN_CAPTCHA_ENABLED=false 暂时关闭登录滑块验证')
+    }
   } catch (err) {
     app.log.error(err)
     await prisma.$disconnect()

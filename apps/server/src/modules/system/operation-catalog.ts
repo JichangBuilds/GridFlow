@@ -169,8 +169,12 @@ const CATALOG: Record<string, OperationMeta> = {
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
-/** 不进操作日志的路由：登录单独记录在登录日志 */
-const EXCLUDED = new Set(['POST /api/auth/login'])
+/** 不进操作日志的路由：登录与人机验证单独记录在登录日志 */
+const EXCLUDED = new Set([
+  'POST /api/auth/login',
+  'POST /api/auth/captcha/challenge',
+  'POST /api/auth/captcha/verify'
+])
 
 /**
  * 判断一次请求是否需要记录：所有写操作 + 对照表中登记的敏感读操作（如导出）。

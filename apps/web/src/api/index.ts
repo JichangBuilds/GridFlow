@@ -5,6 +5,7 @@ import type {
   HuaweiObsConfigDTO,
   HuaweiObsConfigUpdatePayload,
   HuaweiObsTestResultDTO,
+  LoginConfigDTO,
   LoginLogPagedResponse,
   LoginLogSummaryDTO,
   LoginType,
@@ -14,6 +15,9 @@ import type {
   ProjectDTO,
   RoleDTO,
   RoleMemberDTO,
+  SliderCaptchaChallengeDTO,
+  SliderCaptchaVerifyPayload,
+  SliderCaptchaVerifyResultDTO,
   SprintDeleteWorkItemAction,
   SprintDTO,
   SprintPagedResponse,
@@ -52,8 +56,34 @@ import { apiClient } from './client'
 
 // Auth
 export const authApi = {
-  async login(payload: { username: string; password: string }) {
-    const { data } = await apiClient.post<{ token: string; user: UserDTO }>('/auth/login', payload)
+  async loginConfig() {
+    const { data } = await apiClient.get<LoginConfigDTO>('/auth/login-config', {
+      silentError: true
+    })
+    return data
+  },
+  async captchaChallenge() {
+    const { data } = await apiClient.post<SliderCaptchaChallengeDTO>(
+      '/auth/captcha/challenge',
+      {},
+      { silentError: true }
+    )
+    return data
+  },
+  async captchaVerify(payload: SliderCaptchaVerifyPayload) {
+    const { data } = await apiClient.post<SliderCaptchaVerifyResultDTO>(
+      '/auth/captcha/verify',
+      payload,
+      { silentError: true }
+    )
+    return data
+  },
+  async login(payload: { username: string; password: string; captchaToken?: string }) {
+    const { data } = await apiClient.post<{ token: string; user: UserDTO }>(
+      '/auth/login',
+      payload,
+      { silentError: true }
+    )
     return data
   },
   async me() {

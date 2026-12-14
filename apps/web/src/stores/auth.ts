@@ -53,8 +53,8 @@ export const useAuthStore = defineStore('auth', () => {
     return '/workbench'
   }
 
-  async function login(username: string, password: string) {
-    const res = await authApi.login({ username, password })
+  async function login(username: string, password: string, captchaToken?: string) {
+    const res = await authApi.login({ username, password, captchaToken })
     token.value = res.token
     user.value = res.user
     meLoaded.value = true
