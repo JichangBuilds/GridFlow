@@ -2046,6 +2046,7 @@ async function handleImportedOrPasted() {
                       'is-p1': item.priority === 'P1',
                       'is-muted': item.status === 'REJECTED' || item.status === 'DEFERRED'
                     }"
+                    @mousedown="canBatchOperate && dragSelect.onRowBodyMouseDown(item.id, $event)"
                     @mouseenter="canBatchOperate && dragSelect.onRowMouseEnter(item.id)"
                   >
                     <!-- 1. Selection Checkbox (Click & drag up/down to multi-select) -->

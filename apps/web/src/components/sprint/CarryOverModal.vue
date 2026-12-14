@@ -176,9 +176,13 @@ async function handleExecute() {
 
       <div v-if="unfinishedItems.length > 0">
         <div class="text-xs font-semibold text-slate-600 mb-1.5">
-          勾选需要顺延到下一迭代的需求（已选 {{ selectedIds.length }} 条，支持按住勾选框上下拖动连选）
+          勾选需要顺延到下一迭代的需求（已选 {{ selectedIds.length }} 条，长按任意行或拖动勾选框上下滑即可连选）
         </div>
-        <div data-drag-select-root class="border border-slate-200 rounded-lg overflow-hidden">
+        <div
+          data-drag-select-root
+          class="border border-slate-200 rounded-lg overflow-hidden"
+          @mousedown="dragSelect.onContainerMouseDown($event)"
+        >
           <el-table
             :data="unfinishedItems"
             size="small"

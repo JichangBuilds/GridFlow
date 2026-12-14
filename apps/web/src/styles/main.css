@@ -103,6 +103,12 @@ body.pm-drag-selecting * {
   -webkit-user-select: none !important;
 }
 
+/* Tactile vertical drag-select cursor feedback once row swipe/long-press engages */
+body.pm-drag-selecting-active,
+body.pm-drag-selecting-active * {
+  cursor: ns-resize !important;
+}
+
 /* Smooth compact scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
