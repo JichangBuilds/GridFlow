@@ -9,6 +9,7 @@ import {
 } from '../src/modules/feedback/sync.ts'
 import { workItemRoutes } from '../src/modules/work-items/routes.ts'
 import { feedbackRoutes } from '../src/modules/feedback/routes.ts'
+import { generateTemporaryPassword, userRoutes } from '../src/modules/users/routes.ts'
 import { registerAuthPlugin } from '../src/plugins/auth.ts'
 import { HttpError, registerErrorHandler } from '../src/lib/errors.ts'
 import { markUserLoggedInToday } from '../src/lib/login-session.ts'
@@ -480,4 +481,95 @@ test('反馈转研发需求校验目标迭代存在与已归档，批量导入�
   assert.equal(ok2.statusCode, 200)
   assert.equal(ok2.json().totalBoardsCreated, 1)
   assert.deepEqual(createdBoardNames, ['新客户乙'])
+})
+
+test('成员建号与重置密码留空时生成 12 位高强度随机临时密码，不再回退弱默认密码', async t => {
+  const pwd1 = generateTemporaryPassword()
+  const pwd2 = generateTemporaryPassword()
+  assert.equal(pwd1.length, 12)
+  assert.match(pwd1, /[A-Z]/)
+  assert.match(pwd1, /[a-z]/)
+  assert.match(pwd1, /[2-9]/)
+  assert.doesNotMatch(pwd1, /[0O1lI]/)
+  assert.notEqual(pwd1, pwd2)
+
+  const app = Fastify()
+  t.after(() => app.close())
+  registerErrorHandler(app)
+
+  const admin = {
+    id: 1,
+    username: 'admin',
+    realName: '管理员',
+    role: 'ADMIN',
+    isSuperAdmin: true,
+    permissions: ['system:user:manage']
+  }
+  const auth = async req => {
+    req.user = admin
+  }
+  app.decorate('authenticate', auth)
+  app.decorate('requirePermission', () => auth)
+
+  let savedHash = ''
+  const mockDb = {
+    user: {
+      async findUnique({ where }) {
+        if (where.id === 10) {
+          return { id: 10, username: 'dev1', realName: '研发甲', role: 'MEMBER', isActive: true, userRoles: [] }
+        }
+        return null
+      },
+      async update({ data }) {
+        savedHash = data.passwordHash
+        return { id: 10 }
+      }
+    },
+    role: {
+      async findMany() {
+        return [{ id: 2, isSuperAdmin: false }]
+      }
+    },
+    async $transaction(fn) {
+      return fn({
+        user: {
+          async create({ data }) {
+            return {
+              id: 20,
+              username: data.username,
+              realName: data.realName,
+              role: data.role,
+              isActive: true,
+              createdAt: new Date(),
+              yunxiaoBinding: null,
+              userRoles: []
+            }
+          }
+        }
+      })
+    }
+  }
+
+  await userRoutes(app, mockDb)
+
+  const createRes = await app.inject({
+    method: 'POST',
+    url: '/api/users',
+    payload: { realName: '测试成员', username: 'testmember', roleIds: [2] }
+  })
+  assert.equal(createRes.statusCode, 201)
+  const initialPassword = createRes.json().initialPassword
+  assert.equal(initialPassword.length, 12)
+  assert.notEqual(initialPassword, '123456')
+
+  const resetRes = await app.inject({
+    method: 'POST',
+    url: '/api/users/10/reset-password',
+    payload: {}
+  })
+  assert.equal(resetRes.statusCode, 200)
+  const newPassword = resetRes.json().newPassword
+  assert.equal(newPassword.length, 12)
+  assert.notEqual(newPassword, '123456')
+  assert.ok(savedHash.startsWith('$2'))
 })

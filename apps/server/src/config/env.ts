@@ -26,7 +26,6 @@ export const env = {
       : nodeEnv === 'production'
         ? ''
         : 'http://localhost:5173',
-  DEFAULT_MEMBER_PASSWORD: process.env.DEFAULT_MEMBER_PASSWORD?.trim() || '',
   YUNXIAO_API_BASE_URL: process.env.YUNXIAO_API_BASE_URL || 'https://openapi-rdc.aliyuncs.com',
   YUNXIAO_DEFAULT_ORG_ID: process.env.YUNXIAO_DEFAULT_ORG_ID?.trim() || '',
   YUNXIAO_DEFAULT_ORG_NAME: process.env.YUNXIAO_DEFAULT_ORG_NAME?.trim() || '',
@@ -38,9 +37,4 @@ export const env = {
   /** 登录日志与操作日志保留天数 */
   LOG_RETENTION_DAYS: Math.max(1, Number(process.env.LOG_RETENTION_DAYS) || 180),
   NODE_ENV: nodeEnv
-}
-
-/** 获取初始成员密码：优先读取环境变量，否则生成一次性随机高强度密码 */
-export function resolveInitialMemberPassword(): string {
-  return env.DEFAULT_MEMBER_PASSWORD || crypto.randomBytes(9).toString('base64url')
 }

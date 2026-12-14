@@ -885,13 +885,13 @@ onMounted(async () => {
           </div>
         </el-form-item>
 
-        <el-form-item v-if="!editingUserId" label="初始密码（留空则使用系统默认密码）">
+        <el-form-item v-if="!editingUserId" label="初始密码（留空则自动生成 12 位高强度随机密码）">
           <el-input
             v-model="userForm.password"
             type="password"
             show-password
             autocomplete="new-password"
-            placeholder="留空默认由系统生成或使用默认密码，至少 6 位"
+            placeholder="留空由系统自动生成随机强密码，或手动输入至少 6 位"
           />
         </el-form-item>
       </el-form>
@@ -923,7 +923,7 @@ onMounted(async () => {
         </div>
 
         <el-radio-group v-model="resetMode" class="flex flex-col items-start gap-2">
-          <el-radio value="default">重置为系统默认初始密码</el-radio>
+          <el-radio value="default">自动生成 12 位高强度随机密码（推荐）</el-radio>
           <el-radio value="custom">指定自定义新密码</el-radio>
         </el-radio-group>
 
