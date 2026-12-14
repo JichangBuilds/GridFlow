@@ -8,11 +8,13 @@ const props = withDefaults(
     emptyText?: string
     compact?: boolean
     maxThumbs?: number
+    maxLines?: number
   }>(),
   {
     emptyText: '—',
     compact: false,
-    maxThumbs: 4
+    maxThumbs: 4,
+    maxLines: undefined
   }
 )
 
@@ -24,7 +26,14 @@ const extraCount = computed(() => Math.max(0, parsed.value.images.length - props
 
 <template>
   <div class="rich-cell" :class="{ 'is-compact': compact }">
-    <div v-if="parsed.text" class="rich-cell-text">{{ parsed.text }}</div>
+    <div
+      v-if="parsed.text"
+      class="rich-cell-text"
+      :class="{ 'is-clamped': Boolean(maxLines) }"
+      :style="maxLines ? { '--rich-max-lines': String(maxLines) } : undefined"
+    >
+      {{ parsed.text }}
+    </div>
     <span v-else-if="parsed.images.length === 0" class="rich-cell-empty">{{ emptyText }}</span>
 
     <div
@@ -64,10 +73,17 @@ const extraCount = computed(() => Math.max(0, parsed.value.images.length - props
 
 .rich-cell-text {
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--text-primary);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.rich-cell-text.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--rich-max-lines, 3);
+  overflow: hidden;
 }
 
 .rich-cell.is-compact .rich-cell-text {

@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  ArrowDown,
-  ArrowUp,
   Box,
   Check,
   Close,
@@ -14,7 +12,13 @@ import {
   DocumentCopy,
   Download,
   Edit,
+  Expand,
+  Filter,
+  Fold,
+  Grid,
   Link,
+  List,
+  MoreFilled,
   Plus,
   Promotion,
   Refresh,
@@ -67,6 +71,7 @@ const auth = useAuthStore()
 const workspace = useWorkspaceStore()
 const feedbackStore = useFeedbackStore()
 
+// Permissions
 const canSubmit = computed(() => auth.canAny(['feedback:submit', 'feedback:review']))
 const canSelfSubmit = computed(() => auth.can('feedback:submit'))
 const canReview = computed(() => auth.can('feedback:review'))
@@ -90,6 +95,16 @@ const hasRailFoot = computed(
   () => canManageBoards.value || canImport.value || canViewArchivedBoards.value
 )
 
+const hasBoardMoreMenu = computed(
+  () =>
+    canSubmit.value ||
+    canImport.value ||
+    canExport.value ||
+    canManageShare.value ||
+    canManageReleases.value ||
+    canManageBoards.value
+)
+
 function canDeleteRowItem(item: CustomerFeedbackItemDTO) {
   if (canDeleteFeedback.value) return true
   if (!canSelfSubmit.value) return false
@@ -100,7 +115,22 @@ function canDeleteRowItem(item: CustomerFeedbackItemDTO) {
   )
 }
 
-// Boards state
+// Persistent UI Preferences
+const RAIL_COLLAPSED_KEY = 'pm_fb_rail_collapsed'
+const DENSITY_KEY = 'pm_fb_density'
+
+const savedRailCollapsed = localStorage.getItem(RAIL_COLLAPSED_KEY)
+const railCollapsed = ref(
+  savedRailCollapsed !== null ? savedRailCollapsed === '1' : window.innerWidth < 1180
+)
+watch(railCollapsed, (v) => localStorage.setItem(RAIL_COLLAPSED_KEY, v ? '1' : '0'))
+
+const density = ref<'compact' | 'comfortable'>(
+  localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable'
+)
+watch(density, (v) => localStorage.setItem(DENSITY_KEY, v))
+
+// Boards & Mode State
 const boards = ref<CustomerFeedbackBoardDTO[]>([])
 const globalStats = ref<CustomerFeedbackBoardStatsDTO>({
   total: 0,
@@ -118,16 +148,22 @@ const globalStats = ref<CustomerFeedbackBoardStatsDTO>({
 const loadingBoards = ref(false)
 const includeArchived = ref(false)
 const selectedBoardId = ref<number | null>(null)
-const showHealthCards = ref(true)
+
+// Overview mode: 'list' (triage table) vs 'boards' (customer overview cards)
+const overviewViewMode = ref<'list' | 'boards'>('list')
 
 // Single-board tab state ('items' vs 'releases') & section filter
 const boardViewTab = ref<'items' | 'releases'>('items')
 const selectedSectionId = ref<number | 'all'>('all')
 const boardFacets = ref<{ modules: string[]; reporters: string[] }>({ modules: [], reporters: [] })
 
-// Triage quick tab for overview mode
+// Triage quick tab for overview list mode
 type TriageTab = 'pending' | 'unlinked_confirmed' | 'active' | 'completed' | 'deferred' | 'all'
 const overviewTab = ref<TriageTab>('pending')
+
+// Filter popover & active dropdown row tracking
+const filterPopoverOpen = ref(false)
+const activeRowMenuId = ref<number | null>(null)
 
 // Items state
 const items = ref<CustomerFeedbackItemDTO[]>([])
@@ -167,7 +203,9 @@ const allSelected = computed(
   () => items.value.length > 0 && items.value.every((i) => selectedSet.value.has(i.id))
 )
 
-// Inline quick-add form (single board mode)
+// On-demand inline quick-add bar (Single Board Mode)
+const quickAddOpen = ref(false)
+const quickAddContentRef = ref<HTMLInputElement | null>(null)
 const quickAdd = reactive({
   reporterName: '',
   moduleName: '',
@@ -176,6 +214,19 @@ const quickAdd = reactive({
   content: ''
 })
 const quickAdding = ref(false)
+
+function openQuickAdd() {
+  if (!currentBoard.value) return
+  if (boardViewTab.value !== 'items') boardViewTab.value = 'items'
+  quickAddOpen.value = true
+  void nextTick(() => {
+    quickAddContentRef.value?.focus()
+  })
+}
+
+function closeQuickAdd() {
+  quickAddOpen.value = false
+}
 
 // Dialogs & Drawers
 const boardDialogVisible = ref(false)
@@ -197,7 +248,6 @@ const pasteVisible = ref(false)
 const releaseModalVisible = ref(false)
 const editingRelease = ref<CustomerReleaseDTO | null>(null)
 
-// Linked WorkItem Drawer
 const workItemDrawerVisible = ref(false)
 const activeWorkItem = ref<WorkItemDTO | null>(null)
 
@@ -209,29 +259,128 @@ const activeBoardStats = computed(() =>
   currentBoard.value ? currentBoard.value.stats : globalStats.value
 )
 
-const boardPulseSegments = computed(() => {
+// 4 harmonized macro progress segments (calm & scannable)
+const macroProgressSegments = computed(() => {
   const s = activeBoardStats.value
   return [
-    { key: 'released', label: '已上线', count: s.released, color: '#16a34a', statuses: ['RELEASED'] as FeedbackStatus[] },
-    { key: 'completed', label: '已完成', count: s.completed, color: '#0d9488', statuses: ['COMPLETED'] as FeedbackStatus[] },
-    { key: 'progress', label: '处理中', count: s.inProgress, color: '#0284c7', statuses: ['IN_PROGRESS'] as FeedbackStatus[] },
-    { key: 'scheduled', label: '已排期', count: s.scheduled, color: '#4f46e5', statuses: ['SCHEDULED'] as FeedbackStatus[] },
-    { key: 'confirmed', label: '已确认', count: s.confirmed, color: '#2563eb', statuses: ['CONFIRMED'] as FeedbackStatus[] },
-    { key: 'pending', label: '待确认', count: s.pending, color: '#f59e0b', statuses: ['PENDING'] as FeedbackStatus[] },
-    { key: 'deferred', label: '暂缓', count: s.deferred, color: '#94a3b8', statuses: ['DEFERRED'] as FeedbackStatus[] },
-    { key: 'rejected', label: '不处理', count: s.rejected, color: '#cbd5e1', statuses: ['REJECTED'] as FeedbackStatus[] }
+    {
+      key: 'done',
+      label: '已闭环',
+      count: s.released + s.completed,
+      color: '#16a34a',
+      statuses: ['RELEASED', 'COMPLETED'] as FeedbackStatus[]
+    },
+    {
+      key: 'progress',
+      label: '推进中',
+      count: s.confirmed + s.scheduled + s.inProgress,
+      color: '#2563eb',
+      statuses: ['CONFIRMED', 'SCHEDULED', 'IN_PROGRESS'] as FeedbackStatus[]
+    },
+    {
+      key: 'pending',
+      label: '待确认',
+      count: s.pending,
+      color: '#f59e0b',
+      statuses: ['PENDING'] as FeedbackStatus[]
+    },
+    {
+      key: 'shelved',
+      label: '搁置',
+      count: s.deferred + s.rejected,
+      color: '#cbd5e1',
+      statuses: ['DEFERRED', 'REJECTED'] as FeedbackStatus[]
+    }
   ].filter((seg) => seg.count > 0)
 })
 
-const hasActiveFilters = computed(
+// Detailed 8-status breakdown shown on hover popover
+const detailedStatusBreakdown = computed(() => {
+  const s = activeBoardStats.value
+  const counts: Record<FeedbackStatus, number> = {
+    PENDING: s.pending,
+    CONFIRMED: s.confirmed,
+    SCHEDULED: s.scheduled,
+    IN_PROGRESS: s.inProgress,
+    COMPLETED: s.completed,
+    RELEASED: s.released,
+    DEFERRED: s.deferred,
+    REJECTED: s.rejected
+  }
+  return FEEDBACK_STATUS_LIST.map((meta) => ({
+    ...meta,
+    count: counts[meta.value]
+  })).filter((row) => row.count > 0)
+})
+
+const advancedFilterCount = computed(
   () =>
-    Boolean(filters.keyword.trim()) ||
-    filters.boardIds.length > 0 ||
-    filters.statuses.length > 0 ||
-    filters.types.length > 0 ||
-    filters.priorities.length > 0 ||
-    filters.onlyUnlinked
+    (selectedBoardId.value === null ? filters.boardIds.length : 0) +
+    filters.statuses.length +
+    filters.types.length +
+    filters.priorities.length +
+    (filters.onlyUnlinked ? 1 : 0)
 )
+
+const hasActiveFilters = computed(
+  () => Boolean(filters.keyword.trim()) || advancedFilterCount.value > 0
+)
+
+interface FilterChip {
+  key: string
+  label: string
+  clear: () => void
+}
+
+const activeFilterChips = computed<FilterChip[]>(() => {
+  const chips: FilterChip[] = []
+  if (filters.keyword.trim()) {
+    chips.push({
+      key: 'kw',
+      label: `关键词：${filters.keyword.trim()}`,
+      clear: () => (filters.keyword = '')
+    })
+  }
+  if (selectedBoardId.value === null) {
+    for (const id of filters.boardIds) {
+      const name = boards.value.find((b) => b.id === id)?.name ?? `#${id}`
+      chips.push({
+        key: `board-${id}`,
+        label: `客户：${name}`,
+        clear: () => (filters.boardIds = filters.boardIds.filter((v) => v !== id))
+      })
+    }
+  }
+  for (const st of filters.statuses) {
+    chips.push({
+      key: `st-${st}`,
+      label: `状态：${getFeedbackStatusMeta(st).label}`,
+      clear: () => (filters.statuses = filters.statuses.filter((v) => v !== st))
+    })
+  }
+  for (const t of filters.types) {
+    chips.push({
+      key: `type-${t}`,
+      label: `类型：${getFeedbackTypeMeta(t).label}`,
+      clear: () => (filters.types = filters.types.filter((v) => v !== t))
+    })
+  }
+  for (const p of filters.priorities) {
+    chips.push({
+      key: `pri-${p}`,
+      label: `优先级：${getFeedbackPriorityMeta(p).label}`,
+      clear: () => (filters.priorities = filters.priorities.filter((v) => v !== p))
+    })
+  }
+  if (filters.onlyUnlinked) {
+    chips.push({
+      key: 'unlinked',
+      label: '仅未转研发',
+      clear: () => (filters.onlyUnlinked = false)
+    })
+  }
+  return chips
+})
 
 function isSegmentActive(statuses: FeedbackStatus[]) {
   return (
@@ -242,9 +391,18 @@ function isSegmentActive(statuses: FeedbackStatus[]) {
 
 function toggleSegment(statuses: FeedbackStatus[]) {
   if (!selectedBoardId.value) {
+    overviewViewMode.value = 'list'
     overviewTab.value = 'all'
+  } else if (boardViewTab.value !== 'items') {
+    boardViewTab.value = 'items'
   }
   filters.statuses = isSegmentActive(statuses) ? [] : [...statuses]
+}
+
+const currentYearPrefix = `${dayjs().format('YYYY')}-`
+function formatShortDate(dateStr: string) {
+  if (!dateStr) return ''
+  return dateStr.startsWith(currentYearPrefix) ? dateStr.slice(5) : dateStr
 }
 
 async function loadBoards() {
@@ -334,6 +492,7 @@ function selectBoard(boardId: number | null) {
   selectedBoardId.value = boardId
   selectedSectionId.value = 'all'
   boardViewTab.value = 'items'
+  quickAddOpen.value = false
   pagination.page = 1
   selectedIds.value = []
   filters.statuses = []
@@ -356,6 +515,14 @@ function selectOverviewTab(tab: TriageTab) {
 
 function clearFilters() {
   filters.keyword = ''
+  filters.boardIds = []
+  filters.statuses = []
+  filters.types = []
+  filters.priorities = []
+  filters.onlyUnlinked = false
+}
+
+function clearAdvancedFilters() {
   filters.boardIds = []
   filters.statuses = []
   filters.types = []
@@ -420,7 +587,7 @@ onBeforeUnmount(() => {
   if (filterTimer) clearTimeout(filterTimer)
 })
 
-// Board dialogs
+// Board dialogs & commands
 function openCreateBoard() {
   boardDialogTarget.value = null
   boardDialogTab.value = 'basic'
@@ -433,12 +600,23 @@ function openEditBoard(board: CustomerFeedbackBoardDTO, tab: 'basic' | 'sections
   boardDialogVisible.value = true
 }
 
+function handleBoardHeaderCommand(cmd: string) {
+  if (!currentBoard.value) return
+  if (cmd === 'paste') pasteVisible.value = true
+  else if (cmd === 'import') importVisible.value = true
+  else if (cmd === 'export-customer') void handleExport('customer')
+  else if (cmd === 'export-internal') void handleExport('internal')
+  else if (cmd === 'share') openEditBoard(currentBoard.value, 'share')
+  else if (cmd === 'release') openCreateRelease()
+  else if (cmd === 'sections') openEditBoard(currentBoard.value, 'sections')
+  else if (cmd === 'settings') openEditBoard(currentBoard.value, 'basic')
+}
+
 async function handleBoardSaved(boardId?: number) {
   await loadBoards()
   if (boardId && !selectedBoardId.value && !boardDialogTarget.value) {
     selectBoard(boardId)
   } else if (selectedBoardId.value) {
-    // If the currently open board got archived and archived boards are hidden, fall back to overview
     if (!boards.value.some((b) => b.id === selectedBoardId.value)) {
       selectedBoardId.value = null
       selectedSectionId.value = 'all'
@@ -545,6 +723,7 @@ async function handleQuickAdd() {
     quickAdd.content = ''
     ElMessage.success('已新增客户反馈')
     await Promise.all([loadItems(), loadBoards(), loadBoardFacets(selectedBoardId.value)])
+    void nextTick(() => quickAddContentRef.value?.focus())
   } finally {
     quickAdding.value = false
   }
@@ -600,6 +779,32 @@ async function handleDeleteItem(item: CustomerFeedbackItemDTO) {
   await feedbackApi.removeItem(item.id)
   ElMessage.success(`已删除 ${item.displayCode}`)
   await Promise.all([loadItems(), loadBoards()])
+}
+
+function handleRowMoreCommand(item: CustomerFeedbackItemDTO, cmd: string) {
+  if (cmd === 'confirm') {
+    void quickPatchItem(item, { status: 'CONFIRMED' }, `已确认 ${item.displayCode}`)
+  } else if (cmd === 'convert') {
+    openConvertModal(item, 'create')
+  } else if (cmd === 'link') {
+    openConvertModal(item, 'link')
+  } else if (cmd === 'defer') {
+    void quickPatchItem(item, { status: 'DEFERRED' }, `已将 ${item.displayCode} 移入暂缓池`)
+  } else if (cmd === 'reject') {
+    void promptQuickReject(item)
+  } else if (cmd === 'delete') {
+    void handleDeleteItem(item)
+  } else if (cmd === 'detail') {
+    openFeedbackDrawer(item)
+  }
+}
+
+function hasRowMoreMenu(item: CustomerFeedbackItemDTO): boolean {
+  return (
+    canConvert.value ||
+    (canReview.value && item.status !== 'RELEASED') ||
+    canDeleteRowItem(item)
+  )
 }
 
 // Selection & Bulk Actions
@@ -670,7 +875,6 @@ async function openLinkedWorkItem(workItemId: number) {
 
 async function handleWorkItemUpdated(updated: WorkItemDTO) {
   activeWorkItem.value = updated
-  // Refresh feedback list & boards to show auto-synced status immediately
   await Promise.all([loadItems(), loadBoards()])
 }
 
@@ -734,18 +938,28 @@ async function handleImportedOrPasted() {
 
 <template>
   <div class="fb-page">
-    <!-- Left Customer Board Rail -->
-    <aside class="fb-rail">
+    <!-- Left Customer Board Rail (Collapsible) -->
+    <aside v-show="!railCollapsed" class="fb-rail">
       <div class="rail-head">
-        <span class="rail-title">客户产线反馈本</span>
-        <button
-          type="button"
-          class="rail-icon-btn"
-          title="刷新"
-          @click="loadBoards(); loadItems()"
-        >
-          <el-icon :size="13"><Refresh /></el-icon>
-        </button>
+        <span class="rail-title">客户反馈本</span>
+        <div class="flex items-center gap-0.5">
+          <button
+            type="button"
+            class="rail-icon-btn"
+            title="刷新"
+            @click="loadBoards(); loadItems()"
+          >
+            <el-icon :size="13"><Refresh /></el-icon>
+          </button>
+          <button
+            type="button"
+            class="rail-icon-btn"
+            title="收起侧栏以扩展表格视野"
+            @click="railCollapsed = true"
+          >
+            <el-icon :size="14"><Fold /></el-icon>
+          </button>
+        </div>
       </div>
 
       <div class="rail-list">
@@ -794,6 +1008,7 @@ async function handleImportedOrPasted() {
             {{ b.stats.pending }}
           </span>
           <span v-else class="rail-count font-mono-code">{{ b.stats.total }}</span>
+
           <span v-if="hasRailBoardActions" class="rail-actions">
             <button
               v-if="canManageBoards || canManageShare"
@@ -831,11 +1046,15 @@ async function handleImportedOrPasted() {
       </div>
 
       <div v-if="hasRailFoot" class="rail-foot">
-        <el-button v-if="canManageBoards" size="small" type="primary" :icon="Plus" class="w-full" @click="openCreateBoard">
+        <el-button
+          v-if="canManageBoards"
+          size="small"
+          plain
+          :icon="Plus"
+          class="w-full"
+          @click="openCreateBoard"
+        >
           新建客户反馈本
-        </el-button>
-        <el-button v-if="canImport" size="small" plain :icon="Link" class="w-full !ml-0" @click="tencentBatchVisible = true">
-          腾讯文档一键导入
         </el-button>
         <label v-if="canViewArchivedBoards" class="rail-archive-toggle">
           <input v-model="includeArchived" type="checkbox" />
@@ -846,107 +1065,110 @@ async function handleImportedOrPasted() {
 
     <!-- Right Main Workspace -->
     <div class="fb-main">
-      <!-- Header -->
+      <!-- Minimal Header (Layer 1) -->
       <header class="fb-header">
-        <div class="fb-header-top">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2.5 flex-wrap">
-              <template v-if="currentBoard">
-                <span class="w-3 h-3 rounded-full shrink-0" :style="{ background: currentBoard.color }" />
-                <h1 class="fb-title">{{ currentBoard.name }}</h1>
-                <span class="code-chip font-mono-code">{{ currentBoard.code }}</span>
-                <span v-if="currentBoard.isArchived" class="meta-chip" style="background: #fef3c7; color: #b45309; border-color: #fde68a">
-                  已归档
-                </span>
-                <span v-if="currentBoard.defaultProject" class="meta-chip">
-                  默认项目：{{ currentBoard.defaultProject.name }}
-                </span>
-                <span
-                  v-if="currentBoard.shareEnabled"
-                  class="meta-chip is-share cursor-pointer"
-                  title="点击复制对外分享链接"
-                  @click="copyBoardShareUrl(currentBoard)"
+        <div class="fb-header-row">
+          <div class="fb-title-group">
+            <el-tooltip v-if="railCollapsed" content="展开客户反馈本列表" placement="bottom" :show-after="150">
+              <button type="button" class="rail-expand-btn" @click="railCollapsed = false">
+                <el-icon :size="15"><Expand /></el-icon>
+              </button>
+            </el-tooltip>
+
+            <template v-if="currentBoard">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="{ background: currentBoard.color }" />
+              <h1 class="fb-title">{{ currentBoard.name }}</h1>
+              <span class="code-tag font-mono-code">{{ currentBoard.code }}</span>
+              <span v-if="currentBoard.isArchived" class="meta-text-tag is-warn">已归档</span>
+              <span v-if="currentBoard.defaultProject" class="meta-subtle-text">
+                {{ currentBoard.defaultProject.name }}
+              </span>
+              <button
+                v-if="currentBoard.shareEnabled"
+                type="button"
+                class="meta-share-pill"
+                title="点击复制客户分享链接"
+                @click="copyBoardShareUrl(currentBoard)"
+              >
+                <el-icon :size="11"><Share /></el-icon>
+                <span>共享中{{ currentBoard.allowPublicSubmit ? ' · 可提单' : '' }}</span>
+              </button>
+              <a
+                v-if="currentBoard.externalDocUrl"
+                :href="currentBoard.externalDocUrl"
+                target="_blank"
+                rel="noopener"
+                class="meta-doc-link"
+                title="打开关联的原始在线文档"
+              >
+                原文档 <el-icon :size="11"><TopRight /></el-icon>
+              </a>
+            </template>
+
+            <template v-else>
+              <h1 class="fb-title">客户反馈</h1>
+              <div class="segmented-switch" role="tablist" aria-label="总览视图切换">
+                <button
+                  type="button"
+                  class="seg-opt"
+                  :class="{ 'is-active': overviewViewMode === 'list' }"
+                  @click="overviewViewMode = 'list'"
                 >
-                  <el-icon :size="11"><Share /></el-icon>
-                  <span>已公开分享{{ currentBoard.allowPublicSubmit ? ' · 可提单' : '' }}</span>
-                </span>
-                <a
-                  v-if="currentBoard.externalDocUrl"
-                  :href="currentBoard.externalDocUrl"
-                  target="_blank"
-                  rel="noopener"
-                  class="meta-chip is-link"
+                  <el-icon :size="13"><List /></el-icon>
+                  <span>分拣列表</span>
+                </button>
+                <button
+                  type="button"
+                  class="seg-opt"
+                  :class="{ 'is-active': overviewViewMode === 'boards' }"
+                  @click="overviewViewMode = 'boards'"
                 >
-                  原在线文档 <el-icon :size="11"><TopRight /></el-icon>
-                </a>
-              </template>
-              <template v-else>
-                <h1 class="fb-title">客户反馈与需求评估</h1>
-                <span class="pm-kicker">CUSTOMER FEEDBACK</span>
-              </template>
-            </div>
-            <p class="fb-sub">
-              <template v-if="currentBoard">
-                独立记录并跟进该客户的需求与问题反馈，评估确认后一键转入产品待办或双周迭代，状态自动联动回流
-              </template>
-              <template v-else>
-                跨客户汇总查看各产线待评估反馈，集中确认、暂缓、驳回或一键批量排入双周迭代
-              </template>
-            </p>
+                  <el-icon :size="13"><Grid /></el-icon>
+                  <span>客户概览</span>
+                  <span class="seg-count font-mono-code">{{ boards.length }}</span>
+                </button>
+              </div>
+            </template>
           </div>
 
-          <div class="flex items-center gap-2 flex-wrap">
+          <!-- Right Actions (1 Primary CTA + View Segmented + Overflow Menu) -->
+          <div class="fb-header-actions">
             <template v-if="currentBoard">
-              <el-button v-if="canSubmit" size="small" :icon="DocumentCopy" @click="pasteVisible = true">
-                粘贴建行
-              </el-button>
-              <el-button v-if="canImport" size="small" :icon="Upload" @click="importVisible = true">
-                导入 / 同步
-              </el-button>
-              <el-dropdown
-                v-if="canExport && canExportInternal"
-                trigger="click"
-                @command="(cmd: 'customer' | 'internal') => handleExport(cmd)"
-              >
-                <el-button size="small" :icon="Download">
-                  导出 <el-icon class="ml-1"><ArrowDown /></el-icon>
-                </el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="customer">客户同步版 (.xlsx · 隐藏内部备注)</el-dropdown-item>
-                    <el-dropdown-item command="internal">内部完整版 (.xlsx · 含研发备注与排期)</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
+              <div class="segmented-switch" role="tablist" aria-label="产线视图切换">
+                <button
+                  type="button"
+                  class="seg-opt"
+                  :class="{ 'is-active': boardViewTab === 'items' }"
+                  @click="boardViewTab = 'items'"
+                >
+                  <el-icon :size="13"><List /></el-icon>
+                  <span>反馈清单</span>
+                </button>
+                <button
+                  type="button"
+                  class="seg-opt"
+                  :class="{ 'is-active': boardViewTab === 'releases' }"
+                  @click="boardViewTab = 'releases'; loadReleases(currentBoard.id)"
+                >
+                  <el-icon :size="13"><Tickets /></el-icon>
+                  <span>版本发布</span>
+                  <span v-if="currentBoard.releaseCount > 0" class="seg-count font-mono-code">
+                    {{ currentBoard.releaseCount }}
+                  </span>
+                </button>
+              </div>
+
               <el-button
-                v-else-if="canExport"
+                v-if="boardViewTab === 'items' && canSubmit"
                 size="small"
-                :icon="Download"
-                @click="handleExport('customer')"
+                type="primary"
+                :icon="Plus"
+                @click="quickAddOpen ? closeQuickAdd() : openQuickAdd()"
               >
-                导出客户版
+                {{ quickAddOpen ? '收起录入' : '登记反馈' }}
               </el-button>
               <el-button
-                v-if="canManageShare"
-                size="small"
-                :type="currentBoard.shareEnabled ? 'success' : 'default'"
-                :plain="currentBoard.shareEnabled"
-                :icon="Share"
-                @click="openEditBoard(currentBoard, 'share')"
-              >
-                对外分享
-              </el-button>
-              <el-button
-                v-if="canManageBoards"
-                size="small"
-                :icon="Setting"
-                title="产线设置 / 归档 / 删除"
-                @click="openEditBoard(currentBoard, 'basic')"
-              >
-                产线设置
-              </el-button>
-              <el-button
-                v-if="canManageReleases"
+                v-else-if="boardViewTab === 'releases' && canManageReleases"
                 size="small"
                 type="primary"
                 :icon="Promotion"
@@ -954,16 +1176,47 @@ async function handleImportedOrPasted() {
               >
                 发布版本
               </el-button>
-            </template>
-            <template v-else>
-              <el-button
-                size="small"
-                :icon="showHealthCards ? ArrowUp : ArrowDown"
-                @click="showHealthCards = !showHealthCards"
+
+              <el-dropdown
+                v-if="hasBoardMoreMenu"
+                trigger="click"
+                placement="bottom-end"
+                @command="handleBoardHeaderCommand"
               >
-                {{ showHealthCards ? '收起客户概览' : '展开客户概览' }}
-              </el-button>
-              <el-button v-if="canImport" size="small" type="primary" plain :icon="Link" @click="tencentBatchVisible = true">
+                <el-button size="small" :icon="MoreFilled" title="更多操作" />
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="canSubmit" command="paste" :icon="DocumentCopy">
+                      粘贴批量建行
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="canImport" command="import" :icon="Upload">
+                      腾讯文档 / Excel 导入同步
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="canExport" command="export-customer" :icon="Download" :divided="canSubmit || canImport">
+                      导出客户同步版 (.xlsx)
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="canExport && canExportInternal" command="export-internal" :icon="Download">
+                      导出内部完整版 (.xlsx)
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="canManageShare" command="share" :icon="Share" divided>
+                      对外分享设置
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="canManageReleases" command="release" :icon="Promotion">
+                      发布新版本记录
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="canManageBoards" command="sections" :icon="Tickets">
+                      管理业务专题
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="canManageBoards" command="settings" :icon="Setting">
+                      产线设置 / 归档 / 删除
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </template>
+
+            <template v-else>
+              <el-button v-if="canImport" size="small" plain :icon="Link" @click="tencentBatchVisible = true">
                 腾讯文档导入
               </el-button>
               <el-button v-if="canManageBoards" size="small" type="primary" :icon="Plus" @click="openCreateBoard">
@@ -973,225 +1226,168 @@ async function handleImportedOrPasted() {
           </div>
         </div>
 
-        <!-- Pulse Progress Strip -->
-        <div class="fb-pulse">
-          <div class="pulse-total">
-            <span class="text-[11px] text-slate-400">总计</span>
-            <b class="font-mono-code text-lg leading-none">{{ activeBoardStats.total }}</b>
-          </div>
-          <div class="pulse-bar">
+        <!-- Subtle 4-Segment Micro Progress Strip (Hover reveals exact 8-state breakdown) -->
+        <div class="fb-micro-strip">
+          <el-popover placement="bottom-start" :width="260" trigger="hover" :show-after="120">
+            <template #reference>
+              <div class="micro-bar-wrap">
+                <div class="micro-bar">
+                  <button
+                    v-for="seg in macroProgressSegments"
+                    :key="seg.key"
+                    type="button"
+                    class="micro-seg"
+                    :class="{ 'is-active': isSegmentActive(seg.statuses) }"
+                    :style="{ flexGrow: seg.count, background: seg.color }"
+                    @click="toggleSegment(seg.statuses)"
+                  />
+                </div>
+              </div>
+            </template>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between text-xs font-semibold text-slate-700 pb-1 border-b border-slate-100">
+                <span>状态分布明细（点击可筛选）</span>
+                <span class="font-mono-code text-slate-500">共 {{ activeBoardStats.total }}</span>
+              </div>
+              <div v-if="detailedStatusBreakdown.length === 0" class="text-xs text-slate-400 py-1">
+                暂无反馈记录
+              </div>
+              <div v-else class="grid grid-cols-2 gap-1.5">
+                <button
+                  v-for="row in detailedStatusBreakdown"
+                  :key="row.value"
+                  type="button"
+                  class="breakdown-btn"
+                  :class="{ 'is-active': isSegmentActive([row.value]) }"
+                  @click="toggleSegment([row.value])"
+                >
+                  <span class="pm-pill-dot" :style="{ background: row.dotColor }" />
+                  <span class="flex-1 text-left">{{ row.label }}</span>
+                  <b class="font-mono-code">{{ row.count }}</b>
+                </button>
+              </div>
+            </div>
+          </el-popover>
+
+          <div class="micro-metrics">
+            <span>总计 <b class="font-mono-code text-slate-800">{{ activeBoardStats.total }}</b></span>
+            <span class="metric-sep">·</span>
             <button
-              v-for="seg in boardPulseSegments"
-              :key="seg.key"
               type="button"
-              class="pulse-seg"
-              :class="{ 'is-active': isSegmentActive(seg.statuses) }"
-              :style="{ flexGrow: seg.count, background: seg.color }"
-              :title="`点击筛选：${seg.label} (${seg.count})`"
-              @click="toggleSegment(seg.statuses)"
-            />
-          </div>
-          <div class="pulse-legend">
-            <button
-              v-for="seg in boardPulseSegments"
-              :key="seg.key"
-              type="button"
-              class="pulse-legend-btn"
-              :class="{ 'is-active': isSegmentActive(seg.statuses) }"
-              @click="toggleSegment(seg.statuses)"
+              class="metric-link"
+              :class="{ 'is-warn': activeBoardStats.pending > 0 }"
+              @click="toggleSegment(['PENDING'])"
             >
-              <i :style="{ background: seg.color }" />
-              <span>{{ seg.label }}</span>
-              <b class="font-mono-code">{{ seg.count }}</b>
+              待确认 <b class="font-mono-code">{{ activeBoardStats.pending }}</b>
             </button>
-          </div>
-          <div class="text-xs text-slate-500 ml-auto shrink-0">
-            解决率 <b class="font-mono-code text-slate-900">{{ activeBoardStats.resolutionRate }}%</b>
+            <span class="metric-sep">·</span>
+            <span>推进中 <b class="font-mono-code text-slate-700">{{ activeBoardStats.confirmed + activeBoardStats.scheduled + activeBoardStats.inProgress }}</b></span>
+            <span class="metric-sep">·</span>
+            <span>解决率 <b class="font-mono-code text-emerald-700">{{ activeBoardStats.resolutionRate }}%</b></span>
           </div>
         </div>
       </header>
 
-      <!-- Overview Customer Cards -->
-      <section v-if="!currentBoard && showHealthCards && boards.length > 0" class="health-grid-wrap">
-        <div class="health-grid">
-          <div
-            v-for="b in boards"
-            :key="b.id"
-            class="health-card"
-            @click="selectBoard(b.id)"
-          >
-            <div class="flex items-center justify-between gap-2 mb-2">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="{ background: b.color }" />
-                <span class="text-sm font-bold text-slate-800 truncate">{{ b.name }}</span>
-                <span class="text-[10.5px] font-mono-code text-slate-400">{{ b.code }}</span>
+      <!-- VIEW 1: Overview Customer Health Cards Grid -->
+      <div v-if="!currentBoard && overviewViewMode === 'boards'" class="fb-body">
+        <div v-if="loadingBoards && boards.length === 0" class="p-6">
+          <el-skeleton :rows="6" animated />
+        </div>
+        <div v-else-if="boards.length === 0" class="pm-card p-12 text-center space-y-3">
+          <div class="text-sm font-semibold text-slate-700">暂无客户反馈本</div>
+          <p class="text-xs text-slate-400 m-0">可直接粘贴腾讯文档链接一键智能建本导入，或手动创建客户产线反馈本。</p>
+          <div class="flex items-center justify-center gap-2 pt-1">
+            <el-button v-if="canImport && canManageBoards" size="small" type="primary" :icon="Link" @click="tencentBatchVisible = true">
+              腾讯文档一键导入
+            </el-button>
+            <el-button v-if="canManageBoards" size="small" plain :icon="Plus" @click="openCreateBoard">
+              新建客户反馈本
+            </el-button>
+          </div>
+        </div>
+        <div v-else class="flex-1 overflow-y-auto pr-1">
+          <div class="health-grid">
+            <div
+              v-for="b in boards"
+              :key="b.id"
+              class="health-card"
+              :class="{ 'is-archived': b.isArchived }"
+              @click="selectBoard(b.id)"
+            >
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="{ background: b.color }" />
+                  <span class="text-sm font-bold text-slate-800 truncate">{{ b.name }}</span>
+                  <span class="text-[11px] font-mono-code text-slate-400">{{ b.code }}</span>
+                </div>
+                <button
+                  v-if="b.shareEnabled"
+                  type="button"
+                  class="card-share-btn"
+                  title="点击复制对外分享链接"
+                  @click.stop="copyBoardShareUrl(b)"
+                >
+                  <el-icon :size="12"><CopyDocument /></el-icon>
+                </button>
               </div>
-              <button
-                v-if="b.shareEnabled"
-                type="button"
-                class="card-share-btn"
-                title="点击复制对外分享链接"
-                @click.stop="copyBoardShareUrl(b)"
-              >
-                <el-icon :size="12"><CopyDocument /></el-icon>
-              </button>
-            </div>
 
-            <div class="grid grid-cols-4 gap-1 text-center mb-2">
-              <div class="hc-metric">
-                <div class="hc-val font-mono-code" :class="b.stats.pending > 0 ? 'text-amber-600' : 'text-slate-400'">
-                  {{ b.stats.pending }}
+              <div class="grid grid-cols-4 gap-2 text-center mb-3">
+                <div class="hc-metric">
+                  <div class="hc-val font-mono-code" :class="b.stats.pending > 0 ? 'text-amber-600' : 'text-slate-400'">
+                    {{ b.stats.pending }}
+                  </div>
+                  <div class="hc-lbl">待确认</div>
                 </div>
-                <div class="hc-lbl">待确认</div>
-              </div>
-              <div class="hc-metric">
-                <div class="hc-val font-mono-code" :class="b.stats.confirmedUnlinked > 0 ? 'text-blue-600' : 'text-slate-400'">
-                  {{ b.stats.confirmedUnlinked }}
+                <div class="hc-metric">
+                  <div class="hc-val font-mono-code" :class="b.stats.confirmedUnlinked > 0 ? 'text-blue-600' : 'text-slate-400'">
+                    {{ b.stats.confirmedUnlinked }}
+                  </div>
+                  <div class="hc-lbl">待排期</div>
                 </div>
-                <div class="hc-lbl">待排期</div>
-              </div>
-              <div class="hc-metric">
-                <div class="hc-val font-mono-code text-sky-700">
-                  {{ b.stats.scheduled + b.stats.inProgress }}
+                <div class="hc-metric">
+                  <div class="hc-val font-mono-code text-slate-700">
+                    {{ b.stats.scheduled + b.stats.inProgress }}
+                  </div>
+                  <div class="hc-lbl">推进中</div>
                 </div>
-                <div class="hc-lbl">研发中</div>
-              </div>
-              <div class="hc-metric">
-                <div class="hc-val font-mono-code text-emerald-700">
-                  {{ b.stats.released + b.stats.completed }}
+                <div class="hc-metric">
+                  <div class="hc-val font-mono-code text-emerald-700">
+                    {{ b.stats.released + b.stats.completed }}
+                  </div>
+                  <div class="hc-lbl">已闭环</div>
                 </div>
-                <div class="hc-lbl">已完成</div>
               </div>
-            </div>
 
-            <div class="flex items-center gap-2">
-              <div class="hc-bar">
-                <div class="hc-bar-fill" :style="{ width: `${b.stats.resolutionRate}%`, background: b.color }" />
+              <div class="flex items-center gap-2 mb-2">
+                <div class="hc-bar">
+                  <div class="hc-bar-fill" :style="{ width: `${b.stats.resolutionRate}%`, background: b.color }" />
+                </div>
+                <span class="text-[11px] font-mono-code text-slate-500">{{ b.stats.resolutionRate }}%</span>
               </div>
-              <span class="text-[11px] font-mono-code text-slate-500">{{ b.stats.resolutionRate }}%</span>
+
+              <div class="flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-slate-100">
+                <span class="truncate">{{ b.defaultProject?.name || '未绑定默认项目' }}</span>
+                <span class="font-mono-code shrink-0">共 {{ b.stats.total }} 项 · {{ b.releaseCount }} 版本</span>
+              </div>
             </div>
           </div>
         </div>
-      </section>
-
-      <!-- Sub-tabs Bar -->
-      <div class="subtabs-bar">
-        <template v-if="currentBoard">
-          <div class="flex items-center gap-1 flex-wrap flex-1 min-w-0">
-            <button
-              type="button"
-              class="subtab-btn"
-              :class="{ 'is-active': boardViewTab === 'items' && selectedSectionId === 'all' }"
-              @click="boardViewTab = 'items'; selectedSectionId = 'all'"
-            >
-              全部反馈 <span class="subtab-cnt font-mono-code">{{ currentBoard.stats.total }}</span>
-            </button>
-            <button
-              v-for="sec in currentBoard.sections"
-              :key="sec.id"
-              type="button"
-              class="subtab-btn"
-              :class="{ 'is-active': boardViewTab === 'items' && selectedSectionId === sec.id }"
-              @click="boardViewTab = 'items'; selectedSectionId = sec.id"
-            >
-              <span>{{ sec.name }}</span>
-              <span class="subtab-cnt font-mono-code">{{ sec.itemCount ?? 0 }}</span>
-              <span v-if="(sec.pendingCount ?? 0) > 0" class="subtab-pending font-mono-code">
-                {{ sec.pendingCount }}
-              </span>
-            </button>
-            <button
-              v-if="canManageBoards"
-              type="button"
-              class="subtab-manage"
-              @click="openEditBoard(currentBoard, 'sections')"
-            >
-              + 专题管理
-            </button>
-          </div>
-          <button
-            type="button"
-            class="subtab-btn is-release"
-            :class="{ 'is-active': boardViewTab === 'releases' }"
-            @click="boardViewTab = 'releases'; loadReleases(currentBoard.id)"
-          >
-            <el-icon :size="13"><Tickets /></el-icon>
-            <span>版本发布记录</span>
-            <span class="subtab-cnt font-mono-code">{{ currentBoard.releaseCount }}</span>
-          </button>
-        </template>
-
-        <template v-else>
-          <div class="flex items-center gap-1 flex-wrap">
-            <button
-              type="button"
-              class="subtab-btn"
-              :class="{ 'is-active': overviewTab === 'pending' && filters.statuses.length === 0 }"
-              @click="selectOverviewTab('pending')"
-            >
-              待确认 <span class="subtab-pending font-mono-code">{{ globalStats.pending }}</span>
-            </button>
-            <button
-              type="button"
-              class="subtab-btn"
-              :class="{ 'is-active': overviewTab === 'unlinked_confirmed' && filters.statuses.length === 0 }"
-              @click="selectOverviewTab('unlinked_confirmed')"
-            >
-              已确认待排期 <span class="subtab-cnt font-mono-code">{{ globalStats.confirmedUnlinked }}</span>
-            </button>
-            <button
-              type="button"
-              class="subtab-btn"
-              :class="{ 'is-active': overviewTab === 'active' && filters.statuses.length === 0 }"
-              @click="selectOverviewTab('active')"
-            >
-              已排期 / 处理中 <span class="subtab-cnt font-mono-code">{{ globalStats.scheduled + globalStats.inProgress }}</span>
-            </button>
-            <button
-              type="button"
-              class="subtab-btn"
-              :class="{ 'is-active': overviewTab === 'completed' && filters.statuses.length === 0 }"
-              @click="selectOverviewTab('completed')"
-            >
-              已完成待发版 <span class="subtab-cnt font-mono-code">{{ globalStats.completed }}</span>
-            </button>
-            <button
-              type="button"
-              class="subtab-btn"
-              :class="{ 'is-active': overviewTab === 'deferred' && filters.statuses.length === 0 }"
-              @click="selectOverviewTab('deferred')"
-            >
-              暂缓池 <span class="subtab-cnt font-mono-code">{{ globalStats.deferred }}</span>
-            </button>
-            <button
-              type="button"
-              class="subtab-btn"
-              :class="{ 'is-active': overviewTab === 'all' && filters.statuses.length === 0 }"
-              @click="selectOverviewTab('all')"
-            >
-              全部反馈 <span class="subtab-cnt font-mono-code">{{ globalStats.total }}</span>
-            </button>
-          </div>
-        </template>
       </div>
 
-      <!-- Body: Feedback Matrix OR Releases -->
-      <div v-if="currentBoard && boardViewTab === 'releases'" class="fb-body">
-        <div class="flex items-center justify-between gap-2 mb-3">
-          <div class="text-xs text-slate-600">
-            共 <b>{{ releases.length }}</b> 个发布版本；
-            当前有 <b class="text-teal-700 font-mono-code">{{ currentBoard.stats.completed }}</b> 条「已完成」反馈等待归入新版本发布
+      <!-- VIEW 2: Single-Board Releases -->
+      <div v-else-if="currentBoard && boardViewTab === 'releases'" class="fb-body">
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-xs text-slate-500">
+            共 <b class="text-slate-800">{{ releases.length }}</b> 个发布版本；
+            当前有 <b class="text-teal-700 font-mono-code">{{ currentBoard.stats.completed }}</b> 条「已完成」反馈等待归入新版本
           </div>
-          <el-button v-if="canManageReleases" size="small" type="primary" :icon="Plus" @click="openCreateRelease">
-            生成版本发布单
-          </el-button>
         </div>
 
         <div v-loading="loadingReleases" class="flex-1 overflow-y-auto space-y-3 pr-1">
           <div v-if="releases.length === 0" class="pm-card p-10 text-center space-y-2">
             <div class="text-sm font-semibold text-slate-700">暂无版本发布记录</div>
             <p class="text-xs text-slate-400 m-0">
-              点击右上角「生成版本发布单」，系统会自动勾出该客户已完成的反馈并生成版本说明，客户分享页将同步展示。
+              点击右上角「发布版本」，系统会自动勾出该客户已完成的反馈并生成版本说明，客户分享页将同步展示。
             </p>
           </div>
 
@@ -1232,333 +1428,559 @@ async function handleImportedOrPasted() {
         </div>
       </div>
 
-      <!-- Feedback Grid Body -->
-      <div v-else class="fb-body">
-        <!-- Filter Bar -->
-        <div class="filter-bar">
-          <el-input
-            v-model="filters.keyword"
-            size="small"
-            clearable
-            :prefix-icon="Search"
-            placeholder="搜索编号 / 描述 / 提出人 / 模块 / 备注..."
-            class="w-60"
-          />
+      <!-- VIEW 3: Unified Clean Triage & Board Feedback Table (Layer 2 + Main Canvas) -->
+      <template v-else>
+        <!-- Unified Toolbar (Tabs + Compact Search/Filter/Density) -->
+        <div class="fb-toolbar">
+          <!-- Left: Single-Row Scrollable Tabs -->
+          <div class="toolbar-tabs">
+            <template v-if="currentBoard">
+              <button
+                type="button"
+                class="tab-pill"
+                :class="{ 'is-active': selectedSectionId === 'all' }"
+                @click="selectedSectionId = 'all'"
+              >
+                <span>全部</span>
+                <span class="tab-cnt font-mono-code">{{ currentBoard.stats.total }}</span>
+              </button>
+              <button
+                v-for="sec in currentBoard.sections"
+                :key="sec.id"
+                type="button"
+                class="tab-pill"
+                :class="{ 'is-active': selectedSectionId === sec.id }"
+                @click="selectedSectionId = sec.id"
+              >
+                <span>{{ sec.name }}</span>
+                <span class="tab-cnt font-mono-code">{{ sec.itemCount ?? 0 }}</span>
+                <span v-if="(sec.pendingCount ?? 0) > 0" class="tab-warn-dot" :title="`待确认 ${sec.pendingCount} 条`" />
+              </button>
+              <button
+                v-if="canManageBoards"
+                type="button"
+                class="tab-add-btn"
+                title="管理专题页签"
+                @click="openEditBoard(currentBoard, 'sections')"
+              >
+                + 专题
+              </button>
+            </template>
 
-          <el-select
-            v-if="!currentBoard"
-            v-model="filters.boardIds"
-            size="small"
-            multiple
-            collapse-tags
-            clearable
-            filterable
-            placeholder="筛选客户"
-            class="w-36"
-          >
-            <el-option v-for="b in boards" :key="b.id" :label="b.name" :value="b.id" />
-          </el-select>
-
-          <el-select
-            v-model="filters.statuses"
-            size="small"
-            multiple
-            collapse-tags
-            clearable
-            placeholder="反馈状态"
-            class="w-32"
-          >
-            <el-option v-for="st in FEEDBACK_STATUS_LIST" :key="st.value" :label="st.label" :value="st.value" />
-          </el-select>
-
-          <el-select
-            v-model="filters.priorities"
-            size="small"
-            multiple
-            collapse-tags
-            clearable
-            placeholder="优先级"
-            class="w-28"
-          >
-            <el-option v-for="p in FEEDBACK_PRIORITY_LIST" :key="p.value" :label="p.label" :value="p.value" />
-          </el-select>
-
-          <el-select
-            v-model="filters.types"
-            size="small"
-            multiple
-            collapse-tags
-            clearable
-            placeholder="类型"
-            class="w-24"
-          >
-            <el-option v-for="t in FEEDBACK_TYPE_LIST" :key="t.value" :label="t.label" :value="t.value" />
-          </el-select>
-
-          <el-checkbox v-model="filters.onlyUnlinked" size="small" border>仅未转研发</el-checkbox>
-
-          <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="clearFilters">
-            重置
-          </el-button>
-
-          <span class="ml-auto text-xs text-slate-400 font-mono-code">
-            命中 {{ pagination.total }} 条
-          </span>
-        </div>
-
-        <!-- Inline Quick Add Row (Single Board Mode) -->
-        <div v-if="currentBoard && canSubmit" class="quick-add-bar">
-          <input
-            v-model="quickAdd.reporterName"
-            list="qa-reporters"
-            class="qa-input w-24"
-            placeholder="提出人"
-          />
-          <datalist id="qa-reporters">
-            <option v-for="r in boardFacets.reporters" :key="r" :value="r" />
-          </datalist>
-          <input
-            v-model="quickAdd.moduleName"
-            list="qa-modules"
-            class="qa-input w-28"
-            placeholder="模块(可选)"
-          />
-          <datalist id="qa-modules">
-            <option v-for="m in boardFacets.modules" :key="m" :value="m" />
-          </datalist>
-          <select v-model="quickAdd.type" class="qa-select w-18">
-            <option v-for="t in FEEDBACK_TYPE_LIST" :key="t.value" :value="t.value">{{ t.label }}</option>
-          </select>
-          <select v-model="quickAdd.priority" class="qa-select w-18">
-            <option v-for="p in FEEDBACK_PRIORITY_LIST" :key="p.value" :value="p.value">{{ p.shortLabel }}</option>
-          </select>
-          <input
-            v-model="quickAdd.content"
-            class="qa-input flex-1 min-w-[200px]"
-            placeholder="+ 快速登记一条客户需求或问题反馈，按 Enter 直接保存..."
-            :disabled="quickAdding"
-            @keydown.enter.prevent="handleQuickAdd"
-          />
-          <el-button
-            size="small"
-            type="primary"
-            :icon="Plus"
-            :loading="quickAdding"
-            @click="handleQuickAdd"
-          >
-            新增
-          </el-button>
-        </div>
-
-        <!-- Table Card -->
-        <div class="table-card">
-          <div v-if="loadingItems && items.length === 0" class="p-6">
-            <el-skeleton :rows="8" animated />
+            <template v-else>
+              <button
+                type="button"
+                class="tab-pill"
+                :class="{ 'is-active': overviewTab === 'pending' && filters.statuses.length === 0 }"
+                @click="selectOverviewTab('pending')"
+              >
+                <span>待确认</span>
+                <span v-if="globalStats.pending > 0" class="tab-warn-badge font-mono-code">
+                  {{ globalStats.pending }}
+                </span>
+                <span v-else class="tab-cnt font-mono-code">0</span>
+              </button>
+              <button
+                type="button"
+                class="tab-pill"
+                :class="{ 'is-active': overviewTab === 'unlinked_confirmed' && filters.statuses.length === 0 }"
+                @click="selectOverviewTab('unlinked_confirmed')"
+              >
+                <span>待排期</span>
+                <span class="tab-cnt font-mono-code">{{ globalStats.confirmedUnlinked }}</span>
+              </button>
+              <button
+                type="button"
+                class="tab-pill"
+                :class="{ 'is-active': overviewTab === 'active' && filters.statuses.length === 0 }"
+                @click="selectOverviewTab('active')"
+              >
+                <span>处理中</span>
+                <span class="tab-cnt font-mono-code">{{ globalStats.scheduled + globalStats.inProgress }}</span>
+              </button>
+              <button
+                type="button"
+                class="tab-pill"
+                :class="{ 'is-active': overviewTab === 'completed' && filters.statuses.length === 0 }"
+                @click="selectOverviewTab('completed')"
+              >
+                <span>待发版</span>
+                <span class="tab-cnt font-mono-code">{{ globalStats.completed }}</span>
+              </button>
+              <button
+                type="button"
+                class="tab-pill"
+                :class="{ 'is-active': overviewTab === 'deferred' && filters.statuses.length === 0 }"
+                @click="selectOverviewTab('deferred')"
+              >
+                <span>暂缓</span>
+                <span class="tab-cnt font-mono-code">{{ globalStats.deferred }}</span>
+              </button>
+              <button
+                type="button"
+                class="tab-pill"
+                :class="{ 'is-active': overviewTab === 'all' && filters.statuses.length === 0 }"
+                @click="selectOverviewTab('all')"
+              >
+                <span>全部</span>
+                <span class="tab-cnt font-mono-code">{{ globalStats.total }}</span>
+              </button>
+            </template>
           </div>
 
-          <div v-else class="table-scroll" :class="{ 'is-dimmed': loadingItems }">
-            <table class="pm-grid-table" style="min-width: 1280px">
-              <colgroup>
-                <col v-if="canBatchOperate" style="width: 38px" />
-                <col style="width: 112px" />
-                <col v-if="!currentBoard" style="width: 112px" />
-                <col style="width: 118px" />
-                <col style="width: 108px" />
-                <col style="width: 340px" />
-                <col style="width: 72px" />
-                <col style="width: 76px" />
-                <col style="width: 108px" />
-                <col style="width: 200px" />
-                <col style="width: 168px" />
-                <col style="width: 118px" />
-              </colgroup>
+          <!-- Right: Compact Search + Filter Popover + Density -->
+          <div class="toolbar-controls">
+            <el-input
+              v-model="filters.keyword"
+              size="small"
+              clearable
+              :prefix-icon="Search"
+              placeholder="搜索反馈 / 编号 / 提出人..."
+              class="fb-search-input"
+            />
 
-              <thead>
-                <tr>
-                  <th v-if="canBatchOperate" class="text-center">
-                    <input type="checkbox" :checked="allSelected" @change="toggleSelectAll" />
-                  </th>
-                  <th>编号</th>
-                  <th v-if="!currentBoard">客户</th>
-                  <th>专题 / 模块</th>
-                  <th>提出人 / 日期</th>
-                  <th>需求 / 问题描述</th>
-                  <th>类型</th>
-                  <th>优先级</th>
-                  <th>反馈状态</th>
-                  <th>关联研发 / 排期</th>
-                  <th>对外答复 / 内部备注</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-
-              <tbody>
-                <tr v-if="items.length === 0">
-                  <td :colspan="canBatchOperate ? (currentBoard ? 11 : 12) : (currentBoard ? 10 : 11)" class="empty-td">
-                    <div class="text-sm font-medium text-slate-600">
-                      {{
-                        !currentBoard && boards.length === 0
-                          ? '暂无客户反馈数据，可直接粘贴腾讯文档链接一键分析并建本导入'
-                          : '当前筛选条件下暂无客户反馈'
-                      }}
-                    </div>
-                    <div class="mt-2 flex items-center justify-center gap-2 flex-wrap">
-                      <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="clearFilters">
-                        重置筛选
-                      </el-button>
-                      <el-button
-                        v-if="!currentBoard && boards.length === 0 && canImport && canManageBoards"
-                        size="small"
-                        type="primary"
-                        :icon="Link"
-                        @click="tencentBatchVisible = true"
-                      >
-                        腾讯文档链接一键导入
-                      </el-button>
-                      <el-button
-                        v-if="!currentBoard && boards.length === 0 && canManageBoards"
-                        size="small"
-                        plain
-                        :icon="Plus"
-                        @click="openCreateBoard"
-                      >
-                        手动新建客户本
-                      </el-button>
-                      <el-button v-if="currentBoard && canImport" size="small" type="primary" plain :icon="Upload" @click="importVisible = true">
-                        腾讯文档 / Excel 导入
-                      </el-button>
-                    </div>
-                  </td>
-                </tr>
-
-                <tr
-                  v-for="item in items"
-                  :key="item.id"
-                  class="pm-grid-row fb-row"
-                  :class="{ 'is-selected': selectedSet.has(item.id) }"
-                  @click="openFeedbackDrawer(item)"
+            <el-popover
+              v-model:visible="filterPopoverOpen"
+              placement="bottom-end"
+              :width="300"
+              trigger="click"
+            >
+              <template #reference>
+                <button
+                  type="button"
+                  class="toolbar-btn"
+                  :class="{ 'is-active': advancedFilterCount > 0 }"
                 >
-                  <td v-if="canBatchOperate" class="pm-grid-cell text-center" @click.stop>
-                    <input
-                      type="checkbox"
-                      :checked="selectedSet.has(item.id)"
-                      @change="toggleSelectRow(item.id)"
-                    />
-                  </td>
+                  <el-icon :size="13"><Filter /></el-icon>
+                  <span>筛选</span>
+                  <span v-if="advancedFilterCount > 0" class="filter-count font-mono-code">
+                    {{ advancedFilterCount }}
+                  </span>
+                </button>
+              </template>
 
-                  <td class="pm-grid-cell">
-                    <div class="font-mono-code text-xs font-semibold text-slate-700">{{ item.displayCode }}</div>
-                    <div v-if="item.source === 'PUBLIC_FORM'" class="text-[10px] text-blue-600 mt-0.5">客户提单</div>
-                    <div v-else-if="item.releaseVersion" class="text-[10px] text-emerald-700 font-mono-code mt-0.5">
-                      {{ item.releaseVersion }}
-                    </div>
-                  </td>
+              <div class="space-y-3 p-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-semibold text-slate-700">筛选条件</span>
+                  <button
+                    v-if="advancedFilterCount > 0"
+                    type="button"
+                    class="text-xs text-blue-600 hover:underline bg-transparent border-0 cursor-pointer p-0"
+                    @click="clearAdvancedFilters"
+                  >
+                    清空
+                  </button>
+                </div>
 
-                  <td v-if="!currentBoard" class="pm-grid-cell" @click.stop="selectBoard(item.boardId)">
-                    <span class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800 hover:text-blue-600 cursor-pointer max-w-full">
-                      <span class="pm-pill-dot shrink-0" :style="{ background: item.boardColor }" />
-                      <span class="truncate">{{ item.boardName }}</span>
-                    </span>
-                  </td>
+                <div v-if="!currentBoard" class="space-y-1">
+                  <div class="text-[11px] text-slate-500">客户产线</div>
+                  <el-select
+                    v-model="filters.boardIds"
+                    size="small"
+                    multiple
+                    collapse-tags
+                    clearable
+                    filterable
+                    placeholder="全部客户"
+                    class="w-full"
+                    :teleported="false"
+                  >
+                    <el-option v-for="b in boards" :key="b.id" :label="b.name" :value="b.id" />
+                  </el-select>
+                </div>
 
-                  <td class="pm-grid-cell">
-                    <div v-if="item.sectionName" class="text-[11px] font-medium text-slate-700 truncate">
-                      {{ item.sectionName }}
-                    </div>
-                    <div class="text-xs text-slate-500 truncate">{{ item.moduleName || (item.sectionName ? '' : '—') }}</div>
-                  </td>
+                <div class="space-y-1">
+                  <div class="text-[11px] text-slate-500">反馈状态</div>
+                  <el-select
+                    v-model="filters.statuses"
+                    size="small"
+                    multiple
+                    collapse-tags
+                    clearable
+                    placeholder="不限状态"
+                    class="w-full"
+                    :teleported="false"
+                  >
+                    <el-option v-for="st in FEEDBACK_STATUS_LIST" :key="st.value" :label="st.label" :value="st.value" />
+                  </el-select>
+                </div>
 
-                  <td class="pm-grid-cell">
-                    <div class="text-xs font-medium text-slate-700 truncate">{{ item.reporterName || '—' }}</div>
-                    <div class="text-[11px] font-mono-code text-slate-400">{{ item.reportedAt }}</div>
-                  </td>
-
-                  <td class="pm-grid-cell">
-                    <RichCellContent :content="item.content" :max-lines="3" />
-                  </td>
-
-                  <td class="pm-grid-cell" @click.stop>
-                    <el-dropdown
-                      v-if="canReview"
-                      trigger="click"
-                      @command="(v: FeedbackType) => quickPatchItem(item, { type: v })"
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="space-y-1">
+                    <div class="text-[11px] text-slate-500">类型</div>
+                    <el-select
+                      v-model="filters.types"
+                      size="small"
+                      multiple
+                      collapse-tags
+                      clearable
+                      placeholder="不限"
+                      class="w-full"
+                      :teleported="false"
                     >
-                      <span
-                        class="pm-pill compact-pill cursor-pointer"
-                        :style="{
-                          color: getFeedbackTypeMeta(item.type).color,
-                          backgroundColor: getFeedbackTypeMeta(item.type).bgColor,
-                          borderColor: getFeedbackTypeMeta(item.type).borderColor
-                        }"
+                      <el-option v-for="t in FEEDBACK_TYPE_LIST" :key="t.value" :label="t.label" :value="t.value" />
+                    </el-select>
+                  </div>
+                  <div class="space-y-1">
+                    <div class="text-[11px] text-slate-500">优先级</div>
+                    <el-select
+                      v-model="filters.priorities"
+                      size="small"
+                      multiple
+                      collapse-tags
+                      clearable
+                      placeholder="不限"
+                      class="w-full"
+                      :teleported="false"
+                    >
+                      <el-option v-for="p in FEEDBACK_PRIORITY_LIST" :key="p.value" :label="p.label" :value="p.value" />
+                    </el-select>
+                  </div>
+                </div>
+
+                <div class="pt-1 border-t border-slate-100">
+                  <el-checkbox v-model="filters.onlyUnlinked" size="small">仅查看尚未转入研发的需求</el-checkbox>
+                </div>
+              </div>
+            </el-popover>
+
+            <button
+              type="button"
+              class="toolbar-btn"
+              :title="density === 'compact' ? '当前：紧凑行高（点击切换舒适）' : '当前：舒适行高（点击切换紧凑）'"
+              @click="density = density === 'compact' ? 'comfortable' : 'compact'"
+            >
+              <span>{{ density === 'compact' ? '紧凑' : '舒适' }}</span>
+            </button>
+
+            <span class="toolbar-total font-mono-code">{{ pagination.total }} 条</span>
+          </div>
+        </div>
+
+        <div class="fb-body">
+          <!-- Active Filter Chips Strip (Only when filters applied) -->
+          <div v-if="activeFilterChips.length > 0" class="filter-chips-bar">
+            <span
+              v-for="chip in activeFilterChips"
+              :key="chip.key"
+              class="filter-chip"
+            >
+              <span>{{ chip.label }}</span>
+              <button type="button" class="chip-close" @click="chip.clear()">
+                <el-icon :size="10"><Close /></el-icon>
+              </button>
+            </span>
+            <button type="button" class="chips-clear-btn" @click="clearFilters">
+              清空筛选
+            </button>
+          </div>
+
+          <!-- On-Demand Inline Quick Add Bar (Single Board Mode) -->
+          <div v-if="currentBoard && canSubmit && quickAddOpen" class="quick-add-bar">
+            <input
+              v-model="quickAdd.reporterName"
+              list="qa-reporters"
+              class="qa-input w-24"
+              placeholder="提出人"
+              @keydown.esc="closeQuickAdd"
+            />
+            <datalist id="qa-reporters">
+              <option v-for="r in boardFacets.reporters" :key="r" :value="r" />
+            </datalist>
+            <input
+              v-model="quickAdd.moduleName"
+              list="qa-modules"
+              class="qa-input w-28"
+              placeholder="模块(可选)"
+              @keydown.esc="closeQuickAdd"
+            />
+            <datalist id="qa-modules">
+              <option v-for="m in boardFacets.modules" :key="m" :value="m" />
+            </datalist>
+            <select v-model="quickAdd.type" class="qa-select w-18">
+              <option v-for="t in FEEDBACK_TYPE_LIST" :key="t.value" :value="t.value">{{ t.label }}</option>
+            </select>
+            <select v-model="quickAdd.priority" class="qa-select w-18">
+              <option v-for="p in FEEDBACK_PRIORITY_LIST" :key="p.value" :value="p.value">{{ p.shortLabel }}</option>
+            </select>
+            <input
+              ref="quickAddContentRef"
+              v-model="quickAdd.content"
+              class="qa-input flex-1 min-w-[180px]"
+              placeholder="输入客户需求或问题描述，Enter 保存、Esc 收起..."
+              :disabled="quickAdding"
+              @keydown.enter.prevent="handleQuickAdd"
+              @keydown.esc="closeQuickAdd"
+            />
+            <el-button
+              size="small"
+              type="primary"
+              :loading="quickAdding"
+              @click="handleQuickAdd"
+            >
+              保存
+            </el-button>
+            <button type="button" class="qa-close-btn" title="收起 (Esc)" @click="closeQuickAdd">
+              <el-icon :size="13"><Close /></el-icon>
+            </button>
+          </div>
+
+          <!-- Clean 6-Column Scannable Table Card -->
+          <div class="table-card">
+            <div v-if="loadingItems && items.length === 0" class="p-6">
+              <el-skeleton :rows="8" animated />
+            </div>
+
+            <div v-else class="table-scroll" :class="{ 'is-dimmed': loadingItems }">
+              <table class="fb-table" :class="`is-${density}`">
+                <colgroup>
+                  <col v-if="canBatchOperate" style="width: 36px" />
+                  <col />
+                  <col style="width: 108px" />
+                  <col style="width: 168px" />
+                  <col style="width: 184px" />
+                  <col style="width: 96px" />
+                </colgroup>
+
+                <thead>
+                  <tr>
+                    <th v-if="canBatchOperate" class="text-center">
+                      <input
+                        type="checkbox"
+                        class="row-checkbox"
+                        :checked="allSelected"
+                        @change="toggleSelectAll"
+                      />
+                    </th>
+                    <th>反馈内容</th>
+                    <th>状态</th>
+                    <th>研发联动</th>
+                    <th>答复 / 备注</th>
+                    <th class="text-right">操作</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  <tr v-if="items.length === 0">
+                    <td :colspan="canBatchOperate ? 6 : 5" class="empty-td">
+                      <div class="text-sm font-medium text-slate-600">
+                        {{
+                          !currentBoard && boards.length === 0
+                            ? '暂无客户反馈数据，可直接粘贴腾讯文档链接一键分析并建本导入'
+                            : '当前视角下暂无客户反馈'
+                        }}
+                      </div>
+                      <div class="mt-2.5 flex items-center justify-center gap-2 flex-wrap">
+                        <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="clearFilters">
+                          清空筛选
+                        </el-button>
+                        <el-button
+                          v-if="!currentBoard && boards.length === 0 && canImport && canManageBoards"
+                          size="small"
+                          type="primary"
+                          :icon="Link"
+                          @click="tencentBatchVisible = true"
+                        >
+                          腾讯文档链接一键导入
+                        </el-button>
+                        <el-button
+                          v-if="!currentBoard && boards.length === 0 && canManageBoards"
+                          size="small"
+                          plain
+                          :icon="Plus"
+                          @click="openCreateBoard"
+                        >
+                          手动新建客户本
+                        </el-button>
+                        <el-button
+                          v-if="currentBoard && canSubmit"
+                          size="small"
+                          type="primary"
+                          plain
+                          :icon="Plus"
+                          @click="openQuickAdd"
+                        >
+                          登记第一条反馈
+                        </el-button>
+                        <el-button
+                          v-if="currentBoard && canImport"
+                          size="small"
+                          plain
+                          :icon="Upload"
+                          @click="importVisible = true"
+                        >
+                          腾讯文档 / Excel 导入
+                        </el-button>
+                      </div>
+                    </td>
+                  </tr>
+
+                  <tr
+                    v-for="item in items"
+                    :key="item.id"
+                    class="fb-row"
+                    :class="{
+                      'is-selected': selectedSet.has(item.id),
+                      'is-menu-open': activeRowMenuId === item.id,
+                      'is-p0': item.priority === 'P0',
+                      'is-p1': item.priority === 'P1',
+                      'is-muted': item.status === 'REJECTED' || item.status === 'DEFERRED'
+                    }"
+                    @click="openFeedbackDrawer(item)"
+                  >
+                    <!-- 1. Selection Checkbox -->
+                    <td v-if="canBatchOperate" class="fb-cell cell-check" @click.stop>
+                      <input
+                        type="checkbox"
+                        class="row-checkbox"
+                        :checked="selectedSet.has(item.id)"
+                        @change="toggleSelectRow(item.id)"
+                      />
+                    </td>
+
+                    <!-- 2. Core Wide Content + Calm Metadata Subline -->
+                    <td class="fb-cell cell-main">
+                      <div class="main-body">
+                        <RichCellContent
+                          :content="item.content"
+                          :max-lines="density === 'compact' ? 2 : 3"
+                          :compact="density === 'compact'"
+                        />
+                      </div>
+
+                      <div class="meta-line" @click.stop>
+                        <span class="meta-code font-mono-code">{{ item.displayCode }}</span>
+
+                        <!-- Quiet Priority Indicator (Only P0 stands out; click to change if reviewer) -->
+                        <el-dropdown
+                          v-if="canReview"
+                          trigger="click"
+                          @command="(v: WorkItemPriority) => quickPatchItem(item, { priority: v })"
+                        >
+                          <button
+                            type="button"
+                            class="meta-inline-trigger"
+                            :class="{
+                              'is-p0-text': item.priority === 'P0',
+                              'is-p1-text': item.priority === 'P1'
+                            }"
+                            title="点击调整优先级"
+                          >
+                            {{ item.priority }}
+                          </button>
+                          <template #dropdown>
+                            <el-dropdown-menu>
+                              <el-dropdown-item v-for="p in FEEDBACK_PRIORITY_LIST" :key="p.value" :command="p.value">
+                                {{ p.label }}
+                              </el-dropdown-item>
+                            </el-dropdown-menu>
+                          </template>
+                        </el-dropdown>
+                        <span
+                          v-else-if="item.priority === 'P0'"
+                          class="meta-p0-static"
+                        >
+                          P0
+                        </span>
+
+                        <span class="meta-dot">·</span>
+
+                        <!-- Quiet Type Label (Only BUG tinted subtly; click to change if reviewer) -->
+                        <el-dropdown
+                          v-if="canReview"
+                          trigger="click"
+                          @command="(v: FeedbackType) => quickPatchItem(item, { type: v })"
+                        >
+                          <button
+                            type="button"
+                            class="meta-inline-trigger"
+                            :class="{ 'is-bug-text': item.type === 'BUG' }"
+                            title="点击调整反馈类型"
+                          >
+                            {{ getFeedbackTypeMeta(item.type).label }}
+                          </button>
+                          <template #dropdown>
+                            <el-dropdown-menu>
+                              <el-dropdown-item v-for="t in FEEDBACK_TYPE_LIST" :key="t.value" :command="t.value">
+                                {{ t.label }}
+                              </el-dropdown-item>
+                            </el-dropdown-menu>
+                          </template>
+                        </el-dropdown>
+                        <span v-else :class="{ 'is-bug-text': item.type === 'BUG' }">
+                          {{ getFeedbackTypeMeta(item.type).label }}
+                        </span>
+
+                        <!-- Board name in overview mode -->
+                        <template v-if="!currentBoard">
+                          <span class="meta-dot">·</span>
+                          <button
+                            type="button"
+                            class="meta-board-link"
+                            @click="selectBoard(item.boardId)"
+                          >
+                            <span class="meta-board-dot" :style="{ background: item.boardColor }" />
+                            <span class="truncate max-w-[110px]">{{ item.boardName }}</span>
+                          </button>
+                        </template>
+
+                        <!-- Section / Module -->
+                        <template v-if="item.sectionName || item.moduleName">
+                          <span class="meta-dot">·</span>
+                          <span class="meta-context truncate max-w-[160px]">
+                            {{ [item.sectionName, item.moduleName].filter(Boolean).join(' / ') }}
+                          </span>
+                        </template>
+
+                        <!-- Reporter & Date -->
+                        <template v-if="item.reporterName || item.reportedAt">
+                          <span class="meta-dot">·</span>
+                          <span class="meta-reporter">
+                            {{ item.reporterName || '客户' }}
+                            <span class="font-mono-code ml-1">{{ formatShortDate(item.reportedAt) }}</span>
+                          </span>
+                        </template>
+
+                        <!-- Source or Release Version -->
+                        <span v-if="item.source === 'PUBLIC_FORM'" class="meta-source-tag">客户提单</span>
+                        <span v-else-if="item.releaseVersion" class="meta-version-tag font-mono-code">
+                          {{ item.releaseVersion }}
+                        </span>
+                      </div>
+                    </td>
+
+                    <!-- 3. Status (The SINGLE Color Focal Pill per Row) -->
+                    <td class="fb-cell cell-status" @click.stop>
+                      <el-dropdown
+                        v-if="canReview"
+                        trigger="click"
+                        @command="(v: FeedbackStatus) => quickPatchItem(item, { status: v }, `状态已切为「${getFeedbackStatusMeta(v).label}」`)"
                       >
-                        {{ getFeedbackTypeMeta(item.type).label }}
-                      </span>
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item v-for="t in FEEDBACK_TYPE_LIST" :key="t.value" :command="t.value">
-                            {{ t.label }}
-                          </el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
-                    <span
-                      v-else
-                      class="pm-pill compact-pill"
-                      :style="{
-                        color: getFeedbackTypeMeta(item.type).color,
-                        backgroundColor: getFeedbackTypeMeta(item.type).bgColor,
-                        borderColor: getFeedbackTypeMeta(item.type).borderColor
-                      }"
-                    >
-                      {{ getFeedbackTypeMeta(item.type).label }}
-                    </span>
-                  </td>
-
-                  <td class="pm-grid-cell" @click.stop>
-                    <el-dropdown
-                      v-if="canReview"
-                      trigger="click"
-                      @command="(v: WorkItemPriority) => quickPatchItem(item, { priority: v })"
-                    >
+                        <span
+                          class="status-pill is-clickable"
+                          :style="{
+                            color: getFeedbackStatusMeta(item.status).color,
+                            backgroundColor: getFeedbackStatusMeta(item.status).bgColor,
+                            borderColor: getFeedbackStatusMeta(item.status).borderColor
+                          }"
+                        >
+                          <span class="pm-pill-dot" :style="{ background: getFeedbackStatusMeta(item.status).dotColor }" />
+                          <span>{{ getFeedbackStatusMeta(item.status).label }}</span>
+                        </span>
+                        <template #dropdown>
+                          <el-dropdown-menu>
+                            <el-dropdown-item v-for="st in FEEDBACK_STATUS_LIST" :key="st.value" :command="st.value">
+                              <span class="inline-flex items-center gap-1.5">
+                                <span class="pm-pill-dot" :style="{ background: st.dotColor }" />
+                                <span>{{ st.label }}</span>
+                              </span>
+                            </el-dropdown-item>
+                          </el-dropdown-menu>
+                        </template>
+                      </el-dropdown>
                       <span
-                        class="pm-pill compact-pill cursor-pointer"
-                        :style="{
-                          color: getFeedbackPriorityMeta(item.priority).color,
-                          backgroundColor: getFeedbackPriorityMeta(item.priority).bgColor,
-                          borderColor: getFeedbackPriorityMeta(item.priority).borderColor
-                        }"
-                      >
-                        {{ getFeedbackPriorityMeta(item.priority).shortLabel }}
-                      </span>
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item v-for="p in FEEDBACK_PRIORITY_LIST" :key="p.value" :command="p.value">
-                            {{ p.label }}
-                          </el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
-                    <span
-                      v-else
-                      class="pm-pill compact-pill"
-                      :style="{
-                        color: getFeedbackPriorityMeta(item.priority).color,
-                        backgroundColor: getFeedbackPriorityMeta(item.priority).bgColor,
-                        borderColor: getFeedbackPriorityMeta(item.priority).borderColor
-                      }"
-                    >
-                      {{ getFeedbackPriorityMeta(item.priority).shortLabel }}
-                    </span>
-                  </td>
-
-                  <td class="pm-grid-cell" @click.stop>
-                    <el-dropdown
-                      v-if="canReview"
-                      trigger="click"
-                      @command="(v: FeedbackStatus) => quickPatchItem(item, { status: v }, `状态已切为「${getFeedbackStatusMeta(v).label}」`)"
-                    >
-                      <span
-                        class="pm-pill compact-pill cursor-pointer"
+                        v-else
+                        class="status-pill"
                         :style="{
                           color: getFeedbackStatusMeta(item.status).color,
                           backgroundColor: getFeedbackStatusMeta(item.status).bgColor,
@@ -1566,161 +1988,187 @@ async function handleImportedOrPasted() {
                         }"
                       >
                         <span class="pm-pill-dot" :style="{ background: getFeedbackStatusMeta(item.status).dotColor }" />
-                        {{ getFeedbackStatusMeta(item.status).label }}
+                        <span>{{ getFeedbackStatusMeta(item.status).label }}</span>
                       </span>
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item v-for="st in FEEDBACK_STATUS_LIST" :key="st.value" :command="st.value">
-                            <span class="inline-flex items-center gap-1.5">
-                              <span class="pm-pill-dot" :style="{ background: st.dotColor }" />
-                              <span>{{ st.label }}</span>
-                            </span>
-                          </el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
-                    <span
-                      v-else
-                      class="pm-pill compact-pill"
-                      :style="{
-                        color: getFeedbackStatusMeta(item.status).color,
-                        backgroundColor: getFeedbackStatusMeta(item.status).bgColor,
-                        borderColor: getFeedbackStatusMeta(item.status).borderColor
-                      }"
-                    >
-                      <span class="pm-pill-dot" :style="{ background: getFeedbackStatusMeta(item.status).dotColor }" />
-                      {{ getFeedbackStatusMeta(item.status).label }}
-                    </span>
-                  </td>
+                    </td>
 
-                  <td class="pm-grid-cell" @click.stop>
-                    <div v-if="item.linkedWorkItems.length > 0" class="flex flex-col gap-1">
-                      <button
-                        v-for="wi in item.linkedWorkItems.slice(0, 2)"
-                        :key="wi.workItemId"
-                        type="button"
-                        class="wi-chip"
-                        :title="`${wi.code} · ${wi.projectName} · ${wi.sprintName || '待办池'} · ${getStatusMeta(wi.status).label}`"
-                        @click="openLinkedWorkItem(wi.workItemId)"
-                      >
-                        <span class="pm-pill-dot shrink-0" :style="{ background: getStatusMeta(wi.status).dotColor }" />
-                        <span class="font-mono-code truncate">{{ wi.sprintName || wi.projectName }}</span>
-                        <span class="text-[10.5px] shrink-0" :style="{ color: getStatusMeta(wi.status).color }">
-                          {{ getStatusMeta(wi.status).label }}
-                        </span>
-                      </button>
-                      <span
-                        v-if="item.linkedWorkItems.length > 2"
-                        class="text-[10.5px] text-slate-400 cursor-pointer"
-                        @click="openFeedbackDrawer(item)"
-                      >
-                        + 还有 {{ item.linkedWorkItems.length - 2 }} 条研发任务
-                      </span>
-                    </div>
-                    <div v-else class="flex items-center gap-1.5">
-                      <span v-if="item.plannedReleaseHint" class="text-[11px] text-indigo-600 truncate">
-                        预计：{{ item.plannedReleaseHint }}
-                      </span>
-                      <button
-                        v-else-if="canConvert && item.status !== 'REJECTED'"
-                        type="button"
-                        class="convert-inline-btn"
-                        @click="openConvertModal(item, 'create')"
-                      >
-                        + 转入研发
-                      </button>
-                      <span v-else class="text-xs text-slate-300">—</span>
-                    </div>
-                  </td>
-
-                  <td class="pm-grid-cell">
-                    <div v-if="item.customerReply" class="text-xs text-slate-700 line-clamp-2">
-                      {{ formatRichTextSummary(item.customerReply, 70) }}
-                    </div>
-                    <div v-if="item.internalNote" class="text-[11px] text-amber-700 bg-amber-50/70 rounded px-1.5 py-0.5 mt-0.5 line-clamp-1">
-                      内：{{ formatRichTextSummary(item.internalNote, 50) }}
-                    </div>
-                    <span v-if="!item.customerReply && !item.internalNote" class="text-xs text-slate-300">—</span>
-                  </td>
-
-                  <td class="pm-grid-cell" @click.stop>
-                    <div class="flex items-center gap-1 flex-wrap">
-                      <el-tooltip v-if="canReview && item.status === 'PENDING'" content="确认需求" placement="top">
+                    <!-- 4. Linked R&D WorkItems (Quiet by default; Hover reveals + Convert) -->
+                    <td class="fb-cell cell-rd" @click.stop>
+                      <div v-if="item.linkedWorkItems.length > 0" class="flex flex-col gap-1">
                         <button
+                          v-for="wi in item.linkedWorkItems.slice(0, 2)"
+                          :key="wi.workItemId"
                           type="button"
-                          class="row-op-btn is-ok"
+                          class="wi-chip"
+                          :title="`${wi.code} · ${wi.projectName} · ${wi.sprintName || '待办池'} · ${getStatusMeta(wi.status).label}`"
+                          @click="openLinkedWorkItem(wi.workItemId)"
+                        >
+                          <span class="pm-pill-dot shrink-0" :style="{ background: getStatusMeta(wi.status).dotColor }" />
+                          <span class="truncate flex-1">{{ wi.sprintName || wi.projectName }}</span>
+                          <span class="wi-state shrink-0">{{ getStatusMeta(wi.status).label }}</span>
+                        </button>
+                        <button
+                          v-if="item.linkedWorkItems.length > 2"
+                          type="button"
+                          class="wi-more-link"
+                          @click="openFeedbackDrawer(item)"
+                        >
+                          +{{ item.linkedWorkItems.length - 2 }} 项研发任务
+                        </button>
+                      </div>
+                      <div v-else class="rd-empty-slot">
+                        <span v-if="item.plannedReleaseHint" class="rd-hint truncate" :title="item.plannedReleaseHint">
+                          预计 {{ item.plannedReleaseHint }}
+                        </span>
+                        <template v-else-if="canConvert && item.status !== 'REJECTED'">
+                          <span class="rd-dash">—</span>
+                          <button
+                            type="button"
+                            class="convert-hover-btn"
+                            @click="openConvertModal(item, 'create')"
+                          >
+                            + 转入研发
+                          </button>
+                        </template>
+                        <span v-else class="rd-dash-static">—</span>
+                      </div>
+                    </td>
+
+                    <!-- 5. Customer Reply & Quiet Internal Note Indicator -->
+                    <td class="fb-cell cell-reply">
+                      <div v-if="item.customerReply" class="reply-text">
+                        {{ formatRichTextSummary(item.customerReply, 72) }}
+                      </div>
+                      <div v-if="item.internalNote" class="mt-1">
+                        <el-tooltip
+                          :content="formatRichTextSummary(item.internalNote, 240)"
+                          placement="top"
+                          :show-after="150"
+                        >
+                          <span class="note-indicator" @click.stop="openFeedbackDrawer(item)">
+                            内部备注
+                          </span>
+                        </el-tooltip>
+                      </div>
+                      <span v-if="!item.customerReply && !item.internalNote" class="rd-dash-static">—</span>
+                    </td>
+
+                    <!-- 6. Hover-Revealed Contextual Action + Overflow Menu -->
+                    <td class="fb-cell cell-ops" @click.stop>
+                      <div class="row-hover-ops">
+                        <button
+                          v-if="canReview && item.status === 'PENDING'"
+                          type="button"
+                          class="op-primary-btn is-confirm"
                           @click="quickPatchItem(item, { status: 'CONFIRMED' }, `已确认 ${item.displayCode}`)"
                         >
-                          <el-icon :size="12"><Check /></el-icon>
+                          <el-icon :size="11"><Check /></el-icon>
+                          <span>确认</span>
                         </button>
-                      </el-tooltip>
-                      <el-tooltip v-if="canConvert" content="转入研发 / 关联需求" placement="top">
                         <button
+                          v-else-if="canConvert && item.linkedWorkItems.length === 0 && item.status !== 'REJECTED' && item.status !== 'RELEASED'"
                           type="button"
-                          class="row-op-btn is-primary"
+                          class="op-primary-btn"
                           @click="openConvertModal(item, 'create')"
                         >
-                          <el-icon :size="12"><Link /></el-icon>
+                          转研发
                         </button>
-                      </el-tooltip>
-                      <el-tooltip v-if="canReview && item.status !== 'REJECTED' && item.status !== 'RELEASED'" content="标记不处理并答复" placement="top">
                         <button
+                          v-else
                           type="button"
-                          class="row-op-btn"
-                          @click="promptQuickReject(item)"
+                          class="op-primary-btn"
+                          @click="openFeedbackDrawer(item)"
                         >
-                          <el-icon :size="12"><Close /></el-icon>
+                          详情
                         </button>
-                      </el-tooltip>
-                      <el-tooltip v-if="canDeleteRowItem(item)" content="删除" placement="top">
-                        <button
-                          type="button"
-                          class="row-op-btn is-danger"
-                          @click="handleDeleteItem(item)"
+
+                        <el-dropdown
+                          v-if="hasRowMoreMenu(item)"
+                          trigger="click"
+                          placement="bottom-end"
+                          @visible-change="(vis: boolean) => (activeRowMenuId = vis ? item.id : null)"
+                          @command="(cmd: string) => handleRowMoreCommand(item, cmd)"
                         >
-                          <el-icon :size="12"><Delete /></el-icon>
-                        </button>
-                      </el-tooltip>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+                          <button type="button" class="op-more-btn" title="更多操作">
+                            <el-icon :size="13"><MoreFilled /></el-icon>
+                          </button>
+                          <template #dropdown>
+                            <el-dropdown-menu>
+                              <el-dropdown-item v-if="canReview && item.status === 'PENDING'" command="confirm" :icon="Check">
+                                确认反馈
+                              </el-dropdown-item>
+                              <el-dropdown-item v-if="canConvert" command="convert" :icon="Plus">
+                                拆分转入研发需求
+                              </el-dropdown-item>
+                              <el-dropdown-item v-if="canConvert" command="link" :icon="Link">
+                                关联已有研发需求
+                              </el-dropdown-item>
+                              <el-dropdown-item
+                                v-if="canReview && item.status !== 'DEFERRED' && item.status !== 'RELEASED'"
+                                command="defer"
+                                divided
+                              >
+                                移入暂缓池
+                              </el-dropdown-item>
+                              <el-dropdown-item
+                                v-if="canReview && item.status !== 'REJECTED' && item.status !== 'RELEASED'"
+                                command="reject"
+                                :icon="Close"
+                              >
+                                标记不处理并答复
+                              </el-dropdown-item>
+                              <el-dropdown-item
+                                v-if="canDeleteRowItem(item)"
+                                command="delete"
+                                :icon="Delete"
+                                divided
+                              >
+                                <span class="text-red-600">删除该反馈</span>
+                              </el-dropdown-item>
+                            </el-dropdown-menu>
+                          </template>
+                        </el-dropdown>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Pagination Footer -->
+            <div v-if="pagination.total > pagination.pageSize" class="table-foot">
+              <el-pagination
+                v-model:current-page="pagination.page"
+                v-model:page-size="pagination.pageSize"
+                :page-sizes="[30, 50, 100, 200]"
+                :total="pagination.total"
+                size="small"
+                layout="total, sizes, prev, pager, next"
+                @current-change="loadItems"
+                @size-change="pagination.page = 1; loadItems()"
+              />
+            </div>
           </div>
 
-          <!-- Pagination Footer -->
-          <div v-if="pagination.total > pagination.pageSize" class="table-foot">
-            <el-pagination
-              v-model:current-page="pagination.page"
-              v-model:page-size="pagination.pageSize"
-              :page-sizes="[30, 50, 100, 200]"
-              :total="pagination.total"
-              size="small"
-              layout="total, sizes, prev, pager, next"
-              @current-change="loadItems"
-              @size-change="pagination.page = 1; loadItems()"
-            />
-          </div>
+          <!-- Floating Batch Bar -->
+          <Transition name="batch-slide">
+            <div v-if="canBatchOperate && selectedIds.length > 0" class="batch-bar">
+              <span class="text-xs font-semibold text-white">已选 {{ selectedIds.length }} 条</span>
+              <div class="batch-sep" />
+              <el-button v-if="canReview" size="small" type="success" plain @click="batchSetStatus('CONFIRMED')">
+                批量确认
+              </el-button>
+              <el-button v-if="canConvert" size="small" type="primary" @click="batchConvertVisible = true">
+                批量转研发
+              </el-button>
+              <el-button v-if="canReview" size="small" @click="batchSetStatus('DEFERRED')">暂缓</el-button>
+              <el-button v-if="canReview" size="small" @click="batchSetStatus('REJECTED')">不处理</el-button>
+              <el-button v-if="canDeleteFeedback" size="small" type="danger" plain @click="batchDelete">删除</el-button>
+              <el-button size="small" link style="color: #cbd5e1" @click="selectedIds = []">取消</el-button>
+            </div>
+          </Transition>
         </div>
-
-        <!-- Floating Batch Bar -->
-        <Transition name="batch-slide">
-          <div v-if="canBatchOperate && selectedIds.length > 0" class="batch-bar">
-            <span class="text-xs font-semibold text-white">已选 {{ selectedIds.length }} 条反馈</span>
-            <div class="batch-sep" />
-            <el-button v-if="canReview" size="small" type="success" plain @click="batchSetStatus('CONFIRMED')">
-              批量确认
-            </el-button>
-            <el-button v-if="canConvert" size="small" type="primary" @click="batchConvertVisible = true">
-              批量转入待办 / 迭代
-            </el-button>
-            <el-button v-if="canReview" size="small" @click="batchSetStatus('DEFERRED')">暂缓</el-button>
-            <el-button v-if="canReview" size="small" @click="batchSetStatus('REJECTED')">不处理</el-button>
-            <el-button v-if="canDeleteFeedback" size="small" type="danger" plain @click="batchDelete">删除</el-button>
-            <el-button size="small" link style="color: #cbd5e1" @click="selectedIds = []">取消选择</el-button>
-          </div>
-        </Transition>
-      </div>
+      </template>
     </div>
 
     <!-- Modals & Drawers -->
@@ -1804,9 +2252,9 @@ async function handleImportedOrPasted() {
   background: var(--surface-canvas);
 }
 
-/* Left Rail */
+/* ==================== Left Rail ==================== */
 .fb-rail {
-  width: 220px;
+  width: 212px;
   flex-shrink: 0;
   background: var(--surface-card);
   border-right: 1px solid var(--border-subtle);
@@ -1816,8 +2264,8 @@ async function handleImportedOrPasted() {
 }
 
 .rail-head {
-  height: 46px;
-  padding: 0 12px;
+  height: 48px;
+  padding: 0 10px 0 14px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -1828,11 +2276,13 @@ async function handleImportedOrPasted() {
   font-size: 12.5px;
   font-weight: 700;
   color: var(--text-primary);
+  letter-spacing: -0.01em;
 }
 
-.rail-icon-btn {
-  width: 24px;
-  height: 24px;
+.rail-icon-btn,
+.rail-expand-btn {
+  width: 26px;
+  height: 26px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -1840,10 +2290,16 @@ async function handleImportedOrPasted() {
   display: grid;
   place-items: center;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.rail-icon-btn:hover {
+.rail-icon-btn:hover,
+.rail-expand-btn:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+.rail-expand-btn {
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
 }
 
 .rail-list {
@@ -1858,7 +2314,7 @@ async function handleImportedOrPasted() {
 .rail-sep {
   height: 1px;
   background: var(--border-subtle);
-  margin: 6px 4px;
+  margin: 6px 6px;
 }
 
 .rail-item {
@@ -1868,7 +2324,7 @@ async function handleImportedOrPasted() {
   gap: 8px;
   padding: 7px 9px;
   border: none;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--text-secondary);
   font-size: 12.5px;
@@ -1891,12 +2347,12 @@ async function handleImportedOrPasted() {
 }
 
 .rail-item.is-archived {
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 .rail-all-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 2px;
   background: linear-gradient(135deg, #2563eb, #0d9488);
   flex-shrink: 0;
@@ -1922,6 +2378,7 @@ async function handleImportedOrPasted() {
   color: #16a34a;
   display: inline-flex;
   flex-shrink: 0;
+  opacity: 0.8;
 }
 
 .rail-badge {
@@ -1940,7 +2397,6 @@ async function handleImportedOrPasted() {
 .rail-badge.is-warn {
   background: #fef3c7;
   color: #b45309;
-  border: 1px solid #fde68a;
 }
 
 .rail-count {
@@ -1955,11 +2411,9 @@ async function handleImportedOrPasted() {
   gap: 2px;
   flex-shrink: 0;
 }
-
 .rail-item:hover .rail-actions {
   display: inline-flex;
 }
-
 .rail-item.has-actions:hover .rail-badge,
 .rail-item.has-actions:hover .rail-count {
   display: none;
@@ -1975,7 +2429,6 @@ async function handleImportedOrPasted() {
   display: grid;
   place-items: center;
   cursor: pointer;
-  flex-shrink: 0;
 }
 .rail-gear:hover {
   background: rgba(15, 23, 42, 0.08);
@@ -2011,7 +2464,7 @@ async function handleImportedOrPasted() {
   cursor: pointer;
 }
 
-/* Main Area */
+/* ==================== Main Area & Minimal Header ==================== */
 .fb-main {
   flex: 1;
   min-width: 0;
@@ -2027,286 +2480,437 @@ async function handleImportedOrPasted() {
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
   flex-shrink: 0;
 }
 
-.fb-header-top {
+.fb-header-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.fb-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
   flex-wrap: wrap;
 }
 
 .fb-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.25;
   color: var(--text-primary);
+  letter-spacing: -0.015em;
 }
 
-.fb-sub {
-  margin: 3px 0 0;
+.code-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+}
+
+.meta-text-tag.is-warn {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  font-weight: 600;
+}
+
+.meta-subtle-text {
   font-size: 12px;
   color: var(--text-muted);
 }
 
-.code-chip {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 1px 7px;
-  border-radius: 5px;
-  background: #f1f5f9;
-  color: #334155;
-  border: 1px solid #e2e8f0;
-}
-
-.meta-chip {
+.meta-share-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #f8fafc;
-  color: #475569;
-  border: 1px solid #e2e8f0;
-  text-decoration: none;
-}
-
-.meta-chip.is-share {
-  background: #f0fdf4;
-  color: #15803d;
-  border-color: #bbf7d0;
-}
-
-.meta-chip.is-link:hover {
-  border-color: var(--brand-primary);
-  color: var(--brand-primary);
-}
-
-.fb-pulse {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-}
-
-.pulse-total {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-}
-
-.pulse-bar {
-  display: flex;
-  flex: 1;
-  min-width: 140px;
-  height: 8px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--surface-track);
-}
-
-.pulse-seg {
-  border: none;
-  padding: 0;
-  height: 100%;
-  flex-basis: 0;
-  min-width: 3px;
-  cursor: pointer;
-  transition: opacity 120ms ease;
-}
-.pulse-seg:hover {
-  opacity: 0.85;
-}
-
-.pulse-legend {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.pulse-legend-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  background: var(--surface-card);
-  color: var(--text-muted);
-  font-size: 11px;
-  font-family: inherit;
-  cursor: pointer;
-}
-.pulse-legend-btn i {
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
-}
-.pulse-legend-btn b {
-  color: var(--text-primary);
-}
-.pulse-legend-btn.is-active {
-  border-color: var(--brand-primary);
-  background: var(--brand-soft);
-  color: var(--brand-primary);
-}
-
-/* Health Cards */
-.health-grid-wrap {
-  padding: 10px 20px 2px;
-  flex-shrink: 0;
-}
-
-.health-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
-}
-
-.health-card {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--surface-card);
-  border: 1px solid var(--border-subtle);
-  cursor: pointer;
-  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
-}
-
-.health-card:hover {
-  border-color: var(--brand-primary);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
-  transform: translateY(-1px);
-}
-
-.card-share-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
   border: 1px solid #bbf7d0;
   background: #f0fdf4;
   color: #15803d;
-  display: grid;
-  place-items: center;
+  font-size: 11px;
+  font-family: inherit;
   cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.meta-share-pill:hover {
+  background: #dcfce7;
 }
 
-.hc-val {
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 1.2;
-}
-.hc-lbl {
-  font-size: 10.5px;
-  color: var(--text-muted);
-  margin-top: 1px;
-}
-
-.hc-bar {
-  flex: 1;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--surface-track);
-  overflow: hidden;
-}
-.hc-bar-fill {
-  height: 100%;
-  border-radius: 999px;
-}
-
-/* Sub-tabs */
-.subtabs-bar {
-  padding: 8px 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
-}
-
-.subtab-btn {
+.meta-doc-link {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 7px;
-  border: 1px solid transparent;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.meta-doc-link:hover {
+  color: var(--brand-primary);
+}
+
+.fb-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Segmented Switch */
+.segmented-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
+  gap: 2px;
+}
+
+.seg-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.subtab-btn:hover {
+.seg-opt:hover {
+  color: var(--text-primary);
+}
+.seg-opt.is-active {
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.seg-count {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+/* Subtle Micro Progress Strip */
+.fb-micro-strip {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.micro-bar-wrap {
+  flex: 1;
+  min-width: 140px;
+  max-width: 360px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.micro-bar {
+  display: flex;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-track);
+  gap: 1px;
+}
+
+.micro-seg {
+  border: none;
+  padding: 0;
+  height: 100%;
+  flex-basis: 0;
+  min-width: 4px;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+.micro-seg:hover {
+  opacity: 0.8;
+}
+
+.micro-metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.metric-sep {
+  color: var(--border-strong);
+}
+
+.metric-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.metric-link:hover {
+  color: var(--brand-primary);
+}
+.metric-link.is-warn b {
+  color: #b45309;
+}
+
+.breakdown-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: var(--surface-canvas);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.breakdown-btn:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
-.subtab-btn.is-active {
+.breakdown-btn.is-active {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+
+/* ==================== Unified Layer 2 Toolbar ==================== */
+.fb-toolbar {
+  padding: 8px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: oklch(0.99 0.003 250);
+}
+
+.toolbar-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.toolbar-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.tab-pill:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.tab-pill.is-active {
   background: var(--surface-card);
   border-color: var(--border-default);
-  color: var(--brand-primary);
+  color: var(--text-primary);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
-.subtab-cnt {
+.tab-cnt {
   font-size: 11px;
   color: var(--text-muted);
 }
-.subtab-pending {
+.tab-warn-badge {
   font-size: 10.5px;
   padding: 0 5px;
+  line-height: 16px;
   border-radius: 999px;
   background: #fef3c7;
   color: #b45309;
   font-weight: 700;
 }
-.subtab-manage {
+.tab-warn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #f59e0b;
+}
+.tab-add-btn {
   border: none;
   background: transparent;
   color: var(--text-muted);
   font-size: 11.5px;
-  padding: 4px 8px;
+  padding: 4px 7px;
+  white-space: nowrap;
   cursor: pointer;
+  flex-shrink: 0;
 }
-.subtab-manage:hover {
+.tab-add-btn:hover {
   color: var(--brand-primary);
 }
 
-/* Main Body */
-.fb-body {
-  flex: 1;
-  min-height: 0;
-  padding: 10px 20px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  overflow: hidden;
-}
-
-.filter-bar {
+.toolbar-controls {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
+.fb-search-input {
+  width: 210px;
+}
+
+.toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+.toolbar-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.toolbar-btn.is-active {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.filter-count {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--brand-primary);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toolbar-total {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-left: 2px;
+  white-space: nowrap;
+}
+
+/* ==================== Body & Filter Chips ==================== */
+.fb-body {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.filter-chips-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.chip-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  padding: 0;
+  display: inline-flex;
+  cursor: pointer;
+}
+.chip-close:hover {
+  opacity: 1;
+}
+
+.chips-clear-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.chips-clear-btn:hover {
+  color: var(--text-primary);
+}
+
+/* On-demand Quick Add Bar */
 .quick-add-bar {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 7px 9px;
   border-radius: 9px;
   background: var(--surface-card);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--brand-primary);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
   flex-shrink: 0;
 }
 
@@ -2327,7 +2931,23 @@ async function handleImportedOrPasted() {
   background: #ffffff;
   border-color: var(--brand-primary);
 }
+.qa-close-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.qa-close-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
 
+/* ==================== Clean 6-Column Scannable Table ==================== */
 .table-card {
   flex: 1;
   min-height: 0;
@@ -2348,12 +2968,389 @@ async function handleImportedOrPasted() {
   opacity: 0.6;
 }
 
+.fb-table {
+  width: 100%;
+  min-width: 780px;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.fb-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 36px;
+  padding: 0 12px;
+  background: #fafafa;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: left;
+  white-space: nowrap;
+}
+
 .fb-row {
   cursor: pointer;
+  transition: background-color 110ms ease;
+}
+.fb-row:hover {
+  background: oklch(0.98 0.006 250);
+}
+.fb-row.is-selected {
+  background: var(--surface-selected);
+}
+.fb-row.is-muted .main-body {
+  opacity: 0.58;
+}
+
+.fb-cell {
+  vertical-align: top;
+  padding: 12px 12px;
+  border-bottom: 1px solid oklch(0.945 0.006 250);
+  position: relative;
+}
+.fb-table.is-compact .fb-cell {
+  padding: 8px 10px;
+}
+.fb-row:last-child .fb-cell {
+  border-bottom: none;
+}
+
+/* Subtle Priority Accent Bar on Left Edge of Main Cell */
+.cell-main {
+  padding-left: 14px;
+}
+.fb-row.is-p0 .cell-main::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #ef4444;
+}
+.fb-row.is-p1 .cell-main::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: rgba(245, 158, 11, 0.45);
+}
+
+.cell-check {
+  text-align: center;
+  padding-top: 14px;
+}
+.fb-table.is-compact .cell-check {
+  padding-top: 10px;
+}
+.row-checkbox {
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  accent-color: var(--brand-primary);
+}
+
+/* Calm Metadata Subline under Content */
+.meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.meta-code {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.meta-dot {
+  color: var(--border-strong);
+  user-select: none;
+}
+
+.meta-inline-trigger {
+  border: none;
+  background: transparent;
+  padding: 0 4px;
+  margin: 0 -2px;
+  border-radius: 4px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.meta-inline-trigger:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.meta-inline-trigger.is-p0-text,
+.meta-p0-static {
+  color: #dc2626;
+  font-weight: 700;
+}
+.meta-inline-trigger.is-p1-text {
+  color: #b45309;
+  font-weight: 600;
+}
+.is-bug-text {
+  color: #b91c1c;
+  font-weight: 500;
+}
+
+.meta-board-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.meta-board-link:hover {
+  color: var(--brand-primary);
+}
+.meta-board-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.meta-context {
+  color: var(--text-secondary);
+}
+
+.meta-reporter {
+  color: var(--text-muted);
+}
+
+.meta-source-tag {
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.meta-version-tag {
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+/* Single Focal Status Pill */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.status-pill.is-clickable {
+  cursor: pointer;
+  transition: filter 120ms ease;
+}
+.status-pill.is-clickable:hover {
+  filter: brightness(0.96);
+}
+
+/* R&D Linkage Cell */
+.wi-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+.wi-chip:hover {
+  border-color: var(--brand-primary);
+  color: var(--text-primary);
+  background: var(--brand-soft);
+}
+.wi-state {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.wi-more-link {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-align: left;
+}
+.wi-more-link:hover {
+  color: var(--brand-primary);
+}
+
+.rd-empty-slot {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+}
+.rd-hint {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.rd-dash,
+.rd-dash-static {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.convert-hover-btn {
+  display: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--brand-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+.convert-hover-btn:hover {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+}
+.fb-row:hover .rd-dash,
+.fb-row.is-menu-open .rd-dash {
+  display: none;
+}
+.fb-row:hover .convert-hover-btn,
+.fb-row.is-menu-open .convert-hover-btn {
+  display: inline-flex;
+}
+
+/* Reply & Calm Internal Note */
+.reply-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.note-indicator {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.note-indicator:hover {
+  color: var(--text-primary);
+  background: var(--border-subtle);
+}
+
+/* Hover-Revealed Row Operations */
+.cell-ops {
+  text-align: right;
+}
+
+.row-hover-ops {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.fb-row:hover .row-hover-ops,
+.fb-row.is-selected .row-hover-ops,
+.fb-row.is-menu-open .row-hover-ops {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.op-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+.op-primary-btn:hover {
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+  background: var(--brand-soft);
+}
+.op-primary-btn.is-confirm {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #15803d;
+}
+.op-primary-btn.is-confirm:hover {
+  background: #dcfce7;
+}
+
+.op-more-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+.op-more-btn:hover {
+  border-color: var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-primary);
 }
 
 .empty-td {
-  padding: 48px 16px;
+  padding: 56px 16px;
   text-align: center;
 }
 
@@ -2365,72 +3362,105 @@ async function handleImportedOrPasted() {
   background: #fafafa;
 }
 
-.wi-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 2px 7px;
-  border-radius: 6px;
+/* ==================== Overview Customer Health Grid ==================== */
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.health-card {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
-  background: #f8fafc;
-  font-size: 11px;
-  color: var(--text-primary);
   cursor: pointer;
-  text-align: left;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
 }
-.wi-chip:hover {
+.health-card:hover {
   border-color: var(--brand-primary);
-  background: var(--brand-soft);
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.08);
+  transform: translateY(-1px);
+}
+.health-card.is-archived {
+  opacity: 0.65;
 }
 
-.convert-inline-btn {
-  padding: 2px 7px;
-  border-radius: 5px;
-  border: 1px dashed var(--border-strong);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11px;
-  cursor: pointer;
-}
-.convert-inline-btn:hover {
-  border-color: var(--brand-primary);
-  color: var(--brand-primary);
-  background: var(--brand-soft);
-}
-
-.row-op-btn {
+.card-share-btn {
   width: 24px;
   height: 24px;
   border-radius: 6px;
-  border: 1px solid var(--border-subtle);
-  background: #ffffff;
-  color: var(--text-secondary);
-  display: inline-grid;
+  border: 1px solid #bbf7d0;
+  background: #f0fdf4;
+  color: #15803d;
+  display: grid;
   place-items: center;
   cursor: pointer;
 }
-.row-op-btn:hover {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-.row-op-btn.is-ok:hover {
-  border-color: #86efac;
-  background: #f0fdf4;
-  color: #15803d;
-}
-.row-op-btn.is-primary:hover {
-  border-color: #93c5fd;
-  background: #eff6ff;
-  color: #1d4ed8;
-}
-.row-op-btn.is-danger:hover {
-  border-color: #fca5a5;
-  background: #fef2f2;
-  color: #dc2626;
+.card-share-btn:hover {
+  background: #dcfce7;
 }
 
-/* Batch Bar */
+.hc-val {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.hc-lbl {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.hc-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-track);
+  overflow: hidden;
+}
+.hc-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+/* ==================== Releases ==================== */
+.release-card {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.rel-version {
+  font-size: 13.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.rel-summary {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.rel-item-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* ==================== Floating Batch Bar ==================== */
 .batch-bar {
   position: absolute;
   left: 50%;
@@ -2448,7 +3478,7 @@ async function handleImportedOrPasted() {
 .batch-sep {
   width: 1px;
   height: 16px;
-  background: #334155;
+  background: rgba(255, 255, 255, 0.16);
 }
 .batch-slide-enter-active,
 .batch-slide-leave-active {
@@ -2458,45 +3488,5 @@ async function handleImportedOrPasted() {
 .batch-slide-leave-to {
   opacity: 0;
   transform: translate(-50%, 10px);
-}
-
-/* Release Cards */
-.release-card {
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: var(--surface-card);
-  border: 1px solid var(--border-subtle);
-}
-.rel-version {
-  font-size: 14px;
-  font-weight: 700;
-  padding: 2px 9px;
-  border-radius: 6px;
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
-}
-.rel-summary {
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--text-primary);
-  white-space: pre-wrap;
-}
-.rel-item-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: #f8fafc;
-  border: 1px solid var(--border-subtle);
-  font-size: 11.5px;
-  color: var(--text-secondary);
-}
-
-@media (max-width: 900px) {
-  .fb-rail {
-    width: 170px;
-  }
 }
 </style>
