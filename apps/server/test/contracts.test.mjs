@@ -4,8 +4,15 @@ import Fastify from 'fastify'
 import { buildRequestSummary } from '../src/lib/request-meta.ts'
 import { deriveFeedbackStatusFromWorkItems } from '../src/modules/feedback/sync.ts'
 import { registerAuthPlugin } from '../src/plugins/auth.ts'
-import { registerErrorHandler } from '../src/lib/errors.ts'
+import { HttpError, registerErrorHandler } from '../src/lib/errors.ts'
 import { markUserLoggedInToday } from '../src/lib/login-session.ts'
+import {
+  buildImportReceiptKey,
+  IMPORT_RECEIPT_PREFIX,
+  LEGACY_EXCEL_IMPORT_PREFIX,
+  runWithImportReceipt
+} from '../src/lib/idempotency.ts'
+import { purgeExpiredLogs } from '../src/lib/log-retention.ts'
 
 test('日志摘要递归隐藏访问码、Webhook 与令牌，配置只记录修改字段', () => {
   const meta = { method: 'PATCH', isMultipart: () => false }
@@ -58,4 +65,102 @@ test('鉴权区分令牌失效、停用、权限不足、数据库故障与未�
       assert.ok(response.json().code)
     }
   }
+})
+
+test('导入幂等执行器通过 INSERT IGNORE + FOR UPDATE 复用回执并拦截篡改载荷', async () => {
+  const store = new Map()
+  const mockTx = {
+    async $executeRaw(_strings, key) {
+      if (!store.has(key)) store.set(key, '')
+      return 1
+    },
+    async $queryRaw(_strings, key) {
+      return store.has(key) ? [{ value: store.get(key) }] : []
+    },
+    systemSetting: {
+      async update({ where, data }) {
+        store.set(where.key, data.value)
+        return { key: where.key, value: data.value }
+      }
+    }
+  }
+
+  let runCount = 0
+  const payload = { items: [{ code: 'REQ-1' }] }
+  const first = await runWithImportReceipt(mockTx, {
+    scope: 'excel',
+    userId: 7,
+    importId: 'batch-1',
+    payload,
+    run: async () => ({ createdItems: ++runCount })
+  })
+  assert.deepEqual(first, { createdItems: 1 })
+  assert.equal(runCount, 1)
+
+  const replay = await runWithImportReceipt(mockTx, {
+    scope: 'excel',
+    userId: 7,
+    importId: 'batch-1',
+    payload,
+    run: async () => ({ createdItems: ++runCount })
+  })
+  assert.deepEqual(replay, { createdItems: 1 })
+  assert.equal(runCount, 1)
+
+  await assert.rejects(
+    () =>
+      runWithImportReceipt(mockTx, {
+        scope: 'excel',
+        userId: 7,
+        importId: 'batch-1',
+        payload: { items: [{ code: 'REQ-2' }] },
+        run: async () => ({ createdItems: ++runCount })
+      }),
+    err => err instanceof HttpError && err.statusCode === 409 && err.code === 'IMPORT_CHANGED'
+  )
+  assert.equal(runCount, 1)
+
+  const bypass = await runWithImportReceipt(mockTx, {
+    scope: 'excel',
+    userId: 7,
+    importId: null,
+    payload,
+    run: async () => ({ createdItems: ++runCount })
+  })
+  assert.deepEqual(bypass, { createdItems: 2 })
+  assert.ok(store.has(buildImportReceiptKey('excel', 7, 'batch-1')))
+})
+
+test('日志清理任务同时清理过期登录/操作日志与新旧前缀导入幂等回执', async () => {
+  const captured = {}
+  const mockDb = {
+    loginLog: {
+      async deleteMany(args) {
+        captured.login = args
+        return { count: 2 }
+      }
+    },
+    operationLog: {
+      async deleteMany(args) {
+        captured.operation = args
+        return { count: 5 }
+      }
+    },
+    systemSetting: {
+      async deleteMany(args) {
+        captured.receipt = args
+        return { count: 3 }
+      }
+    }
+  }
+
+  const res = await purgeExpiredLogs(90, mockDb, 7)
+  assert.equal(res.login, 2)
+  assert.equal(res.operation, 5)
+  assert.equal(res.importReceipts, 3)
+  assert.deepEqual(captured.receipt.where.OR, [
+    { key: { startsWith: IMPORT_RECEIPT_PREFIX } },
+    { key: { startsWith: LEGACY_EXCEL_IMPORT_PREFIX } }
+  ])
+  assert.ok(captured.receipt.where.updatedAt.lt instanceof Date)
 })

@@ -1,11 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import type { Prisma, PrismaClient } from '@prisma/client'
 import type { JwtPayload } from '../../plugins/auth.js'
 import { HttpError } from '../../lib/errors.js'
 import { allocateWorkItemCodes } from '../../lib/code-gen.js'
-import { assignDefaultMemberRole } from '../../lib/rbac.js'
+import { runWithImportReceipt } from '../../lib/idempotency.js'
+import { assignDefaultMemberRole, invalidateRbacCache } from '../../lib/rbac.js'
 import { projectSortAllocator } from '../work-items/service.js'
 import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 
@@ -79,26 +80,22 @@ export async function commitScheduleImport(db: PrismaClient, payload: ScheduleIm
   const initialHash = payload.autoCreateMembers && payload.members.length
     ? await bcrypt.hash(randomBytes(32).toString('hex'), 10)
     : ''
-  // 旧版客户端可不传 importId。新版同一次预览的重试复用回执，防止无编号行重复生成。
-  const key = payload.importId ? `excel.import.${user.id}.${payload.importId}` : null
-  const digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex')
-  return db.$transaction(async tx => {
-    if (key) {
-      const receipt = await tx.systemSetting.upsert({
-        where: { key }, create: { key, value: '' }, update: {}
-      })
-      if (receipt.value) {
-        const saved = JSON.parse(receipt.value)
-        if (saved.digest !== digest) throw new HttpError(409, 'IMPORT_CHANGED', '该批次已提交，请重新预览')
-        return { summary: saved.summary }
-      }
-    }
-    const summary = await writeSchedule(tx, payload, user, initialHash)
-    if (key) {
-      await tx.systemSetting.update({ where: { key }, data: { value: JSON.stringify({ digest, summary }) } })
-    }
-    return { summary }
-  }, { timeout: 25000 })
+  // 旧版客户端可不传 importId。新版同一次预览的重试通过行锁回执幂等复用，防止并发或重试重复生成无编号行。
+  const summary = await db.$transaction(
+    async (tx) =>
+      runWithImportReceipt(tx, {
+        scope: 'excel',
+        userId: user.id,
+        importId: payload.importId,
+        payload,
+        run: () => writeSchedule(tx, payload, user, initialHash)
+      }),
+    { timeout: 60000 }
+  )
+  if (summary.createdMembers > 0) {
+    invalidateRbacCache()
+  }
+  return { summary }
 }
 
 async function writeSchedule(

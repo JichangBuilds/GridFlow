@@ -139,6 +139,7 @@ scenario('排期导入失败回滚项目、成员和迭代，重试无编号行�
   assert.equal(res.summary.createdMembers, 1)
   assert.ok(!('defaultMemberPassword' in res.summary))
   await request('POST', path, payload)
+  await request('POST', path, { ...payload, conflictStrategy: 'overwrite' }, 409)
   assert.equal(await tx.workItem.count({ where: { project: { name: projectName } } }), 1)
   assert.equal(await tx.userRoleBinding.count({ where: { user: { username } } }), 1)
 })
