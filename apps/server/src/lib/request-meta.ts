@@ -13,7 +13,8 @@ export function clientUserAgent(request: FastifyRequest): string | null {
 
 const SENSITIVE_KEY = /(passcode|webhook|password|passwd|pwd|token|secret|accesskey|access_key|privatekey|private_key|credential|authorization|cookie)/i
 // 配置、凭据和批量导入只记录字段名，避免将自由文本、链接和第三方密钥写进日志。
-const FIELDS_ONLY = /^\/api\/(?:projects(?:\/|$)|feedback\/(?:boards|tencent-docs)(?:\/|$)|storage\/obs\/config|yunxiao\/(?:config|binding|users\/)|assets\/(?:cloud-accounts|servers|mini-programs)|auth\/password|users(?:\/|$)|excel\/import)/
+const FIELDS_ONLY =
+  /^\/api\/(?:projects(?:\/|$)|feedback\/(?:boards|tencent-docs|import)(?:\/|$)|storage\/obs\/(?:config|test)|yunxiao\/(?:config|binding|users\/)|assets\/(?:cloud-accounts|servers|mini-programs|excel\/import)|auth\/password|users(?:\/|$)|excel\/import)/
 const MAX_STRING = 300
 const MAX_ARRAY = 20
 const MAX_DEPTH = 4

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import Fastify from 'fastify'
 import { buildRequestSummary } from '../src/lib/request-meta.ts'
+import { resolveOperationMeta } from '../src/modules/system/operation-catalog.ts'
 import { deriveFeedbackStatusFromWorkItems } from '../src/modules/feedback/sync.ts'
 import { registerAuthPlugin } from '../src/plugins/auth.ts'
 import { HttpError, registerErrorHandler } from '../src/lib/errors.ts'
@@ -27,6 +28,31 @@ test('日志摘要递归隐藏访问码、Webhook 与令牌，配置只记录修
   assert.doesNotMatch(config, /mock-value|mock-name/)
   assert.match(config, /sharePasscode/)
   assert.match(config, /"7"/)
+
+  for (const url of [
+    '/api/storage/obs/test',
+    '/api/feedback/import/tencent-docs/commit',
+    '/api/assets/excel/import/commit',
+    '/api/assets/servers/:id/logs/credential'
+  ]) {
+    const out = buildRequestSummary({
+      method: 'POST',
+      isMultipart: () => false,
+      routeOptions: { url },
+      body: { accessKeyId: 'AK-RAW-VALUE', boards: [{ content: 'secret-doc' }], sshPassword: 'pw' }
+    })
+    assert.doesNotMatch(out, /AK-RAW-VALUE|secret-doc|pw/)
+    assert.match(out, /"fields"/)
+  }
+
+  assert.deepEqual(resolveOperationMeta('PUT', '/api/assets/servers/:id/logs/credential'), {
+    module: '资源台账',
+    action: '保存服务器个人 SSH 凭据'
+  })
+  assert.deepEqual(resolveOperationMeta('POST', '/api/assets/servers/:id/logs/tail'), {
+    module: '资源台账',
+    action: '查看服务器在线日志'
+  })
 })
 
 test('反馈状态保留无关联、已排期、待上线和自动发布规则', () => {
