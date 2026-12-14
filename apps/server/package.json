@@ -12,7 +12,9 @@
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",
-    "db:seed": "node prisma/run-seed.mjs"
+    "db:seed": "node prisma/run-seed.mjs",
+    "db:comments": "node prisma/run-comments.mjs",
+    "db:comments:generate": "node prisma/run-comments.mjs --generate-sql"
   },
   "dependencies": {
     "@fastify/compress": "^8.3.1",

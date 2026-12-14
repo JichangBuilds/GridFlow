@@ -21,6 +21,8 @@ pnpm test:mysql     # server MySQL transaction rollback integration tests (requi
 pnpm build          # shared → server → web (order matters)
 pnpm db:generate    # prisma generate (run after editing schema.prisma)
 pnpm db:push        # prisma db push to local DB
+pnpm db:comments    # sync MySQL table & column Chinese comments idempotently (supports -- --dry-run)
+pnpm db:comments:generate  # regenerate apps/server/prisma/comments.sql from db-comments.ts
 pnpm db:seed        # seed default projects & admin (set DEFAULT_ADMIN_PASSWORD in .env or save generated password)
 ```
 
@@ -55,11 +57,12 @@ Local setup: `cp .env.development.example apps/server/.env` and set `DATABASE_UR
 
 ## Database schema changes (important)
 
-The schema is defined twice and both must stay in sync:
+The schema and comments are maintained in three synchronized places:
 
 1. `apps/server/prisma/schema.prisma` — for the Prisma client (`pnpm db:generate`).
 2. `apps/server/src/lib/db-migrations.ts` — `DDL_MIGRATIONS`, the authoritative versioned DDL registry used in production.
+3. `apps/server/src/lib/db-comments.ts` — `DB_SCHEMA_COMMENTS`, the authoritative Chinese table & column comment registry (exported to `apps/server/prisma/comments.sql` via `pnpm db:comments:generate`).
 
-On every server start, `lib/db-bootstrap.ts` (`ensureDatabaseSchema`, controlled by `AUTO_MIGRATE_DDL`, default on) takes a MySQL `GET_LOCK`, inspects `information_schema`, and idempotently creates missing tables/columns/indexes/foreign keys/column-type changes, recording applied IDs in `_app_schema_migrations`. Production never runs `prisma db push`.
+On every server start, `lib/db-bootstrap.ts` (`ensureDatabaseSchema`, controlled by `AUTO_MIGRATE_DDL`, default on) takes a MySQL `GET_LOCK`, inspects `information_schema`, idempotently creates missing tables/columns/indexes/foreign keys/column-type changes, and then runs `syncDatabaseComments` to losslessly backfill any missing or updated table/column comments (rebuilding `MODIFY COLUMN` clauses directly from `information_schema.COLUMNS`), recording applied IDs in `_app_schema_migrations`. Production never runs `prisma db push`.
 
-When adding a table, column, index, or FK: update `schema.prisma`, then **append** a new entry to the end of `DDL_MIGRATIONS` (id format `YYYYMMDD_NNN_description`). Don't edit already-shipped migration entries. Column `definitionSql` used for ALTER self-healing should include a `DEFAULT` for `NOT NULL` columns so it can be added to tables with existing rows.
+When adding a table, column, index, or FK: update `schema.prisma`, **append** a new entry to the end of `DDL_MIGRATIONS` (id format `YYYYMMDD_NNN_description`), add Chinese comments in `DB_SCHEMA_COMMENTS` (`db-comments.ts`), and run `pnpm db:comments:generate` to refresh `apps/server/prisma/comments.sql` (enforced by unit tests in `apps/server/test/db-comments.test.mjs`). Don't edit already-shipped migration entries. Column `definitionSql` used for ALTER self-healing should include a `DEFAULT` for `NOT NULL` columns so it can be added to tables with existing rows.

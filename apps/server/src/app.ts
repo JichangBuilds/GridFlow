@@ -75,6 +75,8 @@ export async function buildApp() {
             totalTables: schema.totalTables,
             createdTables: schema.createdTables.length,
             addedColumns: schema.addedColumns.length,
+            updatedTableComments: schema.updatedTableComments.length,
+            updatedColumnComments: schema.updatedColumnComments.length,
             executedMigrations: schema.executedMigrations
           }
         : null
