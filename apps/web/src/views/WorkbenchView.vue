@@ -800,13 +800,12 @@ onMounted(async () => {
             <el-skeleton animated :rows="2" />
           </div>
         </div>
+        <div class="pm-card p-4">
+          <el-skeleton animated :rows="2" />
+        </div>
         <div class="wb-band wb-band--hero">
           <div class="pm-card p-5"><el-skeleton animated :rows="7" /></div>
           <div class="pm-card p-5"><el-skeleton animated :rows="6" /></div>
-        </div>
-        <div class="wb-band wb-band--stream">
-          <div class="pm-card p-5"><el-skeleton animated :rows="5" /></div>
-          <div class="pm-card p-5"><el-skeleton animated :rows="5" /></div>
         </div>
       </template>
 
@@ -855,75 +854,16 @@ onMounted(async () => {
           </button>
         </section>
 
-        <!-- ==================== 管理全局视角（分带同行等高布局） ==================== -->
-        <template v-if="viewMode === 'admin'">
-          <!-- 第一带：全局风险/待办聚焦 + 风险与预警雷达 -->
-          <div v-if="hasAdminHeroBand" class="wb-band wb-band--hero">
-            <WorkbenchTaskCard
-              v-if="data.workItems"
-              mode="admin"
-              :work-items="data.workItems"
-              :active-sprint-id="data.sprint?.id ?? null"
-              :active-sprint-name="data.sprint?.name ?? null"
-              :can-view-sprints="data.capabilities.canViewSprints"
-              :can-view-backlog="data.capabilities.canViewBacklog"
-              @open-item="handleOpenItem"
-              @item-updated="handleItemUpdated"
-            />
-
-            <WorkbenchRadarCard
-              v-if="showAdminRadar"
-              :sprint="data.sprint"
-              :assets="data.assets"
-              :devops="data.devops"
-              :can-view-sprints="data.capabilities.canViewSprints"
-              @bind-yunxiao="bindDialogVisible = true"
-            />
-          </div>
-
-          <!-- 第二带：团队成员任务负荷 + 项目与产线进度（同高对称） -->
-          <div v-if="hasAdminProgressBand" class="wb-band wb-band--split">
-            <WorkbenchMemberLoadCard
-              v-if="data.workItems && data.workItems.memberLoads.length > 0"
-              :loads="data.workItems.memberLoads"
-              :active-sprint-id="data.sprint?.id ?? null"
-              :active-sprint-name="data.sprint?.name ?? null"
-              :can-view-sprints="data.capabilities.canViewSprints"
-              :can-view-analytics="data.capabilities.canViewAnalytics"
-            />
-
-            <WorkbenchProjectProgressCard
-              v-if="data.workItems && data.workItems.projectProgress.length > 0"
-              mode="admin"
-              :projects="data.workItems.projectProgress"
-              :active-sprint-id="data.sprint?.id ?? null"
-              :active-sprint-name="data.sprint?.name ?? null"
-              :can-view-sprints="data.capabilities.canViewSprints"
-              :can-view-requirements="auth.can('project:requirements:view')"
-            />
-          </div>
-
-          <!-- 第三带：客户反馈待处理 + 近期动态（同高内部滚动） -->
-          <div v-if="hasAdminStreamBand" class="wb-band wb-band--stream">
-            <WorkbenchFeedbackCard
-              v-if="data.feedback"
-              :feedback="data.feedback"
-            />
-
-            <WorkbenchActivityCard
-              v-if="hasActivityCard"
-              mode="admin"
-              :activities="data.activities"
-            />
-          </div>
-        </template>
-
-        <!-- ==================== 个人研发视角（分带同行等高布局） ==================== -->
-        <template v-else>
-          <!-- 研发交付快轨：单行紧凑横向快轨条，直通代码库、部署与运维排查 -->
-          <section
-            v-if="data.devops || hasAssetQuickBar"
-            class="pm-card wb-dev-strip"
+        <!-- 顶部前置快捷工作台区：个人研发视角合并「研发交付快轨 + 常用入口」，管理视角直出紧凑「常用入口」 -->
+        <section
+          v-if="quickLinks.length > 0 || (viewMode === 'member' && (data.devops || hasAssetQuickBar))"
+          class="pm-card wb-top-dock"
+        >
+          <!-- 个人研发视角：研发交付快轨（代码库 / 部署 / 运维排查） -->
+          <div
+            v-if="viewMode === 'member' && (data.devops || hasAssetQuickBar)"
+            class="wb-dev-strip"
+            :class="{ 'has-divider': quickLinks.length > 0 }"
           >
             <div class="wb-dev-strip-head">
               <h2 class="wb-side-title">研发交付快轨</h2>
@@ -1021,8 +961,101 @@ onMounted(async () => {
                 </button>
               </div>
             </div>
-          </section>
+          </div>
 
+          <!-- 常用入口（前置直达，均衡满行排布，任意权限数量均无孤立空位） -->
+          <div v-if="quickLinks.length > 0" class="wb-quick-section">
+            <header class="wb-quick-head">
+              <div class="wb-quick-head-left">
+                <h2 class="wb-quick-title">常用入口</h2>
+                <span class="pm-kicker">SHORTCUTS</span>
+              </div>
+            </header>
+            <div class="wb-quick-grid" :style="{ '--quick-cols': quickGridCols }">
+              <button
+                v-for="item in quickLinks"
+                :key="item.key"
+                type="button"
+                class="wb-quick-tile"
+                @click="router.push(item.path)"
+              >
+                <span class="wb-quick-ico" :class="item.tone ? `is-${item.tone}` : ''">
+                  <el-icon :size="14"><component :is="item.icon" /></el-icon>
+                </span>
+                <span class="wb-quick-meta">
+                  <span class="wb-quick-label">{{ item.label }}</span>
+                  <span class="wb-quick-sub" :title="item.sub">{{ item.sub }}</span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 管理全局视角（分带同行等高布局） ==================== -->
+        <template v-if="viewMode === 'admin'">
+          <!-- 第一带：全局风险/待办聚焦 + 风险与预警雷达 -->
+          <div v-if="hasAdminHeroBand" class="wb-band wb-band--hero">
+            <WorkbenchTaskCard
+              v-if="data.workItems"
+              mode="admin"
+              :work-items="data.workItems"
+              :active-sprint-id="data.sprint?.id ?? null"
+              :active-sprint-name="data.sprint?.name ?? null"
+              :can-view-sprints="data.capabilities.canViewSprints"
+              :can-view-backlog="data.capabilities.canViewBacklog"
+              @open-item="handleOpenItem"
+              @item-updated="handleItemUpdated"
+            />
+
+            <WorkbenchRadarCard
+              v-if="showAdminRadar"
+              :sprint="data.sprint"
+              :assets="data.assets"
+              :devops="data.devops"
+              :can-view-sprints="data.capabilities.canViewSprints"
+              @bind-yunxiao="bindDialogVisible = true"
+            />
+          </div>
+
+          <!-- 第二带：团队成员任务负荷 + 项目与产线进度（同高对称） -->
+          <div v-if="hasAdminProgressBand" class="wb-band wb-band--split">
+            <WorkbenchMemberLoadCard
+              v-if="data.workItems && data.workItems.memberLoads.length > 0"
+              :loads="data.workItems.memberLoads"
+              :active-sprint-id="data.sprint?.id ?? null"
+              :active-sprint-name="data.sprint?.name ?? null"
+              :can-view-sprints="data.capabilities.canViewSprints"
+              :can-view-analytics="data.capabilities.canViewAnalytics"
+            />
+
+            <WorkbenchProjectProgressCard
+              v-if="data.workItems && data.workItems.projectProgress.length > 0"
+              mode="admin"
+              :projects="data.workItems.projectProgress"
+              :active-sprint-id="data.sprint?.id ?? null"
+              :active-sprint-name="data.sprint?.name ?? null"
+              :can-view-sprints="data.capabilities.canViewSprints"
+              :can-view-requirements="auth.can('project:requirements:view')"
+            />
+          </div>
+
+          <!-- 第三带：客户反馈待处理 + 近期动态（同高内部滚动） -->
+          <div v-if="hasAdminStreamBand" class="wb-band wb-band--stream">
+            <WorkbenchFeedbackCard
+              v-if="data.feedback"
+              :feedback="data.feedback"
+            />
+
+            <WorkbenchActivityCard
+              v-if="hasActivityCard"
+              mode="admin"
+              :activities="data.activities"
+            />
+          </div>
+        </template>
+
+        <!-- ==================== 个人研发视角（分带同行等高布局） ==================== -->
+        <template v-else>
           <!-- 第一带：我的任务执行板 + 风险与预警雷达（无预警时左侧自动全宽） -->
           <div v-if="hasMemberHeroBand" class="wb-band wb-band--hero">
             <WorkbenchTaskCard
@@ -1084,31 +1117,6 @@ onMounted(async () => {
           <el-button type="primary" size="small" @click="router.push('/system/profile')">
             前往个人设置
           </el-button>
-        </section>
-
-        <!-- 底部全宽紧凑常用入口（均衡自适应满行，任意权限数量均无孤立空位） -->
-        <section v-if="quickLinks.length > 0" class="pm-card wb-quick-card">
-          <header class="wb-side-head">
-            <h2 class="wb-side-title">常用入口</h2>
-            <span class="pm-kicker">SHORTCUTS</span>
-          </header>
-          <div class="wb-quick-grid" :style="{ '--quick-cols': quickGridCols }">
-            <button
-              v-for="item in quickLinks"
-              :key="item.key"
-              type="button"
-              class="wb-quick-tile"
-              @click="router.push(item.path)"
-            >
-              <span class="wb-quick-ico" :class="item.tone ? `is-${item.tone}` : ''">
-                <el-icon :size="15"><component :is="item.icon" /></el-icon>
-              </span>
-              <span class="wb-quick-meta">
-                <span class="wb-quick-label">{{ item.label }}</span>
-                <span class="wb-quick-sub" :title="item.sub">{{ item.sub }}</span>
-              </span>
-            </button>
-          </div>
         </section>
       </template>
     </div>
@@ -1464,19 +1472,14 @@ onMounted(async () => {
   max-height: var(--wb-band-max-h);
 }
 
-/* ==================== Dev Launchpad Strip ==================== */
-.wb-side-head {
-  padding: 12px 16px 10px;
-  border-bottom: 1px solid var(--border-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+/* ==================== Top Launchpad & Quick Shortcuts Dock ==================== */
+.wb-top-dock {
+  overflow: hidden;
 }
 
 .wb-side-title {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--text-primary);
   white-space: nowrap;
@@ -1507,6 +1510,11 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 14px;
   flex-wrap: wrap;
+}
+
+.wb-dev-strip.has-divider {
+  border-bottom: 1px solid var(--border-subtle);
+  background: oklch(0.992 0.003 250);
 }
 
 .wb-dev-strip-head {
@@ -1643,25 +1651,48 @@ onMounted(async () => {
 }
 
 /* Quick Shortcuts Balanced Full-Width Dock */
-.wb-quick-card {
-  overflow: hidden;
-}
-
-.wb-quick-grid {
-  padding: 10px 12px 12px;
+.wb-quick-section {
+  padding: 9px 14px 11px;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
 }
 
+.wb-quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.wb-quick-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.wb-quick-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.wb-quick-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
 .wb-quick-tile {
-  flex: 1 1 calc((100% - var(--quick-cols, 4) * 8px) / var(--quick-cols, 4));
+  flex: 1 1 calc((100% - var(--quick-cols, 4) * 7px) / var(--quick-cols, 4));
   min-width: 175px;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 9px 10px;
-  border-radius: 9px;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background: oklch(0.992 0.003 250);
   text-align: left;
@@ -1677,9 +1708,9 @@ onMounted(async () => {
 }
 
 .wb-quick-ico {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   background: var(--surface-hover);
   color: var(--text-secondary);
   display: grid;
