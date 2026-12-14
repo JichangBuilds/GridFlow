@@ -217,4 +217,14 @@ scenario('删除需求后按剩余关联重算，保护终态、关闭联动和�
     await request('DELETE', 'work-items/' + other.id)
     assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: ids[0] } })).status, 'CONFIRMED')
   }
+  // 仅关联一条进行中需求时，删除该唯一需求应自动回退至 CONFIRMED
+  const soloSprint = await sprint('solo')
+  const soloWork = await item('solo', { sprintId: soloSprint.id, status: 'IN_PROGRESS' })
+  const soloFb = await feedback(b.id, 99, {
+    status: 'IN_PROGRESS',
+    autoSyncStatus: true,
+    workItemLinks: { create: [{ workItemId: soloWork.id }] }
+  })
+  await request('DELETE', 'work-items/' + soloWork.id)
+  assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: soloFb.id } })).status, 'CONFIRMED')
 })

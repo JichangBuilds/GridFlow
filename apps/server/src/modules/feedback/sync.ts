@@ -85,10 +85,18 @@ export async function syncFeedbackStatusById(
   }
 
   const linkedStates = feedback.workItemLinks.map((l) => l.workItem)
-  const nextStatus = deriveFeedbackStatusFromWorkItems(
+  let nextStatus = deriveFeedbackStatusFromWorkItems(
     linkedStates,
     feedback.board.autoReleaseOnWorkItemsDone
   )
+  // 当最后一条关联研发需求被删除或解绑后，若仍停留在研发推进态，自动回退为「已确认」避免卡死
+  if (
+    nextStatus === null &&
+    linkedStates.length === 0 &&
+    (feedback.status === 'SCHEDULED' || feedback.status === 'IN_PROGRESS' || feedback.status === 'COMPLETED')
+  ) {
+    nextStatus = 'CONFIRMED'
+  }
   if (!nextStatus || nextStatus === feedback.status) return false
 
   await tx.customerFeedbackItem.update({

@@ -3,7 +3,11 @@ import { test } from 'node:test'
 import Fastify from 'fastify'
 import { buildRequestSummary } from '../src/lib/request-meta.ts'
 import { resolveOperationMeta } from '../src/modules/system/operation-catalog.ts'
-import { deriveFeedbackStatusFromWorkItems } from '../src/modules/feedback/sync.ts'
+import {
+  deriveFeedbackStatusFromWorkItems,
+  syncFeedbackStatusById
+} from '../src/modules/feedback/sync.ts'
+import { workItemRoutes } from '../src/modules/work-items/routes.ts'
 import { registerAuthPlugin } from '../src/plugins/auth.ts'
 import { HttpError, registerErrorHandler } from '../src/lib/errors.ts'
 import { markUserLoggedInToday } from '../src/lib/login-session.ts'
@@ -189,4 +193,121 @@ test('日志清理任务同时清理过期登录/操作日志与新旧前缀导�
     { key: { startsWith: LEGACY_EXCEL_IMPORT_PREFIX } }
   ])
   assert.ok(captured.receipt.where.updatedAt.lt instanceof Date)
+})
+
+test('最后一条关联需求解绑或删除时，推进态反馈自动回退至已确认，终态与关闭联动保持不变', async () => {
+  for (const [initialStatus, autoSyncStatus, expectChanged, expectedStatus] of [
+    ['SCHEDULED', true, true, 'CONFIRMED'],
+    ['IN_PROGRESS', true, true, 'CONFIRMED'],
+    ['COMPLETED', true, true, 'CONFIRMED'],
+    ['CONFIRMED', true, false, 'CONFIRMED'],
+    ['PENDING', true, false, 'PENDING'],
+    ['RELEASED', true, false, 'RELEASED'],
+    ['DEFERRED', true, false, 'DEFERRED'],
+    ['REJECTED', true, false, 'REJECTED'],
+    ['IN_PROGRESS', false, false, 'IN_PROGRESS']
+  ]) {
+    let updatedStatus = initialStatus
+    let logCount = 0
+    const mockTx = {
+      customerFeedbackItem: {
+        async findUnique() {
+          return {
+            id: 10,
+            status: initialStatus,
+            autoSyncStatus,
+            closedAt: null,
+            board: { autoReleaseOnWorkItemsDone: true },
+            workItemLinks: []
+          }
+        },
+        async update({ data }) {
+          updatedStatus = data.status
+        }
+      },
+      customerFeedbackLog: {
+        async create() {
+          logCount++
+        }
+      }
+    }
+    const changed = await syncFeedbackStatusById(mockTx, 10, 1, '测试')
+    assert.equal(changed, expectChanged, `${initialStatus}/${autoSyncStatus}`)
+    assert.equal(updatedStatus, expectedStatus, `${initialStatus}/${autoSyncStatus}`)
+    assert.equal(logCount, expectChanged ? 1 : 0)
+  }
+})
+
+test('需求更新与删除在事务内按行锁拦截已归档迭代', async t => {
+  const app = Fastify()
+  t.after(() => app.close())
+  registerErrorHandler(app)
+
+  const member = {
+    id: 5,
+    username: 'dev',
+    realName: '研发',
+    role: 'MEMBER',
+    isSuperAdmin: false,
+    permissions: ['work_item:write']
+  }
+  const auth = async req => {
+    req.user = member
+  }
+  app.decorate('authenticate', auth)
+  app.decorate('requirePermission', () => auth)
+  app.decorate('requireAnyPermission', () => auth)
+
+  let updateCalled = false
+  let deleteCalled = false
+  let lockCalls = 0
+  const mockTx = {
+    async $queryRaw() {
+      lockCalls++
+      return [{ id: 9, name: '2026-11 Sprint-1', status: 'CLOSED' }]
+    },
+    workItem: {
+      async findUnique() {
+        return {
+          id: 101,
+          ownerId: 5,
+          createdById: 5,
+          sprintId: 9,
+          status: 'IN_PROGRESS',
+          sprint: { id: 9, name: '2026-11 Sprint-1', status: 'ACTIVE' }
+        }
+      },
+      async update() {
+        updateCalled = true
+        throw new Error('should not update')
+      },
+      async deleteMany() {
+        deleteCalled = true
+        return { count: 1 }
+      }
+    }
+  }
+  const mockDb = {
+    $transaction: fn => fn(mockTx)
+  }
+
+  await workItemRoutes(app, mockDb)
+
+  const patchRes = await app.inject({
+    method: 'PATCH',
+    url: '/api/work-items/101',
+    payload: { status: 'COMPLETED' }
+  })
+  assert.equal(patchRes.statusCode, 403)
+  assert.equal(patchRes.json().code, 'SPRINT_CLOSED')
+  assert.equal(updateCalled, false)
+
+  const delRes = await app.inject({
+    method: 'DELETE',
+    url: '/api/work-items/101'
+  })
+  assert.equal(delRes.statusCode, 403)
+  assert.equal(delRes.json().code, 'SPRINT_CLOSED')
+  assert.equal(deleteCalled, false)
+  assert.equal(lockCalls, 2)
 })

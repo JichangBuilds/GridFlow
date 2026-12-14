@@ -1950,22 +1950,24 @@ export async function feedbackRoutes(
       })
 
       const updated = await prisma.$transaction(async (tx) => {
-        await tx.feedbackWorkItemLink.deleteMany({
+        const deleted = await tx.feedbackWorkItemLink.deleteMany({
           where: { feedbackId: id, workItemId }
         })
 
-        await tx.customerFeedbackLog.create({
-          data: {
-            feedbackId: id,
-            operatorId: request.user.id,
-            operatorLabel: request.user.realName,
-            action: 'UNLINK_WORK_ITEM',
-            fieldName: '取消关联研发需求',
-            oldValue: workItem?.code || String(workItemId)
-          }
-        })
+        if (deleted.count > 0) {
+          await tx.customerFeedbackLog.create({
+            data: {
+              feedbackId: id,
+              operatorId: request.user.id,
+              operatorLabel: request.user.realName,
+              action: 'UNLINK_WORK_ITEM',
+              fieldName: '取消关联研发需求',
+              oldValue: workItem?.code || String(workItemId)
+            }
+          })
 
-        await syncFeedbackStatusById(tx, id, request.user.id, request.user.realName, '取消关联研发需求')
+          await syncFeedbackStatusById(tx, id, request.user.id, request.user.realName, '取消关联研发需求')
+        }
 
         return tx.customerFeedbackItem.findUniqueOrThrow({
           where: { id },
