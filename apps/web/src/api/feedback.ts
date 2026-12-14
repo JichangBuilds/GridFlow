@@ -409,10 +409,10 @@ export const feedbackApi = {
     return data
   },
 
-  async commitTencentDocsBatch(boards: TencentDocsBatchCommitBoardInput[]) {
+  async commitTencentDocsBatch(boards: TencentDocsBatchCommitBoardInput[], importId?: string) {
     const { data } = await apiClient.post<TencentDocsBatchCommitResponse>(
       '/feedback/import/tencent-docs/commit',
-      { boards },
+      { importId, boards },
       { timeout: 120000 }
     )
     return data
@@ -432,6 +432,7 @@ export const feedbackApi = {
   async commitImport(
     boardId: number,
     payload: {
+      importId?: string
       conflictStrategy: 'skip' | 'overwrite'
       externalDocUrl?: string | null
       items: Array<{

@@ -8,6 +8,7 @@ import {
   syncFeedbackStatusById
 } from '../src/modules/feedback/sync.ts'
 import { workItemRoutes } from '../src/modules/work-items/routes.ts'
+import { feedbackRoutes } from '../src/modules/feedback/routes.ts'
 import { registerAuthPlugin } from '../src/plugins/auth.ts'
 import { HttpError, registerErrorHandler } from '../src/lib/errors.ts'
 import { markUserLoggedInToday } from '../src/lib/login-session.ts'
@@ -310,4 +311,173 @@ test('需求更新与删除在事务内按行锁拦截已归档迭代', async t 
   assert.equal(delRes.json().code, 'SPRINT_CLOSED')
   assert.equal(deleteCalled, false)
   assert.equal(lockCalls, 2)
+})
+
+test('反馈转研发需求校验目标迭代存在与已归档，批量导入单事务原子回滚并支持 importId 幂等', async t => {
+  const app = Fastify()
+  t.after(() => app.close())
+  registerErrorHandler(app)
+
+  const actor = {
+    id: 8,
+    username: 'pm',
+    realName: '产品',
+    role: 'MEMBER',
+    isSuperAdmin: false,
+    permissions: ['feedback:convert', 'feedback:import', 'feedback:board:manage']
+  }
+  const auth = async req => {
+    req.user = actor
+  }
+  app.decorate('authenticate', auth)
+  app.decorate('requirePermission', () => auth)
+  app.decorate('requireAnyPermission', () => auth)
+
+  let lockedSprints = [{ id: 12, name: '2026-10 Sprint-1', status: 'CLOSED' }]
+  const receipts = new Map()
+  let txCount = 0
+  let createdBoardNames = []
+
+  const makeTx = () => {
+    const draftBoards = []
+    return {
+      draftBoards,
+      async $executeRaw(_strings, key) {
+        if (!receipts.has(key)) receipts.set(key, '')
+        return 1
+      },
+      async $queryRaw(strings, param) {
+        const sql = strings.join(' ')
+        if (sql.includes('FROM sprints')) return lockedSprints
+        if (sql.includes('FROM system_settings')) {
+          return receipts.has(param) ? [{ value: receipts.get(param) }] : []
+        }
+        return []
+      },
+      systemSetting: {
+        async update({ where, data }) {
+          receipts.set(where.key, data.value)
+          return { key: where.key, value: data.value }
+        }
+      },
+      customerFeedbackItem: {
+        async findUnique() {
+          return { id: 1, seqNo: 1, boardId: 1, status: 'CONFIRMED', reporterName: '张工', board: { name: 'A', code: 'A' } }
+        },
+        async findMany() {
+          return []
+        },
+        async aggregate() {
+          return { _max: { seqNo: 0, sortOrder: 0 } }
+        },
+        async create({ data }) {
+          return { id: 100, ...data }
+        }
+      },
+      customerFeedbackBoard: {
+        async count() {
+          return createdBoardNames.length + draftBoards.length
+        },
+        async aggregate() {
+          return { _max: { sortOrder: 0 } }
+        },
+        async findUnique({ where }) {
+          if (where.name === '已存在客户') return { id: 99, name: '已存在客户' }
+          if (draftBoards.includes(where.name) || createdBoardNames.includes(where.name)) {
+            return { id: 98, name: where.name }
+          }
+          return null
+        },
+        async findFirst() {
+          return null
+        },
+        async create({ data }) {
+          draftBoards.push(data.name)
+          return { id: 50 + draftBoards.length, ...data }
+        }
+      },
+      customerFeedbackSection: {
+        async findMany() {
+          return []
+        }
+      },
+      customerRelease: {
+        async findUnique() {
+          return null
+        }
+      }
+    }
+  }
+
+  const mockDb = {
+    async $transaction(fn) {
+      txCount++
+      const tx = makeTx()
+      const res = await fn(tx)
+      createdBoardNames.push(...tx.draftBoards)
+      return res
+    }
+  }
+
+  await feedbackRoutes(app, mockDb, async () => false)
+
+  // 1) convert 拦截已归档迭代与不存在迭代
+  const closedRes = await app.inject({
+    method: 'POST',
+    url: '/api/feedback/items/1/convert',
+    payload: { tasks: [{ projectId: 1, description: '转入测试', sprintId: 12 }] }
+  })
+  assert.equal(closedRes.statusCode, 403)
+  assert.equal(closedRes.json().code, 'SPRINT_CLOSED')
+
+  lockedSprints = []
+  const missingRes = await app.inject({
+    method: 'POST',
+    url: '/api/feedback/items/batch-convert',
+    payload: { ids: [1], sprintId: 999 }
+  })
+  assert.equal(missingRes.statusCode, 404)
+  assert.equal(missingRes.json().code, 'SPRINT_NOT_FOUND')
+
+  // 2) 批量导入单事务原子回滚：第 2 个重名失败时第 1 个不得落库
+  txCount = 0
+  const rollbackRes = await app.inject({
+    method: 'POST',
+    url: '/api/feedback/import/tencent-docs/commit',
+    payload: {
+      importId: '11111111-1111-4111-8111-111111111111',
+      boards: [
+        { mode: 'create', boardName: '新客户甲', conflictStrategy: 'skip', items: [], releases: [] },
+        { mode: 'create', boardName: '已存在客户', conflictStrategy: 'skip', items: [], releases: [] }
+      ]
+    }
+  })
+  assert.equal(rollbackRes.statusCode, 409)
+  assert.equal(rollbackRes.json().code, 'DUPLICATE_BOARD')
+  assert.equal(txCount, 1)
+  assert.deepEqual(createdBoardNames, [])
+  receipts.clear()
+
+  // 3) 批量导入携带 importId 成功并支持幂等重试不重复建本
+  const batchPayload = {
+    importId: '22222222-2222-4222-8222-222222222222',
+    boards: [{ mode: 'create', boardName: '新客户乙', conflictStrategy: 'skip', items: [], releases: [] }]
+  }
+  const ok1 = await app.inject({
+    method: 'POST',
+    url: '/api/feedback/import/tencent-docs/commit',
+    payload: batchPayload
+  })
+  assert.equal(ok1.statusCode, 200)
+  assert.equal(ok1.json().totalBoardsCreated, 1)
+  assert.deepEqual(createdBoardNames, ['新客户乙'])
+
+  const ok2 = await app.inject({
+    method: 'POST',
+    url: '/api/feedback/import/tencent-docs/commit',
+    payload: batchPayload
+  })
+  assert.equal(ok2.statusCode, 200)
+  assert.equal(ok2.json().totalBoardsCreated, 1)
+  assert.deepEqual(createdBoardNames, ['新客户乙'])
 })

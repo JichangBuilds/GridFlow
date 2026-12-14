@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client'
 import dayjs from 'dayjs'
 import { z } from 'zod'
 import {
+  canManageAllWorkItems,
   feedbackTypeToWorkItemType,
   formatFeedbackDisplayCode,
   formatRichTextSummary,
@@ -43,6 +44,9 @@ import {
   parseFeedbackExcelBuffer
 } from './excel.js'
 import { HttpError } from '../../lib/errors.js'
+import { runWithImportReceipt } from '../../lib/idempotency.js'
+import { lockSprints } from '../sprints/locks.js'
+import { projectSortAllocator } from '../work-items/service.js'
 import { assertFeedbackReferences, loadReleaseItems } from './ownership.js'
 import { syncFeedbackStatusById } from './sync.js'
 import {
@@ -258,6 +262,7 @@ const importReleaseSchema = z.object({
 })
 
 const importCommitSchema = z.object({
+  importId: z.string().uuid().optional(),
   conflictStrategy: z.enum(['skip', 'overwrite']).default('skip'),
   externalDocUrl: z.string().trim().max(512).nullable().optional(),
   items: z.array(importItemSchema),
@@ -282,6 +287,7 @@ const tencentDocsBatchAnalyzeSchema = z.object({
 })
 
 const tencentDocsBatchCommitSchema = z.object({
+  importId: z.string().uuid().optional(),
   boards: z
     .array(
       z.object({
@@ -517,11 +523,15 @@ function suggestBoardCode(name: string): string {
   return base
 }
 
-async function ensureUniqueBoardCode(prisma: typeof defaultPrisma, rawCode: string, excludeId?: number): Promise<string> {
+async function ensureUniqueBoardCode(
+  db: Prisma.TransactionClient | typeof defaultPrisma,
+  rawCode: string,
+  excludeId?: number
+): Promise<string> {
   const clean = rawCode.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 24) || 'CUST'
   let candidate = clean
   for (let i = 1; i <= 50; i++) {
-    const exists = await prisma.customerFeedbackBoard.findFirst({
+    const exists = await db.customerFeedbackBoard.findFirst({
       where: { code: candidate, ...(excludeId ? { id: { not: excludeId } } : {}) },
       select: { id: true }
     })
@@ -1635,27 +1645,41 @@ export async function feedbackRoutes(
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
 
-    const feedback = await prisma.customerFeedbackItem.findUnique({
-      where: { id },
-      include: { board: { select: { name: true, code: true } } }
-    })
-    if (!feedback) return reply.code(404).send({ message: '反馈记录不存在' })
-
     const d = parsed.data
-    const displayCode = formatFeedbackDisplayCode(feedback.board.code, feedback.seqNo)
+    const manageAll = canManageAllWorkItems(request.user)
 
     const result = await prisma.$transaction(async (tx) => {
-      const codes = await allocateWorkItemCodes(tx, d.tasks.map(task => task.type))
+      const feedback = await tx.customerFeedbackItem.findUnique({
+        where: { id },
+        include: { board: { select: { name: true, code: true } } }
+      })
+      if (!feedback) throw new HttpError(404, 'NOT_FOUND', '反馈记录不存在')
+
+      const sprintIds = [...new Set(d.tasks.flatMap((task) => (task.sprintId ? [task.sprintId] : [])))]
+      if (sprintIds.length > 0) {
+        const sprints = await lockSprints(tx, sprintIds)
+        if (sprints.length !== sprintIds.length) {
+          throw new HttpError(404, 'SPRINT_NOT_FOUND', '目标迭代不存在')
+        }
+        const closed = sprints.find((s) => s.status === 'CLOSED')
+        if (!manageAll && closed) {
+          throw new HttpError(
+            403,
+            'SPRINT_CLOSED',
+            `迭代「${closed.name}」已归档，无「全局需求管理」权限不可将反馈转入该迭代`
+          )
+        }
+      }
+
+      const displayCode = formatFeedbackDisplayCode(feedback.board.code, feedback.seqNo)
+      const codes = await allocateWorkItemCodes(tx, d.tasks.map((task) => task.type))
+      const nextSort = await projectSortAllocator(tx, d.tasks.map((task) => task.projectId))
       const createdWorkItems = []
 
       for (const [index, task] of d.tasks.entries()) {
         const code = codes[index]
         const sprintId = task.sprintId ?? null
         const status: WorkItemStatus = sprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
-        const maxSort = await tx.workItem.aggregate({
-          where: { projectId: task.projectId },
-          _max: { sortOrder: true }
-        })
 
         const workItem = await tx.workItem.create({
           data: {
@@ -1669,7 +1693,7 @@ export async function feedbackRoutes(
             sprintId,
             status,
             remark: task.remark || `来源客户反馈：${feedback.board.name} ${displayCode}（提出人：${feedback.reporterName || '客户'}）`,
-            sortOrder: (maxSort._max.sortOrder ?? 0) + 10,
+            sortOrder: nextSort(task.projectId),
             createdById: request.user.id
           },
           select: { id: true, code: true }
@@ -1756,50 +1780,69 @@ export async function feedbackRoutes(
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
       }
       const d = parsed.data
+      const manageAll = canManageAllWorkItems(request.user)
 
-      const feedbackRows = await prisma.customerFeedbackItem.findMany({
-        where: { id: { in: d.ids } },
-        include: {
-          board: { select: { name: true, code: true, defaultProjectId: true } },
-          section: { select: { name: true, defaultProjectId: true } },
-          _count: { select: { workItemLinks: true } }
-        },
-        orderBy: { id: 'asc' }
-      })
+      const summary = await prisma.$transaction(async (tx) => {
+        if (d.sprintId) {
+          const sprints = await lockSprints(tx, [d.sprintId])
+          if (sprints.length === 0) {
+            throw new HttpError(404, 'SPRINT_NOT_FOUND', '目标迭代不存在')
+          }
+          if (!manageAll && sprints[0].status === 'CLOSED') {
+            throw new HttpError(
+              403,
+              'SPRINT_CLOSED',
+              `迭代「${sprints[0].name}」已归档，无「全局需求管理」权限不可批量转入该迭代`
+            )
+          }
+        }
 
-      const targets = d.skipAlreadyLinked
-        ? feedbackRows.filter((f) => f._count.workItemLinks === 0)
-        : feedbackRows
-
-      if (targets.length === 0) {
-        return reply.code(400).send({ message: '所选反馈均已关联研发需求，无需重复转入' })
-      }
-
-      const missingProj = targets.find(
-        (f) => !(f.section?.defaultProjectId ?? f.board.defaultProjectId ?? d.fallbackProjectId)
-      )
-      if (missingProj) {
-        return reply.code(400).send({
-          message: `客户「${missingProj.board.name}」未设置默认研发项目，请在弹窗中选择一个兜底研发项目`
+        const feedbackRows = await tx.customerFeedbackItem.findMany({
+          where: { id: { in: d.ids } },
+          include: {
+            board: { select: { name: true, code: true, defaultProjectId: true } },
+            section: { select: { name: true, defaultProjectId: true } },
+            _count: { select: { workItemLinks: true } }
+          },
+          orderBy: { id: 'asc' }
         })
-      }
 
-      const createdCount = await prisma.$transaction(async (tx) => {
-        const codes = await allocateWorkItemCodes(tx, targets.map(fb => feedbackTypeToWorkItemType(fb.type)))
+        const targets = d.skipAlreadyLinked
+          ? feedbackRows.filter((f) => f._count.workItemLinks === 0)
+          : feedbackRows
+
+        if (targets.length === 0) {
+          throw new HttpError(400, 'EMPTY_TARGETS', '所选反馈均已关联研发需求，无需重复转入')
+        }
+
+        const missingProj = targets.find(
+          (f) => !(f.section?.defaultProjectId ?? f.board.defaultProjectId ?? d.fallbackProjectId)
+        )
+        if (missingProj) {
+          throw new HttpError(
+            400,
+            'MISSING_PROJECT',
+            `客户「${missingProj.board.name}」未设置默认研发项目，请在弹窗中选择一个兜底研发项目`
+          )
+        }
+
+        const projectIds = targets.map(
+          (fb) => (fb.section?.defaultProjectId ?? fb.board.defaultProjectId ?? d.fallbackProjectId)!
+        )
+        const codes = await allocateWorkItemCodes(
+          tx,
+          targets.map((fb) => feedbackTypeToWorkItemType(fb.type))
+        )
+        const nextSort = await projectSortAllocator(tx, projectIds)
         let count = 0
 
         for (const [index, fb] of targets.entries()) {
-          const projectId = (fb.section?.defaultProjectId ?? fb.board.defaultProjectId ?? d.fallbackProjectId)!
+          const projectId = projectIds[index]
           const workType = feedbackTypeToWorkItemType(fb.type)
           const code = codes[index]
           const sprintId = d.sprintId ?? null
           const status: WorkItemStatus = sprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
           const displayCode = formatFeedbackDisplayCode(fb.board.code, fb.seqNo)
-
-          const maxSort = await tx.workItem.aggregate({
-            where: { projectId },
-            _max: { sortOrder: true }
-          })
 
           const workItem = await tx.workItem.create({
             data: {
@@ -1813,7 +1856,7 @@ export async function feedbackRoutes(
               sprintId,
               status,
               remark: `来源客户反馈：${fb.board.name} ${displayCode}（提出人：${fb.reporterName || '客户'}）`,
-              sortOrder: (maxSort._max.sortOrder ?? 0) + 10,
+              sortOrder: nextSort(projectId),
               createdById: request.user.id
             }
           })
@@ -1869,13 +1912,13 @@ export async function feedbackRoutes(
           )
           count++
         }
-        return count
+        return {
+          createdCount: count,
+          skippedCount: feedbackRows.length - targets.length
+        }
       })
 
-      return reply.code(201).send({
-        createdCount,
-        skippedCount: feedbackRows.length - targets.length
-      })
+      return reply.code(201).send(summary)
     }
   )
 
@@ -2451,7 +2494,7 @@ export async function feedbackRoutes(
           docUrl: fetched.canonicalUrl,
           docType: fetched.docType
         })
-        return preview
+        return { ...preview, importId: crypto.randomUUID() }
       } catch (err) {
         return handleTencentDocsError(err, reply)
       }
@@ -2569,6 +2612,7 @@ export async function feedbackRoutes(
       const validDocs = docs.filter(Boolean)
       const successCount = validDocs.filter((d) => !d.error && d.preview).length
       const response: TencentDocsBatchAnalyzeResponse = {
+        importId: crypto.randomUUID(),
         totalUrls: validDocs.length,
         successCount,
         failedCount: validDocs.length - successCount,
@@ -2595,98 +2639,110 @@ export async function feedbackRoutes(
         })
       }
 
-      const results: TencentDocsBatchCommitResultItemDTO[] = []
-      const existingCount = await prisma.customerFeedbackBoard.count()
-      let colorOffset = existingCount
+      const response = await prisma.$transaction(
+        async (tx) =>
+          runWithImportReceipt<TencentDocsBatchCommitResponse>(tx, {
+            scope: 'fb-batch',
+            userId: request.user.id,
+            importId: parsed.data.importId,
+            payload: parsed.data,
+            run: async () => {
+              const results: TencentDocsBatchCommitResultItemDTO[] = []
+              const existingCount = await tx.customerFeedbackBoard.count()
+              let colorOffset = existingCount
+              const maxSortAgg = await tx.customerFeedbackBoard.aggregate({ _max: { sortOrder: true } })
+              let nextSortOrder = maxSortAgg._max.sortOrder ?? 0
 
-      for (const entry of parsed.data.boards) {
-        if (entry.mode === 'append') {
-          if (!entry.boardId) {
-            return reply.code(400).send({ message: '追加导入模式下必须指定目标客户反馈本' })
-          }
-          const targetBoard = await prisma.customerFeedbackBoard.findUnique({ where: { id: entry.boardId } })
-          if (!targetBoard) {
-            return reply.code(404).send({ message: `目标客户反馈本 #${entry.boardId} 不存在` })
-          }
-          const summary = await prisma.$transaction((tx) =>
-            commitFeedbackImportTx(tx, targetBoard.id, request.user.id, {
-              conflictStrategy: entry.conflictStrategy,
-              externalDocUrl: targetBoard.externalDocUrl || entry.externalDocUrl || null,
-              items: entry.items,
-              releases: entry.releases
-            })
-          )
-          results.push({
-            boardId: targetBoard.id,
-            boardName: targetBoard.name,
-            boardCode: targetBoard.code,
-            createdBoard: false,
-            ...summary
-          })
-        } else {
-          const boardName = (entry.boardName || '').trim()
-          if (!boardName) {
-            return reply.code(400).send({ message: '新建反馈本时必须填写客户名称' })
-          }
-          const dupBoard = await prisma.customerFeedbackBoard.findUnique({ where: { name: boardName } })
-          if (dupBoard) {
-            return reply.code(409).send({
-              message: `客户反馈本「${boardName}」已存在，请修改名称或切换为「追加到已有反馈本」`
-            })
-          }
+              for (const entry of parsed.data.boards) {
+                if (entry.mode === 'append') {
+                  if (!entry.boardId) {
+                    throw new HttpError(400, 'INVALID_BOARD', '追加导入模式下必须指定目标客户反馈本')
+                  }
+                  const targetBoard = await tx.customerFeedbackBoard.findUnique({
+                    where: { id: entry.boardId }
+                  })
+                  if (!targetBoard) {
+                    throw new HttpError(404, 'BOARD_NOT_FOUND', `目标客户反馈本 #${entry.boardId} 不存在`)
+                  }
+                  const summary = await commitFeedbackImportTx(tx, targetBoard.id, request.user.id, {
+                    conflictStrategy: entry.conflictStrategy,
+                    externalDocUrl: targetBoard.externalDocUrl || entry.externalDocUrl || null,
+                    items: entry.items,
+                    releases: entry.releases
+                  })
+                  results.push({
+                    boardId: targetBoard.id,
+                    boardName: targetBoard.name,
+                    boardCode: targetBoard.code,
+                    createdBoard: false,
+                    ...summary
+                  })
+                } else {
+                  const boardName = (entry.boardName || '').trim()
+                  if (!boardName) {
+                    throw new HttpError(400, 'INVALID_BOARD_NAME', '新建反馈本时必须填写客户名称')
+                  }
+                  const dupBoard = await tx.customerFeedbackBoard.findUnique({ where: { name: boardName } })
+                  if (dupBoard) {
+                    throw new HttpError(
+                      409,
+                      'DUPLICATE_BOARD',
+                      `客户反馈本「${boardName}」已存在，请修改名称或切换为「追加到已有反馈本」`
+                    )
+                  }
 
-          const code = await ensureUniqueBoardCode(prisma, suggestBoardCode(boardName))
-          const color = BOARD_PALETTE[colorOffset++ % BOARD_PALETTE.length]
-          const maxSort = await prisma.customerFeedbackBoard.aggregate({ _max: { sortOrder: true } })
-          const sortOrder = (maxSort._max.sortOrder ?? 0) + 10
+                  const code = await ensureUniqueBoardCode(tx, suggestBoardCode(boardName))
+                  const color = BOARD_PALETTE[colorOffset++ % BOARD_PALETTE.length]
+                  nextSortOrder += 10
 
-          const res = await prisma.$transaction(async (tx) => {
-            const createdBoard = await tx.customerFeedbackBoard.create({
-              data: {
-                name: boardName,
-                code,
-                defaultProjectId: entry.defaultProjectId ?? null,
-                ownerId: request.user.id,
-                color,
-                externalDocUrl:
-                  entry.externalDocUrl && /^https?:\/\/\S+/i.test(entry.externalDocUrl)
-                    ? entry.externalDocUrl
-                    : null,
-                autoReleaseOnWorkItemsDone: entry.autoReleaseOnWorkItemsDone ?? true,
-                shareEnabled: false,
-                shareToken: null,
-                allowPublicSubmit: false,
-                sortOrder
+                  const createdBoard = await tx.customerFeedbackBoard.create({
+                    data: {
+                      name: boardName,
+                      code,
+                      defaultProjectId: entry.defaultProjectId ?? null,
+                      ownerId: request.user.id,
+                      color,
+                      externalDocUrl:
+                        entry.externalDocUrl && /^https?:\/\/\S+/i.test(entry.externalDocUrl)
+                          ? entry.externalDocUrl
+                          : null,
+                      autoReleaseOnWorkItemsDone: entry.autoReleaseOnWorkItemsDone ?? true,
+                      shareEnabled: false,
+                      shareToken: null,
+                      allowPublicSubmit: false,
+                      sortOrder: nextSortOrder
+                    }
+                  })
+
+                  const summary = await commitFeedbackImportTx(tx, createdBoard.id, request.user.id, {
+                    conflictStrategy: entry.conflictStrategy,
+                    items: entry.items,
+                    releases: entry.releases
+                  })
+
+                  results.push({
+                    boardId: createdBoard.id,
+                    boardName: createdBoard.name,
+                    boardCode: createdBoard.code,
+                    createdBoard: true,
+                    ...summary
+                  })
+                }
               }
-            })
 
-            const summary = await commitFeedbackImportTx(tx, createdBoard.id, request.user.id, {
-              conflictStrategy: entry.conflictStrategy,
-              items: entry.items,
-              releases: entry.releases
-            })
-
-            return {
-              boardId: createdBoard.id,
-              boardName: createdBoard.name,
-              boardCode: createdBoard.code,
-              createdBoard: true,
-              ...summary
+              return {
+                totalBoardsCreated: results.filter((r) => r.createdBoard).length,
+                totalBoardsUpdated: results.filter((r) => !r.createdBoard).length,
+                totalItemsCreated: results.reduce((sum, r) => sum + r.createdItems, 0),
+                totalItemsUpdated: results.reduce((sum, r) => sum + r.updatedItems, 0),
+                totalItemsSkipped: results.reduce((sum, r) => sum + r.skippedItems, 0),
+                totalReleasesCreated: results.reduce((sum, r) => sum + r.createdReleases, 0),
+                results
+              }
             }
-          })
-          results.push(res)
-        }
-      }
-
-      const response: TencentDocsBatchCommitResponse = {
-        totalBoardsCreated: results.filter((r) => r.createdBoard).length,
-        totalBoardsUpdated: results.filter((r) => !r.createdBoard).length,
-        totalItemsCreated: results.reduce((sum, r) => sum + r.createdItems, 0),
-        totalItemsUpdated: results.reduce((sum, r) => sum + r.updatedItems, 0),
-        totalItemsSkipped: results.reduce((sum, r) => sum + r.skippedItems, 0),
-        totalReleasesCreated: results.reduce((sum, r) => sum + r.createdReleases, 0),
-        results
-      }
+          }),
+        { timeout: 60000 }
+      )
       return response
     }
   )
@@ -2707,7 +2763,7 @@ export async function feedbackRoutes(
 
       const buffer = await file.toBuffer()
       const preview = await parseFeedbackExcelBuffer(buffer, file.filename || '客户反馈.xlsx', boardId)
-      return preview
+      return { ...preview, importId: crypto.randomUUID() }
     }
   )
 
@@ -2728,11 +2784,20 @@ export async function feedbackRoutes(
 
       const allowBindDocUrl =
         hasPermission(request.user, 'feedback:board:manage') || !board.externalDocUrl
-      const summary = await prisma.$transaction((tx) =>
-        commitFeedbackImportTx(tx, boardId, request.user.id, {
-          ...parsed.data,
-          externalDocUrl: allowBindDocUrl ? parsed.data.externalDocUrl : undefined
-        })
+      const summary = await prisma.$transaction(
+        (tx) =>
+          runWithImportReceipt(tx, {
+            scope: 'fb-board',
+            userId: request.user.id,
+            importId: parsed.data.importId,
+            payload: { boardId, ...parsed.data },
+            run: () =>
+              commitFeedbackImportTx(tx, boardId, request.user.id, {
+                ...parsed.data,
+                externalDocUrl: allowBindDocUrl ? parsed.data.externalDocUrl : undefined
+              })
+          }),
+        { timeout: 60000 }
       )
 
       return { summary }

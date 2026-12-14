@@ -129,11 +129,12 @@ async function handleFileSelect(uploadFile: { raw?: File }) {
 }
 
 async function handleCommit() {
-  if (!props.boardId || !preview.value) return
+  if (!props.boardId || !preview.value || committing.value) return
   const itemsToCommit = filteredPreviewItems.value
   committing.value = true
   try {
     const summary = await feedbackApi.commitImport(props.boardId, {
+      importId: preview.value.importId,
       conflictStrategy: conflictStrategy.value,
       externalDocUrl:
         preview.value.sourceType === 'tencent_doc' &&

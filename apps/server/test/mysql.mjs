@@ -228,3 +228,37 @@ scenario('删除需求后按剩余关联重算，保护终态、关闭联动和�
   await request('DELETE', 'work-items/' + soloWork.id)
   assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: soloFb.id } })).status, 'CONFIRMED')
 })
+
+scenario('反馈批量导入单事务原子回滚并支持 importId 幂等重试', async ({ tx, key, board, request }) => {
+  const existing = await board('dup')
+  const newName = key + 'batchNew'
+  await request('POST', 'feedback/import/tencent-docs/commit', {
+    importId: randomUUID(),
+    boards: [
+      { mode: 'create', boardName: newName, conflictStrategy: 'skip', items: [], releases: [] },
+      { mode: 'create', boardName: existing.name, conflictStrategy: 'skip', items: [], releases: [] }
+    ]
+  }, 409)
+  assert.equal(await tx.customerFeedbackBoard.count({ where: { name: newName } }), 0)
+
+  const okPayload = {
+    importId: randomUUID(),
+    boards: [{
+      mode: 'create',
+      boardName: newName,
+      conflictStrategy: 'skip',
+      items: [{
+        sectionName: '默认', moduleName: '模块', reporterName: '客户',
+        content: key + '反馈条目', reportedAt: '2026-12-10',
+        type: 'REQ', priority: 'P1', status: 'PENDING'
+      }],
+      releases: []
+    }]
+  }
+  const first = await request('POST', 'feedback/import/tencent-docs/commit', okPayload)
+  assert.equal(first.totalBoardsCreated, 1)
+  assert.equal(first.totalItemsCreated, 1)
+  const replay = await request('POST', 'feedback/import/tencent-docs/commit', okPayload)
+  assert.equal(replay.totalBoardsCreated, 1)
+  assert.equal(await tx.customerFeedbackBoard.count({ where: { name: newName } }), 1)
+})

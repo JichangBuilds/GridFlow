@@ -66,6 +66,7 @@ const tencentConfigured = ref(false)
 const conflictStrategy = ref<'skip' | 'overwrite'>('skip')
 const authBarRef = ref<InstanceType<typeof TencentDocsAuthBar> | null>(null)
 const editableDocs = ref<EditableBatchDoc[]>([])
+const batchImportId = ref<string | undefined>(undefined)
 
 watch(
   () => props.modelValue,
@@ -74,6 +75,7 @@ watch(
       step.value = 1
       rawLinksText.value = ''
       editableDocs.value = []
+      batchImportId.value = undefined
       conflictStrategy.value = 'skip'
     } else {
       authBarRef.value?.stopPolling()
@@ -130,6 +132,7 @@ async function handleAnalyze() {
   analyzing.value = true
   try {
     const res = await feedbackApi.analyzeTencentDocsBatch({ text: rawLinksText.value })
+    batchImportId.value = res.importId
     editableDocs.value = res.docs.map((doc) => {
       const canCreateNew = canManageBoards.value
       const mode: 'create' | 'append' = doc.matchedBoard || !canCreateNew ? 'append' : 'create'
@@ -166,6 +169,7 @@ async function handleAnalyze() {
 }
 
 async function handleCommit() {
+  if (committing.value) return
   const picked = selectedDocs.value
   if (picked.length === 0) {
     ElMessage.warning('请至少勾选一份解析成功的腾讯文档')
@@ -235,7 +239,7 @@ async function handleCommit() {
 
   committing.value = true
   try {
-    const res = await feedbackApi.commitTencentDocsBatch(payloads)
+    const res = await feedbackApi.commitTencentDocsBatch(payloads, batchImportId.value)
     const parts: string[] = []
     if (res.totalBoardsCreated > 0) parts.push(`新建 ${res.totalBoardsCreated} 个客户反馈本`)
     if (res.totalBoardsUpdated > 0) parts.push(`同步 ${res.totalBoardsUpdated} 个已有本`)
