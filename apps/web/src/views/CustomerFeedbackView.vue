@@ -70,6 +70,8 @@ import FeedbackImportModal from '@/components/feedback/FeedbackImportModal.vue'
 import FeedbackTencentBatchImportModal from '@/components/feedback/FeedbackTencentBatchImportModal.vue'
 import FeedbackPasteModal from '@/components/feedback/FeedbackPasteModal.vue'
 import FeedbackReleaseModal from '@/components/feedback/FeedbackReleaseModal.vue'
+import FeedbackSharePopover from '@/components/feedback/FeedbackSharePopover.vue'
+import FeedbackShareOverviewDialog from '@/components/feedback/FeedbackShareOverviewDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -106,7 +108,6 @@ const hasBoardMoreMenu = computed(
     canSubmit.value ||
     canImport.value ||
     canExport.value ||
-    canManageShare.value ||
     canManageReleases.value ||
     canManageBoards.value
 )
@@ -262,12 +263,18 @@ const pasteVisible = ref(false)
 
 const releaseModalVisible = ref(false)
 const editingRelease = ref<CustomerReleaseDTO | null>(null)
+const shareOverviewVisible = ref(false)
 
 const workItemDrawerVisible = ref(false)
 const activeWorkItem = ref<WorkItemDTO | null>(null)
 
 const currentBoard = computed(
   () => boards.value.find((b) => b.id === selectedBoardId.value) ?? null
+)
+
+const activeBoardsCount = computed(() => boards.value.filter((b) => !b.isArchived).length)
+const sharedBoardCount = computed(
+  () => boards.value.filter((b) => !b.isArchived && b.shareEnabled).length
 )
 
 const activeBoardStats = computed(() =>
@@ -629,10 +636,24 @@ function handleBoardHeaderCommand(cmd: string) {
   else if (cmd === 'import') importVisible.value = true
   else if (cmd === 'export-customer') void handleExport('customer')
   else if (cmd === 'export-internal') void handleExport('internal')
-  else if (cmd === 'share') openEditBoard(currentBoard.value, 'share')
   else if (cmd === 'release') openCreateRelease()
   else if (cmd === 'sections') openEditBoard(currentBoard.value, 'sections')
   else if (cmd === 'settings') openEditBoard(currentBoard.value, 'basic')
+}
+
+function handleBoardShareUpdated(updated: CustomerFeedbackBoardDTO) {
+  const idx = boards.value.findIndex((b) => b.id === updated.id)
+  if (idx >= 0) {
+    boards.value[idx] = {
+      ...boards.value[idx],
+      shareEnabled: updated.shareEnabled,
+      shareToken: updated.shareToken,
+      sharePasscode: updated.sharePasscode,
+      hasSharePasscode: updated.hasSharePasscode,
+      allowPublicSubmit: updated.allowPublicSubmit,
+      updatedAt: updated.updatedAt
+    }
+  }
 }
 
 async function handleBoardSaved(boardId?: number) {
@@ -1282,15 +1303,26 @@ async function handleImportedOrPasted() {
           v-for="b in boards"
           :key="b.id"
           class="rail-item"
-          :class="{ 'is-active': selectedBoardId === b.id, 'is-archived': b.isArchived, 'has-actions': hasRailBoardActions }"
+          :class="{
+            'is-active': selectedBoardId === b.id,
+            'is-archived': b.isArchived,
+            'has-actions': hasRailBoardActions,
+            'has-share-action': canManageShare
+          }"
           @click="selectBoard(b.id)"
         >
           <span class="pm-pill-dot shrink-0" :style="{ background: b.color }" />
           <div class="rail-item-meta">
             <span class="rail-item-name">{{ b.name }}</span>
-            <span v-if="b.shareEnabled" class="rail-share-ico" title="已开启对外分享页">
+            <button
+              v-if="b.shareEnabled"
+              type="button"
+              class="rail-share-ico"
+              title="已开启对外分享 · 点击一键复制链接"
+              @click.stop="copyBoardShareUrl(b)"
+            >
               <el-icon :size="11"><Share /></el-icon>
-            </span>
+            </button>
           </div>
           <span
             v-if="b.stats.pending > 0"
@@ -1303,11 +1335,21 @@ async function handleImportedOrPasted() {
 
           <span v-if="hasRailBoardActions" class="rail-actions">
             <button
-              v-if="canManageBoards || canManageShare"
+              v-if="canManageShare"
               type="button"
               class="rail-gear"
-              :title="canManageBoards ? '产线设置 / 分享' : '对外分享设置'"
-              @click.stop="openEditBoard(b, canManageBoards ? 'basic' : 'share')"
+              :class="b.shareEnabled ? 'is-share-on' : 'is-share'"
+              :title="b.shareEnabled ? '对外分享设置（已开启）' : '对外分享设置'"
+              @click.stop="openEditBoard(b, 'share')"
+            >
+              <el-icon :size="12"><Share /></el-icon>
+            </button>
+            <button
+              v-if="canManageBoards"
+              type="button"
+              class="rail-gear"
+              title="产线设置"
+              @click.stop="openEditBoard(b, 'basic')"
             >
               <el-icon :size="12"><Setting /></el-icon>
             </button>
@@ -1450,6 +1492,12 @@ async function handleImportedOrPasted() {
                 </button>
               </div>
 
+              <FeedbackSharePopover
+                v-if="canManageShare || currentBoard.shareEnabled"
+                :board="currentBoard"
+                @updated="handleBoardShareUpdated"
+              />
+
               <el-button
                 v-if="boardViewTab === 'items' && canSubmit"
                 size="small"
@@ -1490,13 +1538,20 @@ async function handleImportedOrPasted() {
                     <el-dropdown-item v-if="canExport && canExportInternal" command="export-internal" :icon="Download">
                       导出内部完整版 (.xlsx)
                     </el-dropdown-item>
-                    <el-dropdown-item v-if="canManageShare" command="share" :icon="Share" divided>
-                      对外分享设置
-                    </el-dropdown-item>
-                    <el-dropdown-item v-if="canManageReleases" command="release" :icon="Promotion">
+                    <el-dropdown-item
+                      v-if="canManageReleases"
+                      command="release"
+                      :icon="Promotion"
+                      :divided="canSubmit || canImport || canExport"
+                    >
                       发布新版本记录
                     </el-dropdown-item>
-                    <el-dropdown-item v-if="canManageBoards" command="sections" :icon="Tickets">
+                    <el-dropdown-item
+                      v-if="canManageBoards"
+                      command="sections"
+                      :icon="Tickets"
+                      :divided="!canManageReleases && (canSubmit || canImport || canExport)"
+                    >
                       管理业务专题
                     </el-dropdown-item>
                     <el-dropdown-item v-if="canManageBoards" command="settings" :icon="Setting">
@@ -1508,6 +1563,20 @@ async function handleImportedOrPasted() {
             </template>
 
             <template v-else>
+              <button
+                v-if="activeBoardsCount > 0 && (canManageShare || sharedBoardCount > 0)"
+                type="button"
+                class="overview-share-btn"
+                :class="{ 'is-active': sharedBoardCount > 0 }"
+                title="集中管理各客户产线对外分享开关与链接"
+                @click="shareOverviewVisible = true"
+              >
+                <el-icon :size="13"><Share /></el-icon>
+                <span>对外分享</span>
+                <span class="overview-share-count font-mono-code">
+                  {{ sharedBoardCount }}/{{ activeBoardsCount }}
+                </span>
+              </button>
               <el-button v-if="canImport" size="small" plain :icon="Link" @click="tencentBatchVisible = true">
                 腾讯文档导入
               </el-button>
@@ -1612,15 +1681,38 @@ async function handleImportedOrPasted() {
                   <span class="text-sm font-bold text-slate-800 truncate">{{ b.name }}</span>
                   <span class="text-[11px] font-mono-code text-slate-400">{{ b.code }}</span>
                 </div>
-                <button
-                  v-if="b.shareEnabled"
-                  type="button"
-                  class="card-share-btn"
-                  title="点击复制对外分享链接"
-                  @click.stop="copyBoardShareUrl(b)"
-                >
-                  <el-icon :size="12"><CopyDocument /></el-icon>
-                </button>
+                <div class="flex items-center gap-1 shrink-0" @click.stop>
+                  <template v-if="b.shareEnabled">
+                    <button
+                      type="button"
+                      class="card-share-chip"
+                      :title="b.sharePasscode ? '一键复制分享链接与访问码' : '一键复制对外分享链接'"
+                      @click="copyBoardShareUrl(b)"
+                    >
+                      <el-icon :size="11"><CopyDocument /></el-icon>
+                      <span>复制链接</span>
+                    </button>
+                    <button
+                      v-if="canManageShare"
+                      type="button"
+                      class="card-share-btn"
+                      title="管理对外分享设置"
+                      @click="openEditBoard(b, 'share')"
+                    >
+                      <el-icon :size="12"><Share /></el-icon>
+                    </button>
+                  </template>
+                  <button
+                    v-else-if="canManageShare"
+                    type="button"
+                    class="card-share-setup"
+                    title="开启对外分享"
+                    @click="openEditBoard(b, 'share')"
+                  >
+                    <el-icon :size="11"><Share /></el-icon>
+                    <span>对外分享</span>
+                  </button>
+                </div>
               </div>
 
               <div class="grid grid-cols-4 gap-2 text-center mb-3">
@@ -2798,6 +2890,13 @@ async function handleImportedOrPasted() {
       @saved="handleReleaseSaved"
     />
 
+    <FeedbackShareOverviewDialog
+      v-model="shareOverviewVisible"
+      :boards="boards"
+      @board-updated="handleBoardShareUpdated"
+      @open-board-share-settings="(board) => openEditBoard(board, 'share')"
+    />
+
     <WorkItemDrawer
       v-model="workItemDrawerVisible"
       :item="activeWorkItem"
@@ -3070,10 +3169,24 @@ async function handleImportedOrPasted() {
 }
 
 .rail-share-ico {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  padding: 0;
+  background: transparent;
   color: #16a34a;
-  display: inline-flex;
+  display: inline-grid;
+  place-items: center;
   flex-shrink: 0;
-  opacity: 0.8;
+  opacity: 0.85;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease, transform 120ms ease;
+}
+.rail-share-ico:hover {
+  opacity: 1;
+  background: #dcfce7;
+  color: #15803d;
 }
 
 .rail-badge {
@@ -3110,7 +3223,8 @@ async function handleImportedOrPasted() {
   display: inline-flex;
 }
 .rail-item.has-actions:hover .rail-badge,
-.rail-item.has-actions:hover .rail-count {
+.rail-item.has-actions:hover .rail-count,
+.rail-item.has-share-action:hover .rail-share-ico {
   display: none;
 }
 
@@ -3134,6 +3248,17 @@ async function handleImportedOrPasted() {
   color: #b45309;
 }
 .rail-gear.is-ok:hover {
+  background: #dcfce7;
+  color: #15803d;
+}
+.rail-gear.is-share:hover {
+  background: #eff6ff;
+  color: var(--brand-primary);
+}
+.rail-gear.is-share-on {
+  color: #16a34a;
+}
+.rail-gear.is-share-on:hover {
   background: #dcfce7;
   color: #15803d;
 }
@@ -3262,6 +3387,49 @@ async function handleImportedOrPasted() {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.overview-share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+.overview-share-btn:hover {
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+  background: #eff6ff;
+}
+.overview-share-btn.is-active {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #15803d;
+}
+.overview-share-btn.is-active:hover {
+  border-color: #4ade80;
+  background: #dcfce7;
+}
+.overview-share-count {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  color: inherit;
+}
+.overview-share-btn.is-active .overview-share-count {
+  background: #dcfce7;
+  color: #15803d;
 }
 
 /* Segmented Switch */
@@ -4449,6 +4617,49 @@ async function handleImportedOrPasted() {
 }
 .health-card.is-archived {
   opacity: 0.65;
+}
+
+.card-share-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #bbf7d0;
+  background: #f0fdf4;
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.card-share-chip:hover {
+  background: #dcfce7;
+  border-color: #86efac;
+}
+
+.card-share-setup {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+.card-share-setup:hover {
+  border-color: var(--brand-primary);
+  background: #eff6ff;
+  color: var(--brand-primary);
 }
 
 .card-share-btn {
