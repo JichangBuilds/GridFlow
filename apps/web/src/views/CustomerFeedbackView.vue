@@ -170,9 +170,17 @@ const boardViewTab = ref<'items' | 'releases'>('items')
 const selectedSectionId = ref<number | 'all'>('all')
 const boardFacets = ref<{ modules: string[]; reporters: string[] }>({ modules: [], reporters: [] })
 
-// Triage quick tab for overview list mode
-type TriageTab = 'pending' | 'unlinked_confirmed' | 'active' | 'completed' | 'deferred' | 'all'
-const overviewTab = ref<TriageTab>('pending')
+// Unified status quick-filter tab for BOTH overview list mode and single-board mode
+type StatusTab =
+  | 'pending'
+  | 'unlinked_confirmed'
+  | 'active'
+  | 'completed'
+  | 'released'
+  | 'deferred'
+  | 'rejected'
+  | 'all'
+const statusTab = ref<StatusTab>('pending')
 
 // Filter popover & active dropdown row tracking
 const filterPopoverOpen = ref(false)
@@ -404,20 +412,102 @@ const activeFilterChips = computed<FilterChip[]>(() => {
   return chips
 })
 
+interface StatusTabOption {
+  key: StatusTab
+  label: string
+  count: number
+  dotColor?: string
+  warn?: boolean
+}
+
+const statusTabOptions = computed<StatusTabOption[]>(() => {
+  const s = activeBoardStats.value
+  return [
+    { key: 'pending', label: '待确认', count: s.pending, dotColor: '#f59e0b', warn: true },
+    { key: 'unlinked_confirmed', label: '待排期', count: s.confirmedUnlinked, dotColor: '#2563eb' },
+    { key: 'active', label: '处理中', count: s.scheduled + s.inProgress, dotColor: '#0284c7' },
+    { key: 'completed', label: '待发版', count: s.completed, dotColor: '#0d9488' },
+    { key: 'released', label: '已上线', count: s.released, dotColor: '#16a34a' },
+    { key: 'deferred', label: '暂缓', count: s.deferred, dotColor: '#94a3b8' },
+    { key: 'rejected', label: '不处理', count: s.rejected, dotColor: '#94a3b8' },
+    { key: 'all', label: '全部', count: s.total }
+  ]
+})
+
+const activeStatusTabLabel = computed(
+  () => statusTabOptions.value.find((t) => t.key === statusTab.value)?.label ?? '全部'
+)
+
+function resolveStatusTabFilter(tab: StatusTab): {
+  statuses: FeedbackStatus[]
+  onlyUnlinked: boolean
+} {
+  switch (tab) {
+    case 'pending':
+      return { statuses: ['PENDING'], onlyUnlinked: false }
+    case 'unlinked_confirmed':
+      return { statuses: ['CONFIRMED'], onlyUnlinked: true }
+    case 'active':
+      return { statuses: ['SCHEDULED', 'IN_PROGRESS'], onlyUnlinked: false }
+    case 'completed':
+      return { statuses: ['COMPLETED'], onlyUnlinked: false }
+    case 'released':
+      return { statuses: ['RELEASED'], onlyUnlinked: false }
+    case 'deferred':
+      return { statuses: ['DEFERRED'], onlyUnlinked: false }
+    case 'rejected':
+      return { statuses: ['REJECTED'], onlyUnlinked: false }
+    case 'all':
+    default:
+      return { statuses: [], onlyUnlinked: false }
+  }
+}
+
+function matchStatusesToTab(statuses: FeedbackStatus[]): StatusTab | null {
+  if (statuses.length === 1) {
+    if (statuses[0] === 'PENDING') return 'pending'
+    if (statuses[0] === 'COMPLETED') return 'completed'
+    if (statuses[0] === 'RELEASED') return 'released'
+    if (statuses[0] === 'DEFERRED') return 'deferred'
+    if (statuses[0] === 'REJECTED') return 'rejected'
+  }
+  if (
+    statuses.length === 2 &&
+    statuses.includes('SCHEDULED') &&
+    statuses.includes('IN_PROGRESS')
+  ) {
+    return 'active'
+  }
+  return null
+}
+
 function isSegmentActive(statuses: FeedbackStatus[]) {
-  return (
-    filters.statuses.length === statuses.length &&
-    statuses.every((s) => filters.statuses.includes(s))
-  )
+  if (filters.statuses.length > 0) {
+    return (
+      filters.statuses.length === statuses.length &&
+      statuses.every((s) => filters.statuses.includes(s))
+    )
+  }
+  const matched = matchStatusesToTab(statuses)
+  return matched !== null && statusTab.value === matched
 }
 
 function toggleSegment(statuses: FeedbackStatus[]) {
   if (!selectedBoardId.value) {
     overviewViewMode.value = 'list'
-    overviewTab.value = 'all'
   } else if (boardViewTab.value !== 'items') {
     boardViewTab.value = 'items'
   }
+  const matched = matchStatusesToTab(statuses)
+  if (matched) {
+    filters.statuses = []
+    filters.onlyUnlinked = false
+    statusTab.value = statusTab.value === matched ? 'all' : matched
+    pagination.page = 1
+    void loadItems()
+    return
+  }
+  statusTab.value = 'all'
   filters.statuses = isSegmentActive(statuses) ? [] : [...statuses]
 }
 
@@ -465,18 +555,10 @@ async function loadItems() {
     let effectiveStatuses = [...filters.statuses]
     let effectiveOnlyUnlinked = filters.onlyUnlinked
 
-    if (selectedBoardId.value === null && filters.statuses.length === 0) {
-      if (overviewTab.value === 'pending') effectiveStatuses = ['PENDING']
-      else if (overviewTab.value === 'unlinked_confirmed') {
-        effectiveStatuses = ['CONFIRMED']
-        effectiveOnlyUnlinked = true
-      } else if (overviewTab.value === 'active') {
-        effectiveStatuses = ['SCHEDULED', 'IN_PROGRESS']
-      } else if (overviewTab.value === 'completed') {
-        effectiveStatuses = ['COMPLETED']
-      } else if (overviewTab.value === 'deferred') {
-        effectiveStatuses = ['DEFERRED']
-      }
+    if (filters.statuses.length === 0) {
+      const fromTab = resolveStatusTabFilter(statusTab.value)
+      effectiveStatuses = fromTab.statuses
+      if (fromTab.onlyUnlinked) effectiveOnlyUnlinked = true
     }
 
     const res = await feedbackApi.listItems({
@@ -516,6 +598,7 @@ function selectBoard(boardId: number | null) {
   selectedBoardId.value = boardId
   selectedSectionId.value = 'all'
   boardViewTab.value = 'items'
+  statusTab.value = 'pending'
   quickAddOpen.value = false
   pagination.page = 1
   selectedIds.value = []
@@ -529,10 +612,10 @@ function selectBoard(boardId: number | null) {
   void loadItems()
 }
 
-function selectOverviewTab(tab: TriageTab) {
+function selectStatusTab(tab: StatusTab) {
   cancelInlineEdit()
   closeRowPicker()
-  overviewTab.value = tab
+  statusTab.value = tab
   filters.statuses = []
   filters.onlyUnlinked = false
   pagination.page = 1
@@ -587,6 +670,7 @@ async function handleRouteQueryDeepLink() {
     selectedBoardId.value = qBoardId
     boardViewTab.value = 'items'
     selectedSectionId.value = 'all'
+    statusTab.value = Number.isInteger(qFeedbackId) && qFeedbackId > 0 ? 'all' : 'pending'
     await Promise.all([loadBoardFacets(qBoardId), loadReleases(qBoardId), loadItems()])
     if (Number.isInteger(qFeedbackId) && qFeedbackId > 0) {
       const found = items.value.find((i) => i.id === qFeedbackId)
@@ -1814,102 +1898,37 @@ async function handleImportedOrPasted() {
 
       <!-- VIEW 3: Unified Clean Triage & Board Feedback Table (Layer 2 + Main Canvas) -->
       <template v-else>
-        <!-- Unified Toolbar (Tabs + Compact Search/Filter/Density) -->
+        <!-- Unified Prominent Status Filter Toolbar (Shared by Overview & Single Board) -->
         <div class="fb-toolbar">
-          <!-- Left: Single-Row Scrollable Tabs -->
-          <div class="toolbar-tabs">
-            <template v-if="currentBoard">
-              <button
-                type="button"
-                class="tab-pill"
-                :class="{ 'is-active': selectedSectionId === 'all' }"
-                @click="selectedSectionId = 'all'"
+          <!-- Left: Prominent 1-Click Status Filter Pills -->
+          <div class="toolbar-tabs" role="tablist" aria-label="按反馈状态筛选">
+            <button
+              v-for="tab in statusTabOptions"
+              :key="tab.key"
+              type="button"
+              role="tab"
+              class="tab-pill"
+              :class="{
+                'is-active': statusTab === tab.key && filters.statuses.length === 0,
+                'is-warn-tab': tab.warn
+              }"
+              :aria-selected="statusTab === tab.key && filters.statuses.length === 0"
+              @click="selectStatusTab(tab.key)"
+            >
+              <span
+                v-if="tab.dotColor"
+                class="tab-status-dot"
+                :style="{ background: tab.dotColor }"
+              />
+              <span>{{ tab.label }}</span>
+              <span
+                v-if="tab.warn && tab.count > 0"
+                class="tab-warn-badge font-mono-code"
               >
-                <span>全部</span>
-                <span class="tab-cnt font-mono-code">{{ currentBoard.stats.total }}</span>
-              </button>
-              <button
-                v-for="sec in currentBoard.sections"
-                :key="sec.id"
-                type="button"
-                class="tab-pill"
-                :class="{ 'is-active': selectedSectionId === sec.id }"
-                @click="selectedSectionId = sec.id"
-              >
-                <span>{{ sec.name }}</span>
-                <span class="tab-cnt font-mono-code">{{ sec.itemCount ?? 0 }}</span>
-                <span v-if="(sec.pendingCount ?? 0) > 0" class="tab-warn-dot" :title="`待确认 ${sec.pendingCount} 条`" />
-              </button>
-              <button
-                v-if="canManageBoards"
-                type="button"
-                class="tab-add-btn"
-                title="管理专题页签"
-                @click="openEditBoard(currentBoard, 'sections')"
-              >
-                + 专题
-              </button>
-            </template>
-
-            <template v-else>
-              <button
-                type="button"
-                class="tab-pill"
-                :class="{ 'is-active': overviewTab === 'pending' && filters.statuses.length === 0 }"
-                @click="selectOverviewTab('pending')"
-              >
-                <span>待确认</span>
-                <span v-if="globalStats.pending > 0" class="tab-warn-badge font-mono-code">
-                  {{ globalStats.pending }}
-                </span>
-                <span v-else class="tab-cnt font-mono-code">0</span>
-              </button>
-              <button
-                type="button"
-                class="tab-pill"
-                :class="{ 'is-active': overviewTab === 'unlinked_confirmed' && filters.statuses.length === 0 }"
-                @click="selectOverviewTab('unlinked_confirmed')"
-              >
-                <span>待排期</span>
-                <span class="tab-cnt font-mono-code">{{ globalStats.confirmedUnlinked }}</span>
-              </button>
-              <button
-                type="button"
-                class="tab-pill"
-                :class="{ 'is-active': overviewTab === 'active' && filters.statuses.length === 0 }"
-                @click="selectOverviewTab('active')"
-              >
-                <span>处理中</span>
-                <span class="tab-cnt font-mono-code">{{ globalStats.scheduled + globalStats.inProgress }}</span>
-              </button>
-              <button
-                type="button"
-                class="tab-pill"
-                :class="{ 'is-active': overviewTab === 'completed' && filters.statuses.length === 0 }"
-                @click="selectOverviewTab('completed')"
-              >
-                <span>待发版</span>
-                <span class="tab-cnt font-mono-code">{{ globalStats.completed }}</span>
-              </button>
-              <button
-                type="button"
-                class="tab-pill"
-                :class="{ 'is-active': overviewTab === 'deferred' && filters.statuses.length === 0 }"
-                @click="selectOverviewTab('deferred')"
-              >
-                <span>暂缓</span>
-                <span class="tab-cnt font-mono-code">{{ globalStats.deferred }}</span>
-              </button>
-              <button
-                type="button"
-                class="tab-pill"
-                :class="{ 'is-active': overviewTab === 'all' && filters.statuses.length === 0 }"
-                @click="selectOverviewTab('all')"
-              >
-                <span>全部</span>
-                <span class="tab-cnt font-mono-code">{{ globalStats.total }}</span>
-              </button>
-            </template>
+                {{ tab.count }}
+              </span>
+              <span v-else class="tab-cnt font-mono-code">{{ tab.count }}</span>
+            </button>
           </div>
 
           <!-- Right: Compact Search + Filter Popover + Density -->
@@ -2038,6 +2057,47 @@ async function handleImportedOrPasted() {
             </button>
 
             <span class="toolbar-total font-mono-code">{{ pagination.total }} 条</span>
+          </div>
+        </div>
+
+        <!-- Secondary Slim Section Bar (Only shown for customer boards that have custom sections) -->
+        <div v-if="currentBoard && currentBoard.sections.length > 0" class="fb-section-bar">
+          <span class="section-bar-label">业务专题</span>
+          <div class="section-bar-pills">
+            <button
+              type="button"
+              class="section-pill"
+              :class="{ 'is-active': selectedSectionId === 'all' }"
+              @click="selectedSectionId = 'all'"
+            >
+              <span>全部专题</span>
+              <span class="section-pill-cnt font-mono-code">{{ currentBoard.stats.total }}</span>
+            </button>
+            <button
+              v-for="sec in currentBoard.sections"
+              :key="sec.id"
+              type="button"
+              class="section-pill"
+              :class="{ 'is-active': selectedSectionId === sec.id }"
+              @click="selectedSectionId = sec.id"
+            >
+              <span>{{ sec.name }}</span>
+              <span class="section-pill-cnt font-mono-code">{{ sec.itemCount ?? 0 }}</span>
+              <span
+                v-if="(sec.pendingCount ?? 0) > 0"
+                class="tab-warn-dot"
+                :title="`待确认 ${sec.pendingCount} 条`"
+              />
+            </button>
+            <button
+              v-if="canManageBoards"
+              type="button"
+              class="tab-add-btn"
+              title="管理专题页签"
+              @click="openEditBoard(currentBoard, 'sections')"
+            >
+              + 管理专题
+            </button>
           </div>
         </div>
 
@@ -2170,10 +2230,21 @@ async function handleImportedOrPasted() {
                         {{
                           !currentBoard && boards.length === 0
                             ? '暂无客户反馈数据，可直接粘贴腾讯文档链接一键分析并建本导入'
-                            : '当前视角下暂无客户反馈'
+                            : statusTab !== 'all' && filters.statuses.length === 0 && activeBoardStats.total > 0
+                              ? `当前「${activeStatusTabLabel}」暂无反馈（共有 ${activeBoardStats.total} 条历史反馈）`
+                              : '当前视角下暂无客户反馈'
                         }}
                       </div>
                       <div class="mt-2.5 flex items-center justify-center gap-2 flex-wrap">
+                        <el-button
+                          v-if="statusTab !== 'all' && filters.statuses.length === 0 && activeBoardStats.total > 0"
+                          size="small"
+                          type="primary"
+                          plain
+                          @click="selectStatusTab('all')"
+                        >
+                          查看全部反馈 ({{ activeBoardStats.total }})
+                        </el-button>
                         <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="clearFilters">
                           清空筛选
                         </el-button>
@@ -3602,22 +3673,102 @@ async function handleImportedOrPasted() {
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 .tab-pill:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
 .tab-pill.is-active {
-  background: var(--surface-card);
-  border-color: var(--border-default);
-  color: var(--text-primary);
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.08);
+}
+.tab-pill.is-active .tab-cnt {
+  color: #2563eb;
+  font-weight: 600;
+}
+.tab-pill.is-warn-tab.is-active {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #b45309;
+  box-shadow: 0 1px 2px rgba(217, 119, 6, 0.1);
+}
+.tab-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
 }
 .tab-cnt {
   font-size: 11px;
   color: var(--text-muted);
+}
+
+.fb-section-bar {
+  padding: 5px 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: #ffffff;
+}
+.section-bar-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.section-bar-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.section-bar-pills::-webkit-scrollbar {
+  display: none;
+}
+.section-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-canvas);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 120ms ease;
+}
+.section-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.section-pill.is-active {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+.section-pill-cnt {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.section-pill.is-active .section-pill-cnt {
+  color: var(--brand-primary);
 }
 .tab-warn-badge {
   font-size: 10.5px;
