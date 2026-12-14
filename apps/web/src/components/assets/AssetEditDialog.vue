@@ -48,7 +48,7 @@ const sections = computed<FieldSection[]>(() => {
   const byKey = new Map(list.map((f) => [f.key, f]))
   const pick = (keys: string[]) => keys.map((k) => byKey.get(k)).filter((f): f is Field => Boolean(f))
   return [
-    { title: '基础信息', items: pick(['name', 'provider', 'ip', 'env', 'status', 'expireAt', 'purpose']) },
+    { title: '基础信息', items: pick(['name', 'provider', 'ip', 'internalIp', 'env', 'status', 'expireAt', 'purpose']) },
     { title: 'SSH 登录凭据', items: pick(['sshAccount', 'sshPort', 'sshPassword']) },
     { title: '运维面板配置', items: pick(['panelType', 'panelUrl', 'panelAccount', 'panelPassword']) },
     {

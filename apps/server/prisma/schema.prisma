@@ -65,6 +65,7 @@ model User {
   yunxiaoBinding   UserYunxiaoBinding?
   loginLogs        LoginLog[]
   operationLogs    OperationLog[]
+  serverSshCredentials UserServerSshCredential[]
 
   ownedFeedbackBoards   CustomerFeedbackBoard[] @relation("FeedbackBoardOwner")
   createdFeedbackItems  CustomerFeedbackItem[]  @relation("FeedbackItemCreator")
@@ -414,6 +415,7 @@ model AssetServer {
   name                   String            @db.VarChar(100)
   provider               String            @db.VarChar(32)
   ip                     String            @unique @db.VarChar(64)
+  internalIp             String?           @map("internal_ip") @db.VarChar(64)
   env                    AssetEnv          @default(PROD)
   purpose                String            @default("") @db.VarChar(255)
   status                 AssetServerStatus @default(ACTIVE)
@@ -436,6 +438,7 @@ model AssetServer {
   project      Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
   cloudAccount AssetCloudAccount? @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
   services     AssetService[]
+  userSshCredentials UserServerSshCredential[]
 
   @@index([env])
   @@index([status])
@@ -443,6 +446,25 @@ model AssetServer {
   @@index([projectId])
   @@index([cloudAccountId])
   @@map("asset_servers")
+}
+
+model UserServerSshCredential {
+  id                   Int       @id @default(autoincrement())
+  userId               Int       @map("user_id")
+  serverId             Int       @map("server_id")
+  sshAccount           String    @map("ssh_account") @db.VarChar(64)
+  sshPasswordEncrypted String    @map("ssh_password_encrypted") @db.Text
+  sshPasswordMask      String    @map("ssh_password_mask") @db.VarChar(64)
+  lastVerifiedAt       DateTime? @map("last_verified_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  server AssetServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, serverId])
+  @@index([serverId])
+  @@map("user_server_ssh_credentials")
 }
 
 model AssetService {

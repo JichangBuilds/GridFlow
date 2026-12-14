@@ -1405,5 +1405,72 @@ CREATE TABLE IF NOT EXISTS \`user_roles\` (
           'ALTER TABLE `user_roles` ADD CONSTRAINT `user_roles_role_id_fkey` FOREIGN KEY (`role_id`) REFERENCES `roles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
       }
     ]
+  },
+  {
+    id: '20261214_011_user_server_ssh_credentials',
+    description: '新增个人服务器 SSH 凭据表（支持个人加密托管与失效重录）',
+    tables: [
+      {
+        name: 'user_server_ssh_credentials',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`user_server_ssh_credentials\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`user_id\` INTEGER NOT NULL,
+  \`server_id\` INTEGER NOT NULL,
+  \`ssh_account\` VARCHAR(64) NOT NULL,
+  \`ssh_password_encrypted\` TEXT NOT NULL,
+  \`ssh_password_mask\` VARCHAR(64) NOT NULL,
+  \`last_verified_at\` DATETIME(3) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`user_server_ssh_credentials_user_id_server_id_key\`(\`user_id\`, \`server_id\`),
+  INDEX \`user_server_ssh_credentials_server_id_idx\`(\`server_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'user_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'server_id', definitionSql: 'INTEGER NOT NULL' },
+          { name: 'ssh_account', definitionSql: "VARCHAR(64) NOT NULL DEFAULT 'root'" },
+          { name: 'ssh_password_encrypted', definitionSql: 'TEXT NOT NULL' },
+          { name: 'ssh_password_mask', definitionSql: "VARCHAR(64) NOT NULL DEFAULT '••••••••'" },
+          { name: 'last_verified_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          {
+            name: 'updated_at',
+            definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)'
+          }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'user_server_ssh_credentials',
+        referencedTable: 'users',
+        constraintName: 'user_server_ssh_credentials_user_id_fkey',
+        addSql:
+          'ALTER TABLE `user_server_ssh_credentials` ADD CONSTRAINT `user_server_ssh_credentials_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'user_server_ssh_credentials',
+        referencedTable: 'asset_servers',
+        constraintName: 'user_server_ssh_credentials_server_id_fkey',
+        addSql:
+          'ALTER TABLE `user_server_ssh_credentials` ADD CONSTRAINT `user_server_ssh_credentials_server_id_fkey` FOREIGN KEY (`server_id`) REFERENCES `asset_servers`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261214_012_asset_server_internal_ip',
+    description: '服务器台账新增内网 IP 字段（优先走 VPC 内网 SSH，无需公网放行 22 端口）',
+    columns: [
+      {
+        table: 'asset_servers',
+        column: 'internal_ip',
+        definitionSql: 'VARCHAR(64) NULL'
+      }
+    ]
   }
 ]

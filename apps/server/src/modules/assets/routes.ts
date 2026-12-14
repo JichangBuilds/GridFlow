@@ -42,6 +42,8 @@ import {
 import { commitLedger, previewLedger } from './importer.js'
 import { exportLedger } from './exporter.js'
 import { AliyunApiError, registerDomainRoutes } from './domains-routes.js'
+import { registerServerLogRoutes } from './server-logs-routes.js'
+import { ServerSshError } from './server-logs.js'
 
 const idParam = (params: unknown) => z.object({ id: z.coerce.number().int().positive() }).parse(params).id
 const idQuery = z.coerce.number().int().positive().optional()
@@ -96,6 +98,11 @@ export async function assetRoutes(root: FastifyInstance) {
         }
         if (error instanceof AliyunApiError) {
           return reply.code(error.statusCode).send({ message: error.message, code: error.code })
+        }
+        if (error instanceof ServerSshError) {
+          return reply
+            .code(error.statusCode)
+            .send({ message: error.message, code: error.code, credentialSource: error.credentialSource })
         }
         const status = error.statusCode ?? 500
         return reply.code(status).send({ message: status < 500 ? error.message : '资源台账操作失败' })
@@ -163,7 +170,12 @@ export async function assetRoutes(root: FastifyInstance) {
           where: {
             ...where,
             OR: k
-              ? [{ name: { contains: k } }, { ip: { contains: k } }, { purpose: { contains: k } }]
+              ? [
+                  { name: { contains: k } },
+                  { ip: { contains: k } },
+                  { internalIp: { contains: k } },
+                  { purpose: { contains: k } }
+                ]
               : undefined
           },
           include: serverInclude,
@@ -520,6 +532,7 @@ export async function assetRoutes(root: FastifyInstance) {
         return { total, items }
       })
       registerDomainRoutes(app)
+      registerServerLogRoutes(app)
     },
     { prefix: '/api/assets' }
   )

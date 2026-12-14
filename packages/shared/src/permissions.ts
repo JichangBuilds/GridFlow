@@ -42,6 +42,7 @@ export const ALL_PERMISSION_CODES = [
   // 4. 资源台账
   'asset:server:view',
   'asset:server:manage',
+  'asset:server:logs',
   'asset:service:view',
   'asset:service:manage',
   'asset:service:delete',
@@ -357,7 +358,7 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
   {
     key: 'assets',
     label: '资源台账',
-    description: '控制服务器、服务端口、小程序、域名解析、云账号以及加密凭据',
+    description: '控制服务器、服务端口、小程序、域名解析、云账号以及加密凭据与在线日志',
     modules: [
       {
         key: 'assets-servers',
@@ -376,6 +377,14 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             description: '新增、编辑、删除服务器记录与运维面板配置',
             kind: 'action',
             risk: 'medium',
+            dependsOn: ['asset:server:view']
+          },
+          {
+            code: 'asset:server:logs',
+            label: '服务器在线日志 (SSH)',
+            description: '通过 SSH 探测容器/日志文件并在线查看或实时跟踪服务器日志',
+            kind: 'sensitive',
+            risk: 'high',
             dependsOn: ['asset:server:view']
           }
         ]
@@ -678,6 +687,7 @@ export const MEMBER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'devops:deploy:view',
   'devops:deploy:trigger',
   'asset:server:view',
+  'asset:server:logs',
   'asset:service:view',
   'asset:service:manage',
   'asset:miniprogram:view',
@@ -729,6 +739,7 @@ export const OPS_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'devops:deploy:trigger',
   'asset:server:view',
   'asset:server:manage',
+  'asset:server:logs',
   'asset:service:view',
   'asset:service:manage',
   'asset:service:delete',
@@ -793,7 +804,7 @@ export const PRESET_ROLE_TEMPLATES: PresetRoleTemplate[] = [
   {
     code: 'OPS',
     name: '运维人员',
-    description: '负责资源台账维护、云账号与 DNS 解析管理、部署流水线与存储配置',
+    description: '负责资源台账维护、云账号与 DNS 解析管理、服务器日志、部署流水线与存储配置',
     color: '#0d9488',
     isSystem: false,
     isSuperAdmin: false,
