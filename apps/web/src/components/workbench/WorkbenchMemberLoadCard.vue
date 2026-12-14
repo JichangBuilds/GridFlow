@@ -130,6 +130,9 @@ function goToMember(member: WorkbenchMemberLoadDTO) {
 
 <style scoped>
 .wb-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -139,6 +142,7 @@ function goToMember(member: WorkbenchMemberLoadDTO) {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .wb-panel-title-row {
@@ -187,6 +191,7 @@ function goToMember(member: WorkbenchMemberLoadDTO) {
   padding: 0 18px 10px;
   border-bottom: 1px solid var(--border-subtle);
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .wb-legend-item {
@@ -208,6 +213,9 @@ function goToMember(member: WorkbenchMemberLoadDTO) {
   list-style: none;
   margin: 0;
   padding: 6px 10px 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -215,7 +223,7 @@ function goToMember(member: WorkbenchMemberLoadDTO) {
 
 .wb-load-row {
   display: grid;
-  grid-template-columns: 98px minmax(0, 1fr) 92px;
+  grid-template-columns: 98px minmax(0, 1fr) minmax(94px, auto);
   align-items: center;
   gap: 10px;
   padding: 7px 8px;
@@ -324,6 +332,10 @@ function goToMember(member: WorkbenchMemberLoadDTO) {
 }
 
 .wb-simple-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 28px 18px;
   text-align: center;
   font-size: 12.5px;

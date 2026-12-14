@@ -71,68 +71,79 @@ function goToTab(tab: 'pending' | 'unlinked_confirmed') {
       <span>全部 {{ feedback.totalBoards }} 条客户产线均无待确认或待转研发反馈</span>
     </div>
 
-    <ul v-else class="wb-fb-list">
-      <li
-        v-for="item in compact ? feedback.attentionItems.slice(0, 4) : feedback.attentionItems"
-        :key="item.id"
-        class="wb-fb-row"
-        @click="openItem(item)"
-      >
-        <div class="wb-fb-main">
-          <div class="wb-fb-meta">
-            <span class="wb-board-dot" :style="{ background: item.boardColor }" />
-            <span class="wb-board-name">{{ item.boardName }}</span>
-            <span class="wb-fb-code font-mono-code">{{ item.displayCode }}</span>
+    <template v-else>
+      <ul class="wb-fb-list">
+        <li
+          v-for="item in compact ? feedback.attentionItems.slice(0, 4) : feedback.attentionItems"
+          :key="item.id"
+          class="wb-fb-row"
+          @click="openItem(item)"
+        >
+          <div class="wb-fb-main">
+            <div class="wb-fb-meta">
+              <span class="wb-board-dot" :style="{ background: item.boardColor }" />
+              <span class="wb-board-name">{{ item.boardName }}</span>
+              <span class="wb-fb-code font-mono-code">{{ item.displayCode }}</span>
+              <span
+                class="pm-pill compact-pill"
+                :style="{
+                  color: getFeedbackTypeMeta(item.type).color,
+                  backgroundColor: getFeedbackTypeMeta(item.type).bgColor,
+                  borderColor: getFeedbackTypeMeta(item.type).borderColor
+                }"
+              >
+                {{ getFeedbackTypeMeta(item.type).label }}
+              </span>
+              <span
+                v-if="item.priority === 'P0'"
+                class="pm-pill compact-pill font-mono-code"
+                :style="{
+                  color: getFeedbackPriorityMeta(item.priority).color,
+                  backgroundColor: getFeedbackPriorityMeta(item.priority).bgColor,
+                  borderColor: getFeedbackPriorityMeta(item.priority).borderColor
+                }"
+              >
+                P0
+              </span>
+              <span v-if="item.source === 'PUBLIC_FORM'" class="wb-source-badge">
+                {{ FEEDBACK_SOURCE_LABELS[item.source] }}
+              </span>
+            </div>
+            <div class="wb-fb-content" :title="item.contentSummary">{{ item.contentSummary }}</div>
+          </div>
+
+          <div class="wb-fb-side">
             <span
               class="pm-pill compact-pill"
               :style="{
-                color: getFeedbackTypeMeta(item.type).color,
-                backgroundColor: getFeedbackTypeMeta(item.type).bgColor,
-                borderColor: getFeedbackTypeMeta(item.type).borderColor
+                color: getFeedbackStatusMeta(item.status).color,
+                backgroundColor: getFeedbackStatusMeta(item.status).bgColor,
+                borderColor: getFeedbackStatusMeta(item.status).borderColor
               }"
             >
-              {{ getFeedbackTypeMeta(item.type).label }}
+              {{ item.status === 'CONFIRMED' ? '待转研发' : getFeedbackStatusMeta(item.status).label }}
             </span>
-            <span
-              v-if="item.priority === 'P0'"
-              class="pm-pill compact-pill font-mono-code"
-              :style="{
-                color: getFeedbackPriorityMeta(item.priority).color,
-                backgroundColor: getFeedbackPriorityMeta(item.priority).bgColor,
-                borderColor: getFeedbackPriorityMeta(item.priority).borderColor
-              }"
-            >
-              P0
-            </span>
-            <span v-if="item.source === 'PUBLIC_FORM'" class="wb-source-badge">
-              {{ FEEDBACK_SOURCE_LABELS[item.source] }}
+            <span class="wb-fb-date font-mono-code">
+              {{ item.reporterName ? `${item.reporterName} · ` : '' }}{{ item.reportedAt.slice(5) }}
             </span>
           </div>
-          <div class="wb-fb-content">{{ item.contentSummary }}</div>
-        </div>
+        </li>
+      </ul>
 
-        <div class="wb-fb-side">
-          <span
-            class="pm-pill compact-pill"
-            :style="{
-              color: getFeedbackStatusMeta(item.status).color,
-              backgroundColor: getFeedbackStatusMeta(item.status).bgColor,
-              borderColor: getFeedbackStatusMeta(item.status).borderColor
-            }"
-          >
-            {{ item.status === 'CONFIRMED' ? '待转研发' : getFeedbackStatusMeta(item.status).label }}
-          </span>
-          <span class="wb-fb-date font-mono-code">
-            {{ item.reporterName ? `${item.reporterName} · ` : '' }}{{ item.reportedAt.slice(5) }}
-          </span>
-        </div>
-      </li>
-    </ul>
+      <footer class="wb-fb-foot">
+        <span>
+          展示优先级最高 <b class="font-mono-code">{{ compact ? Math.min(4, feedback.attentionItems.length) : feedback.attentionItems.length }}</b> 条 · 覆盖 <b class="font-mono-code">{{ feedback.totalBoards }}</b> 条客户产线
+        </span>
+      </footer>
+    </template>
   </section>
 </template>
 
 <style scoped>
 .wb-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -143,6 +154,7 @@ function goToTab(tab: 'pending' | 'unlinked_confirmed') {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .wb-panel-title-row {
@@ -224,7 +236,8 @@ function goToTab(tab: 'pending' | 'unlinked_confirmed') {
 }
 
 .wb-fb-empty {
-  padding: 22px 18px;
+  flex: 1 1 auto;
+  padding: 28px 18px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -241,6 +254,23 @@ function goToTab(tab: 'pending' | 'unlinked_confirmed') {
   list-style: none;
   margin: 0;
   padding: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.wb-fb-foot {
+  flex-shrink: 0;
+  padding: 7px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background: oklch(0.99 0.003 250);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.wb-fb-foot b {
+  color: var(--text-secondary);
+  font-weight: 600;
 }
 
 .wb-fb-row {

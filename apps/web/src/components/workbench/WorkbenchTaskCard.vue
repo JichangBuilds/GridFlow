@@ -367,141 +367,152 @@ function goToViewAll() {
       </button>
     </div>
 
-    <ul v-else class="wb-task-list">
-      <li
-        v-for="item in displayList"
-        :key="item.id"
-        class="wb-task-row"
-        @click="emit('open-item', item)"
-      >
-        <div class="wb-task-main">
-          <div class="wb-task-top">
-            <span
-              class="wb-proj-dot"
-              :style="{ background: item.project?.color || '#2563eb' }"
-            />
-            <span class="wb-proj-name">{{ item.project?.name || '未分类项目' }}</span>
-            <span v-if="item.moduleName" class="wb-module-tag">{{ item.moduleName }}</span>
-            <span
-              class="pm-pill compact-pill"
-              :style="{
-                color: getTypeMeta(item.type).color,
-                backgroundColor: getTypeMeta(item.type).bgColor,
-                borderColor: getTypeMeta(item.type).borderColor
-              }"
-            >
-              {{ getTypeMeta(item.type).label }}
-            </span>
-            <span
-              class="pm-pill compact-pill font-mono-code"
-              :style="{
-                color: getPriorityMeta(item.priority).color,
-                backgroundColor: getPriorityMeta(item.priority).bgColor,
-                borderColor: getPriorityMeta(item.priority).borderColor
-              }"
-            >
-              {{ item.priority }}
-            </span>
-            <CarryOverBadge v-if="item.carryOverCount > 0" :count="item.carryOverCount" />
-            <span v-if="!item.sprintId" class="wb-sprint-chip is-backlog">待办池</span>
-            <span
-              v-else-if="activeSprintId && item.sprintId !== activeSprintId && item.sprint?.name"
-              class="wb-sprint-chip"
-            >
-              {{ item.sprint.name }}
-            </span>
-            <span class="wb-code font-mono-code">{{ item.code }}</span>
+    <div v-else class="wb-task-list-wrap">
+      <ul class="wb-task-list">
+        <li
+          v-for="item in displayList"
+          :key="item.id"
+          class="wb-task-row"
+          @click="emit('open-item', item)"
+        >
+          <div class="wb-task-main">
+            <div class="wb-task-top">
+              <span
+                class="wb-proj-dot"
+                :style="{ background: item.project?.color || '#2563eb' }"
+              />
+              <span class="wb-proj-name">{{ item.project?.name || '未分类项目' }}</span>
+              <span v-if="item.moduleName" class="wb-module-tag">{{ item.moduleName }}</span>
+              <span
+                class="pm-pill compact-pill"
+                :style="{
+                  color: getTypeMeta(item.type).color,
+                  backgroundColor: getTypeMeta(item.type).bgColor,
+                  borderColor: getTypeMeta(item.type).borderColor
+                }"
+              >
+                {{ getTypeMeta(item.type).label }}
+              </span>
+              <span
+                class="pm-pill compact-pill font-mono-code"
+                :style="{
+                  color: getPriorityMeta(item.priority).color,
+                  backgroundColor: getPriorityMeta(item.priority).bgColor,
+                  borderColor: getPriorityMeta(item.priority).borderColor
+                }"
+              >
+                {{ item.priority }}
+              </span>
+              <CarryOverBadge v-if="item.carryOverCount > 0" :count="item.carryOverCount" />
+              <span v-if="!item.sprintId" class="wb-sprint-chip is-backlog">待办池</span>
+              <span
+                v-else-if="activeSprintId && item.sprintId !== activeSprintId && item.sprint?.name"
+                class="wb-sprint-chip"
+              >
+                {{ item.sprint.name }}
+              </span>
+              <span class="wb-code font-mono-code">{{ item.code }}</span>
+            </div>
+
+            <div class="wb-task-desc-row">
+              <span class="wb-task-desc" :title="cleanSummary(item.description)">{{ cleanSummary(item.description) }}</span>
+              <span v-if="hasImage(item.description)" class="wb-img-tag">含截图</span>
+            </div>
           </div>
 
-          <div class="wb-task-desc-row">
-            <span class="wb-task-desc">{{ cleanSummary(item.description) }}</span>
-            <span v-if="hasImage(item.description)" class="wb-img-tag">含截图</span>
-          </div>
-        </div>
+          <div class="wb-task-right" @click.stop>
+            <span
+              v-if="activeTab !== 'mine'"
+              class="wb-owner-chip"
+              :class="{ 'is-unassigned': !item.owner }"
+              :title="item.owner ? `负责人：${item.owner.realName}` : '尚未指派负责人'"
+            >
+              {{ item.owner?.realName || '未分配' }}
+            </span>
 
-        <div class="wb-task-right" @click.stop>
-          <span
-            v-if="activeTab !== 'mine'"
-            class="wb-owner-chip"
-            :class="{ 'is-unassigned': !item.owner }"
-            :title="item.owner ? `负责人：${item.owner.realName}` : '尚未指派负责人'"
-          >
-            {{ item.owner?.realName || '未分配' }}
-          </span>
+            <el-dropdown
+              v-if="canEdit(item)"
+              trigger="click"
+              placement="bottom-end"
+              @command="(cmd: WorkItemStatus) => handleStatusChange(item, cmd)"
+            >
+              <button
+                type="button"
+                class="pm-pill is-clickable wb-status-btn"
+                :disabled="updatingIds.has(item.id)"
+                :style="{
+                  color: getStatusMeta(item.status).color,
+                  backgroundColor: getStatusMeta(item.status).bgColor,
+                  borderColor: getStatusMeta(item.status).borderColor
+                }"
+                title="点击快速更新状态"
+              >
+                <el-icon v-if="updatingIds.has(item.id)" class="is-loading" :size="11">
+                  <Loading />
+                </el-icon>
+                <span
+                  v-else
+                  class="pm-pill-dot"
+                  :style="{ background: getStatusMeta(item.status).dotColor }"
+                />
+                <span>{{ getStatusMeta(item.status).label }}</span>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item
+                    v-for="st in selectableStatuses(item)"
+                    :key="st.value"
+                    :command="st.value"
+                  >
+                    <span class="wb-status-opt">
+                      <span class="pm-pill-dot" :style="{ background: st.dotColor }" />
+                      <span>{{ st.label }}</span>
+                      <el-icon
+                        v-if="st.value === item.status"
+                        :size="12"
+                        class="wb-status-check"
+                      >
+                        <Check />
+                      </el-icon>
+                    </span>
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
 
-          <el-dropdown
-            v-if="canEdit(item)"
-            trigger="click"
-            placement="bottom-end"
-            @command="(cmd: WorkItemStatus) => handleStatusChange(item, cmd)"
-          >
-            <button
-              type="button"
-              class="pm-pill is-clickable wb-status-btn"
-              :disabled="updatingIds.has(item.id)"
+            <span
+              v-else
+              class="pm-pill"
               :style="{
                 color: getStatusMeta(item.status).color,
                 backgroundColor: getStatusMeta(item.status).bgColor,
                 borderColor: getStatusMeta(item.status).borderColor
               }"
-              title="点击快速更新状态"
             >
-              <el-icon v-if="updatingIds.has(item.id)" class="is-loading" :size="11">
-                <Loading />
-              </el-icon>
               <span
-                v-else
                 class="pm-pill-dot"
                 :style="{ background: getStatusMeta(item.status).dotColor }"
               />
               <span>{{ getStatusMeta(item.status).label }}</span>
-            </button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item
-                  v-for="st in selectableStatuses(item)"
-                  :key="st.value"
-                  :command="st.value"
-                >
-                  <span class="wb-status-opt">
-                    <span class="pm-pill-dot" :style="{ background: st.dotColor }" />
-                    <span>{{ st.label }}</span>
-                    <el-icon
-                      v-if="st.value === item.status"
-                      :size="12"
-                      class="wb-status-check"
-                    >
-                      <Check />
-                    </el-icon>
-                  </span>
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+            </span>
+          </div>
+        </li>
+      </ul>
 
-          <span
-            v-else
-            class="pm-pill"
-            :style="{
-              color: getStatusMeta(item.status).color,
-              backgroundColor: getStatusMeta(item.status).bgColor,
-              borderColor: getStatusMeta(item.status).borderColor
-            }"
-          >
-            <span
-              class="pm-pill-dot"
-              :style="{ background: getStatusMeta(item.status).dotColor }"
-            />
-            <span>{{ getStatusMeta(item.status).label }}</span>
-          </span>
-        </div>
-      </li>
-    </ul>
+      <footer class="wb-panel-foot">
+        <span class="wb-foot-hint">
+          展示 <b class="font-mono-code">{{ displayList.length }}</b> 项 · 点击任意行可在右侧抽屉查看或编辑
+        </span>
+      </footer>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .wb-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -511,6 +522,7 @@ function goToViewAll() {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .wb-panel-title-wrap {
@@ -568,6 +580,7 @@ function goToViewAll() {
   padding: 0 14px 10px;
   border-bottom: 1px solid var(--border-subtle);
   overflow-x: auto;
+  flex-shrink: 0;
 }
 
 .wb-tab-btn {
@@ -645,6 +658,7 @@ function goToViewAll() {
   background: oklch(0.988 0.004 250);
   border-bottom: 1px solid var(--border-subtle);
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .wb-filter-chip {
@@ -674,12 +688,41 @@ function goToViewAll() {
   color: #ffffff;
 }
 
+.wb-task-list-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .wb-task-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 460px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+}
+
+.wb-panel-foot {
+  flex-shrink: 0;
+  padding: 7px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: oklch(0.99 0.003 250);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-foot-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.wb-foot-hint b {
+  color: var(--text-secondary);
+  font-weight: 600;
 }
 
 .wb-task-row {
@@ -826,11 +869,13 @@ function goToViewAll() {
 }
 
 .wb-empty {
-  padding: 36px 20px 38px;
+  flex: 1 1 auto;
+  padding: 28px 20px 30px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 6px;
 }
 

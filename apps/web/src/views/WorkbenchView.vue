@@ -602,6 +602,17 @@ const quickLinks = computed<QuickLinkItem[]>(() => {
   return links.slice(0, 8)
 })
 
+function balancedCols(count: number, maxCols = 4): number {
+  if (count <= 1) return 1
+  if (count <= maxCols) return count
+  const rows = Math.ceil(count / maxCols)
+  return Math.ceil(count / rows)
+}
+
+const kpiGridCols = computed(() => Math.max(1, kpiCards.value.length))
+const kpiMediumCols = computed(() => balancedCols(kpiCards.value.length, 3))
+const quickGridCols = computed(() => balancedCols(quickLinks.value.length, 4))
+
 const hasAssetQuickBar = computed(
   () =>
     auth.can('asset:server:view') ||
@@ -623,6 +634,29 @@ const showDevRadar = computed(() => {
     d.sprint.total - (d.sprint.released + d.sprint.completed) > 0
   return Boolean(hasSprintAlert || (d.assets && d.assets.totalWarningCount > 0))
 })
+
+const hasActivityCard = computed(() =>
+  Boolean(data.value && (data.value.capabilities.canViewWorkItems || data.value.capabilities.canViewFeedback))
+)
+
+const showAdminRadar = computed(() =>
+  Boolean(data.value && (data.value.sprint || data.value.assets || data.value.devops))
+)
+const hasAdminHeroBand = computed(() => Boolean(data.value?.workItems || showAdminRadar.value))
+const hasAdminProgressBand = computed(() =>
+  Boolean(
+    data.value?.workItems &&
+      (data.value.workItems.memberLoads.length > 0 || data.value.workItems.projectProgress.length > 0)
+  )
+)
+const hasAdminStreamBand = computed(() => Boolean(data.value?.feedback || hasActivityCard.value))
+
+const showMemberRadar = computed(() => Boolean(showDevRadar.value || isAssetOnlyUser.value))
+const hasMemberHeroBand = computed(() => Boolean(data.value?.workItems || showMemberRadar.value))
+const showMemberFeedback = computed(() =>
+  Boolean(data.value?.feedback && (data.value.feedback.attentionItems.length > 0 || !data.value.workItems))
+)
+const hasMemberStreamBand = computed(() => Boolean(showMemberFeedback.value || hasActivityCard.value))
 
 async function loadOverview(silent = false) {
   if (silent) {
@@ -761,26 +795,28 @@ onMounted(async () => {
     <div class="wb-body" :class="{ 'is-refreshing': refreshing && Boolean(data) }">
       <!-- 首屏骨架屏 -->
       <template v-if="loading && !data">
-        <div class="wb-kpi-grid">
+        <div class="wb-kpi-grid" style="--kpi-cols: 4; --kpi-md-cols: 2">
           <div v-for="n in 4" :key="`sk-kpi-${n}`" class="pm-card wb-kpi-card">
             <el-skeleton animated :rows="2" />
           </div>
         </div>
-        <div class="wb-main-grid">
-          <div class="wb-col-primary">
-            <div class="pm-card p-5"><el-skeleton animated :rows="7" /></div>
-            <div class="pm-card p-5"><el-skeleton animated :rows="5" /></div>
-          </div>
-          <div class="wb-col-side">
-            <div class="pm-card p-5"><el-skeleton animated :rows="5" /></div>
-            <div class="pm-card p-5"><el-skeleton animated :rows="6" /></div>
-          </div>
+        <div class="wb-band wb-band--hero">
+          <div class="pm-card p-5"><el-skeleton animated :rows="7" /></div>
+          <div class="pm-card p-5"><el-skeleton animated :rows="6" /></div>
+        </div>
+        <div class="wb-band wb-band--stream">
+          <div class="pm-card p-5"><el-skeleton animated :rows="5" /></div>
+          <div class="pm-card p-5"><el-skeleton animated :rows="5" /></div>
         </div>
       </template>
 
       <template v-else-if="data">
         <!-- KPI 行动指标带 -->
-        <section v-if="kpiCards.length > 0" class="wb-kpi-grid">
+        <section
+          v-if="kpiCards.length > 0"
+          class="wb-kpi-grid"
+          :style="{ '--kpi-cols': kpiGridCols, '--kpi-md-cols': kpiMediumCols }"
+        >
           <button
             v-for="card in kpiCards"
             :key="card.key"
@@ -815,263 +851,265 @@ onMounted(async () => {
                 }"
               />
             </div>
-            <span class="wb-kpi-note">{{ card.note }}</span>
+            <span class="wb-kpi-note" :title="card.note">{{ card.note }}</span>
           </button>
         </section>
 
-        <!-- 双栏主工作区 -->
-        <div class="wb-main-grid">
-          <!-- ==================== 左列（主行动轴） ==================== -->
-          <div class="wb-col-primary">
-            <!-- 管理视角顺序：风险/阻塞聚焦 -> 团队成员负荷 -> 客户反馈 -> 项目进度 -->
-            <template v-if="viewMode === 'admin'">
-              <WorkbenchTaskCard
-                v-if="data.workItems"
-                mode="admin"
-                :work-items="data.workItems"
-                :active-sprint-id="data.sprint?.id ?? null"
-                :active-sprint-name="data.sprint?.name ?? null"
-                :can-view-sprints="data.capabilities.canViewSprints"
-                :can-view-backlog="data.capabilities.canViewBacklog"
-                @open-item="handleOpenItem"
-                @item-updated="handleItemUpdated"
-              />
+        <!-- ==================== 管理全局视角（分带同行等高布局） ==================== -->
+        <template v-if="viewMode === 'admin'">
+          <!-- 第一带：全局风险/待办聚焦 + 风险与预警雷达 -->
+          <div v-if="hasAdminHeroBand" class="wb-band wb-band--hero">
+            <WorkbenchTaskCard
+              v-if="data.workItems"
+              mode="admin"
+              :work-items="data.workItems"
+              :active-sprint-id="data.sprint?.id ?? null"
+              :active-sprint-name="data.sprint?.name ?? null"
+              :can-view-sprints="data.capabilities.canViewSprints"
+              :can-view-backlog="data.capabilities.canViewBacklog"
+              @open-item="handleOpenItem"
+              @item-updated="handleItemUpdated"
+            />
 
-              <WorkbenchMemberLoadCard
-                v-if="data.workItems && data.workItems.memberLoads.length > 0"
-                :loads="data.workItems.memberLoads"
-                :active-sprint-id="data.sprint?.id ?? null"
-                :active-sprint-name="data.sprint?.name ?? null"
-                :can-view-sprints="data.capabilities.canViewSprints"
-                :can-view-analytics="data.capabilities.canViewAnalytics"
-              />
-
-              <WorkbenchFeedbackCard
-                v-if="data.feedback"
-                :feedback="data.feedback"
-              />
-
-              <WorkbenchProjectProgressCard
-                v-if="data.workItems && data.workItems.projectProgress.length > 0"
-                mode="admin"
-                :projects="data.workItems.projectProgress"
-                :active-sprint-id="data.sprint?.id ?? null"
-                :active-sprint-name="data.sprint?.name ?? null"
-                :can-view-sprints="data.capabilities.canViewSprints"
-                :can-view-requirements="auth.can('project:requirements:view')"
-              />
-
-              <!-- 纯运维/资产型管理者兜底：主位展示资源健康与到期预警 -->
-              <WorkbenchRadarCard
-                v-if="isAssetOnlyUser"
-                :sprint="data.sprint"
-                :assets="data.assets"
-                :devops="data.devops"
-                :can-view-sprints="data.capabilities.canViewSprints"
-                @bind-yunxiao="bindDialogVisible = true"
-              />
-            </template>
-
-            <!-- 个人研发视角顺序：我的任务执行板 -> 我参与的项目进度 -> (有待处理反馈时)客户反馈轻卡 -->
-            <template v-else>
-              <WorkbenchTaskCard
-                v-if="data.workItems"
-                mode="member"
-                :work-items="data.workItems"
-                :active-sprint-id="data.sprint?.id ?? null"
-                :active-sprint-name="data.sprint?.name ?? null"
-                :can-view-sprints="data.capabilities.canViewSprints"
-                :can-view-backlog="data.capabilities.canViewBacklog"
-                @open-item="handleOpenItem"
-                @item-updated="handleItemUpdated"
-              />
-
-              <WorkbenchProjectProgressCard
-                v-if="data.workItems && data.workItems.projectProgress.length > 0"
-                mode="member"
-                :projects="data.workItems.projectProgress"
-                :active-sprint-id="data.sprint?.id ?? null"
-                :active-sprint-name="data.sprint?.name ?? null"
-                :can-view-sprints="data.capabilities.canViewSprints"
-                :can-view-requirements="auth.can('project:requirements:view')"
-              />
-
-              <WorkbenchFeedbackCard
-                v-if="data.feedback && (data.feedback.attentionItems.length > 0 || !data.workItems)"
-                :feedback="data.feedback"
-                compact
-              />
-
-              <WorkbenchRadarCard
-                v-if="isAssetOnlyUser"
-                :sprint="data.sprint"
-                :assets="data.assets"
-                :devops="data.devops"
-                :can-view-sprints="data.capabilities.canViewSprints"
-                @bind-yunxiao="bindDialogVisible = true"
-              />
-            </template>
-
-            <!-- 极简账号无业务模块权限时的温和提示 -->
-            <section
-              v-if="!data.workItems && !data.feedback && !data.assets && !data.devops"
-              class="pm-card wb-minimal-card"
-            >
-              <h3>当前账号暂未分配业务模块权限</h3>
-              <p>你可以先在个人设置中修改密码或绑定云效账号，或联系管理员开通对应模块访问权。</p>
-              <el-button type="primary" size="small" @click="router.push('/system/profile')">
-                前往个人设置
-              </el-button>
-            </section>
-          </div>
-
-          <!-- ==================== 右列（雷达、快轨与动态） ==================== -->
-          <aside class="wb-col-side">
-            <!-- 研发视角顶部：研发交付快轨（代码库 / 部署 / 运维排查） -->
-            <section
-              v-if="viewMode === 'member' && (data.devops || hasAssetQuickBar)"
-              class="pm-card wb-dev-rail"
-            >
-              <header class="wb-side-head">
-                <div class="wb-side-title-row">
-                  <h2 class="wb-side-title">研发交付快轨</h2>
-                  <span
-                    v-if="data.devops"
-                    class="wb-conn-dot"
-                    :class="data.devops.bound ? 'is-ok' : 'is-warn'"
-                  >
-                    {{ data.devops.bound ? '云效已连' : '待绑定 PAT' }}
-                  </span>
-                </div>
-                <span class="pm-kicker">DEV LAUNCHPAD</span>
-              </header>
-
-              <div class="wb-dev-rail-body">
-                <template v-if="data.devops">
-                  <div v-if="!data.devops.bound" class="wb-unbind-box">
-                    <div class="wb-unbind-text">
-                      <strong>绑定个人云效 PAT</strong>
-                      <span>即可一站式浏览 Codeup 代码库、查看分支并触发 Flow 部署</span>
-                    </div>
-                    <el-button
-                      type="primary"
-                      size="small"
-                      :icon="Key"
-                      @click="bindDialogVisible = true"
-                    >
-                      立即绑定
-                    </el-button>
-                  </div>
-
-                  <div v-else class="wb-devops-actions">
-                    <button
-                      v-if="data.devops.canViewRepos"
-                      type="button"
-                      class="wb-devops-btn"
-                      @click="router.push('/code-repos')"
-                    >
-                      <span class="wb-devops-ico is-repo">
-                        <el-icon :size="16"><FolderOpened /></el-icon>
-                      </span>
-                      <span class="wb-devops-copy">
-                        <strong>代码管理</strong>
-                        <span>Codeup 仓库 / MR</span>
-                      </span>
-                    </button>
-
-                    <button
-                      v-if="data.devops.canViewDeploy"
-                      type="button"
-                      class="wb-devops-btn"
-                      @click="router.push('/deployments')"
-                    >
-                      <span class="wb-devops-ico is-deploy">
-                        <el-icon :size="16"><Promotion /></el-icon>
-                      </span>
-                      <span class="wb-devops-copy">
-                        <strong>服务部署</strong>
-                        <span>{{ data.devops.orgName || 'Flow 流水线与日志' }}</span>
-                      </span>
-                    </button>
-                  </div>
-                </template>
-
-                <div v-if="hasAssetQuickBar" class="wb-ops-chips">
-                  <button
-                    v-if="auth.can('asset:server:view')"
-                    type="button"
-                    class="wb-ops-chip"
-                    @click="router.push('/assets/servers')"
-                  >
-                    <el-icon :size="13"><Monitor /></el-icon>
-                    <span>{{ data.capabilities.canViewServerLogs ? '服务器 / 在线日志' : '服务器与面板' }}</span>
-                  </button>
-                  <button
-                    v-if="auth.can('asset:service:view')"
-                    type="button"
-                    class="wb-ops-chip"
-                    @click="router.push('/assets/services')"
-                  >
-                    <el-icon :size="13"><Connection /></el-icon>
-                    <span>服务与端口</span>
-                  </button>
-                  <button
-                    v-if="auth.can('asset:domain:view')"
-                    type="button"
-                    class="wb-ops-chip"
-                    @click="router.push('/assets/domains')"
-                  >
-                    <el-icon :size="13"><Link /></el-icon>
-                    <span>域名解析</span>
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            <!-- 管理视角顶部（或研发视角确有临期/到期预警时）：风险与预警雷达 -->
             <WorkbenchRadarCard
-              v-if="(viewMode === 'admin' && !isAssetOnlyUser) || (viewMode === 'member' && showDevRadar)"
+              v-if="showAdminRadar"
               :sprint="data.sprint"
               :assets="data.assets"
-              :devops="viewMode === 'admin' ? data.devops : null"
+              :devops="data.devops"
               :can-view-sprints="data.capabilities.canViewSprints"
-              :compact="viewMode === 'member'"
               @bind-yunxiao="bindDialogVisible = true"
             />
+          </div>
 
-            <!-- 常用功能快捷入口（2 列带实时状态磁贴） -->
-            <section v-if="quickLinks.length > 0" class="pm-card wb-quick-card">
-              <header class="wb-side-head">
-                <h2 class="wb-side-title">常用入口</h2>
-                <span class="pm-kicker">SHORTCUTS</span>
-              </header>
-              <div class="wb-quick-grid">
-                <button
-                  v-for="item in quickLinks"
-                  :key="item.key"
-                  type="button"
-                  class="wb-quick-tile"
-                  @click="router.push(item.path)"
-                >
-                  <span class="wb-quick-ico" :class="item.tone ? `is-${item.tone}` : ''">
-                    <el-icon :size="15"><component :is="item.icon" /></el-icon>
-                  </span>
-                  <span class="wb-quick-meta">
-                    <span class="wb-quick-label">{{ item.label }}</span>
-                    <span class="wb-quick-sub">{{ item.sub }}</span>
-                  </span>
-                </button>
-              </div>
-            </section>
+          <!-- 第二带：团队成员任务负荷 + 项目与产线进度（同高对称） -->
+          <div v-if="hasAdminProgressBand" class="wb-band wb-band--split">
+            <WorkbenchMemberLoadCard
+              v-if="data.workItems && data.workItems.memberLoads.length > 0"
+              :loads="data.workItems.memberLoads"
+              :active-sprint-id="data.sprint?.id ?? null"
+              :active-sprint-name="data.sprint?.name ?? null"
+              :can-view-sprints="data.capabilities.canViewSprints"
+              :can-view-analytics="data.capabilities.canViewAnalytics"
+            />
 
-            <!-- 近期动态流（管理视角默认全团队，研发视角默认与我相关） -->
+            <WorkbenchProjectProgressCard
+              v-if="data.workItems && data.workItems.projectProgress.length > 0"
+              mode="admin"
+              :projects="data.workItems.projectProgress"
+              :active-sprint-id="data.sprint?.id ?? null"
+              :active-sprint-name="data.sprint?.name ?? null"
+              :can-view-sprints="data.capabilities.canViewSprints"
+              :can-view-requirements="auth.can('project:requirements:view')"
+            />
+          </div>
+
+          <!-- 第三带：客户反馈待处理 + 近期动态（同高内部滚动） -->
+          <div v-if="hasAdminStreamBand" class="wb-band wb-band--stream">
+            <WorkbenchFeedbackCard
+              v-if="data.feedback"
+              :feedback="data.feedback"
+            />
+
             <WorkbenchActivityCard
-              v-if="data.capabilities.canViewWorkItems || data.capabilities.canViewFeedback"
-              :mode="viewMode"
+              v-if="hasActivityCard"
+              mode="admin"
               :activities="data.activities"
             />
-          </aside>
-        </div>
+          </div>
+        </template>
+
+        <!-- ==================== 个人研发视角（分带同行等高布局） ==================== -->
+        <template v-else>
+          <!-- 研发交付快轨：单行紧凑横向快轨条，直通代码库、部署与运维排查 -->
+          <section
+            v-if="data.devops || hasAssetQuickBar"
+            class="pm-card wb-dev-strip"
+          >
+            <div class="wb-dev-strip-head">
+              <h2 class="wb-side-title">研发交付快轨</h2>
+              <span
+                v-if="data.devops"
+                class="wb-conn-dot"
+                :class="data.devops.bound ? 'is-ok' : 'is-warn'"
+              >
+                {{ data.devops.bound ? '云效已连' : '待绑定 PAT' }}
+              </span>
+            </div>
+
+            <div class="wb-dev-strip-actions">
+              <template v-if="data.devops">
+                <div v-if="!data.devops.bound" class="wb-unbind-inline">
+                  <span class="wb-unbind-inline-copy">
+                    绑定个人云效 PAT，直通 Codeup 代码库与 Flow 一键部署
+                  </span>
+                  <el-button
+                    type="primary"
+                    size="small"
+                    :icon="Key"
+                    @click="bindDialogVisible = true"
+                  >
+                    立即绑定
+                  </el-button>
+                </div>
+
+                <template v-else>
+                  <button
+                    v-if="data.devops.canViewRepos"
+                    type="button"
+                    class="wb-devops-pill"
+                    @click="router.push('/code-repos')"
+                  >
+                    <span class="wb-devops-ico is-repo">
+                      <el-icon :size="14"><FolderOpened /></el-icon>
+                    </span>
+                    <span class="wb-devops-copy">
+                      <strong>代码管理</strong>
+                      <span>Codeup 仓库 / MR</span>
+                    </span>
+                  </button>
+
+                  <button
+                    v-if="data.devops.canViewDeploy"
+                    type="button"
+                    class="wb-devops-pill"
+                    @click="router.push('/deployments')"
+                  >
+                    <span class="wb-devops-ico is-deploy">
+                      <el-icon :size="14"><Promotion /></el-icon>
+                    </span>
+                    <span class="wb-devops-copy">
+                      <strong>服务部署</strong>
+                      <span>{{ data.devops.orgName || 'Flow 流水线与日志' }}</span>
+                    </span>
+                  </button>
+                </template>
+              </template>
+
+              <span
+                v-if="data.devops && hasAssetQuickBar"
+                class="wb-dev-sep"
+                aria-hidden="true"
+              />
+
+              <div v-if="hasAssetQuickBar" class="wb-ops-chips">
+                <button
+                  v-if="auth.can('asset:server:view')"
+                  type="button"
+                  class="wb-ops-chip"
+                  @click="router.push('/assets/servers')"
+                >
+                  <el-icon :size="13"><Monitor /></el-icon>
+                  <span>{{ data.capabilities.canViewServerLogs ? '服务器 / 在线日志' : '服务器与面板' }}</span>
+                </button>
+                <button
+                  v-if="auth.can('asset:service:view')"
+                  type="button"
+                  class="wb-ops-chip"
+                  @click="router.push('/assets/services')"
+                >
+                  <el-icon :size="13"><Connection /></el-icon>
+                  <span>服务与端口</span>
+                </button>
+                <button
+                  v-if="auth.can('asset:domain:view')"
+                  type="button"
+                  class="wb-ops-chip"
+                  @click="router.push('/assets/domains')"
+                >
+                  <el-icon :size="13"><Link /></el-icon>
+                  <span>域名解析</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 第一带：我的任务执行板 + 风险与预警雷达（无预警时左侧自动全宽） -->
+          <div v-if="hasMemberHeroBand" class="wb-band wb-band--hero">
+            <WorkbenchTaskCard
+              v-if="data.workItems"
+              mode="member"
+              :work-items="data.workItems"
+              :active-sprint-id="data.sprint?.id ?? null"
+              :active-sprint-name="data.sprint?.name ?? null"
+              :can-view-sprints="data.capabilities.canViewSprints"
+              :can-view-backlog="data.capabilities.canViewBacklog"
+              @open-item="handleOpenItem"
+              @item-updated="handleItemUpdated"
+            />
+
+            <WorkbenchRadarCard
+              v-if="showMemberRadar"
+              :sprint="data.sprint"
+              :assets="data.assets"
+              :devops="isAssetOnlyUser ? data.devops : null"
+              :can-view-sprints="data.capabilities.canViewSprints"
+              compact
+              @bind-yunxiao="bindDialogVisible = true"
+            />
+          </div>
+
+          <!-- 第二带：参与项目推进概览（全宽自适应多列，消除奇数项空洞） -->
+          <WorkbenchProjectProgressCard
+            v-if="data.workItems && data.workItems.projectProgress.length > 0"
+            mode="member"
+            :projects="data.workItems.projectProgress"
+            :active-sprint-id="data.sprint?.id ?? null"
+            :active-sprint-name="data.sprint?.name ?? null"
+            :can-view-sprints="data.capabilities.canViewSprints"
+            :can-view-requirements="auth.can('project:requirements:view')"
+          />
+
+          <!-- 第三带：客户反馈待处理 + 近期动态（同高内部滚动，无反馈时动态自动双列全宽） -->
+          <div v-if="hasMemberStreamBand" class="wb-band wb-band--stream">
+            <WorkbenchFeedbackCard
+              v-if="showMemberFeedback"
+              :feedback="data.feedback!"
+            />
+
+            <WorkbenchActivityCard
+              v-if="hasActivityCard"
+              mode="member"
+              :activities="data.activities"
+            />
+          </div>
+        </template>
+
+        <!-- 极简账号无业务模块权限时的温和提示 -->
+        <section
+          v-if="!data.workItems && !data.feedback && !data.assets && !data.devops"
+          class="pm-card wb-minimal-card"
+        >
+          <h3>当前账号暂未分配业务模块权限</h3>
+          <p>你可以先在个人设置中修改密码或绑定云效账号，或联系管理员开通对应模块访问权。</p>
+          <el-button type="primary" size="small" @click="router.push('/system/profile')">
+            前往个人设置
+          </el-button>
+        </section>
+
+        <!-- 底部全宽紧凑常用入口（均衡自适应满行，任意权限数量均无孤立空位） -->
+        <section v-if="quickLinks.length > 0" class="pm-card wb-quick-card">
+          <header class="wb-side-head">
+            <h2 class="wb-side-title">常用入口</h2>
+            <span class="pm-kicker">SHORTCUTS</span>
+          </header>
+          <div class="wb-quick-grid" :style="{ '--quick-cols': quickGridCols }">
+            <button
+              v-for="item in quickLinks"
+              :key="item.key"
+              type="button"
+              class="wb-quick-tile"
+              @click="router.push(item.path)"
+            >
+              <span class="wb-quick-ico" :class="item.tone ? `is-${item.tone}` : ''">
+                <el-icon :size="15"><component :is="item.icon" /></el-icon>
+              </span>
+              <span class="wb-quick-meta">
+                <span class="wb-quick-label">{{ item.label }}</span>
+                <span class="wb-quick-sub" :title="item.sub">{{ item.sub }}</span>
+              </span>
+            </button>
+          </div>
+        </section>
       </template>
     </div>
 
@@ -1263,18 +1301,23 @@ onMounted(async () => {
   transition: opacity 150ms var(--ease-out-expo);
 }
 
+.wb-body > * {
+  flex-shrink: 0;
+}
+
 .wb-body.is-refreshing {
   opacity: 0.72;
 }
 
 .wb-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(var(--kpi-cols, 4), minmax(0, 1fr));
   gap: 12px;
 }
 
 .wb-kpi-card {
   position: relative;
+  min-width: 0;
   padding: 14px 16px 13px 18px;
   text-align: left;
   font-family: inherit;
@@ -1327,6 +1370,9 @@ onMounted(async () => {
   font-size: 12px;
   font-weight: 500;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .wb-kpi-arrow {
@@ -1385,35 +1431,46 @@ onMounted(async () => {
   text-overflow: ellipsis;
 }
 
-/* ==================== Two-Column Workspace ==================== */
-.wb-main-grid {
+/* ==================== Banded Equal-Height Workspace ==================== */
+.wb-band {
   display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
 }
 
-.wb-col-primary,
-.wb-col-side {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.wb-band--hero {
+  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+  --wb-band-max-h: 450px;
+}
+
+.wb-band--split {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  --wb-band-max-h: 390px;
+}
+
+.wb-band--stream {
+  grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+  --wb-band-max-h: 390px;
+}
+
+/* 当该行仅渲染单张卡片（例如无预警、无待处理反馈、纯资产角色）时自动占满全宽 */
+.wb-band:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.wb-band > * {
   min-width: 0;
+  min-height: 0;
+  max-height: var(--wb-band-max-h);
 }
 
-/* ==================== Side Cards ==================== */
+/* ==================== Dev Launchpad Strip ==================== */
 .wb-side-head {
-  padding: 13px 16px 10px;
+  padding: 12px 16px 10px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-}
-
-.wb-side-title-row {
-  display: flex;
-  align-items: center;
   gap: 8px;
 }
 
@@ -1422,6 +1479,7 @@ onMounted(async () => {
   font-size: 14px;
   font-weight: 700;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .wb-conn-dot {
@@ -1429,6 +1487,7 @@ onMounted(async () => {
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 999px;
+  white-space: nowrap;
 }
 
 .wb-conn-dot.is-ok {
@@ -1441,58 +1500,55 @@ onMounted(async () => {
   color: var(--status-warning-fg);
 }
 
-.wb-dev-rail {
-  overflow: hidden;
-}
-
-.wb-dev-rail-body {
-  padding: 12px 14px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.wb-unbind-box {
-  padding: 11px 12px;
-  border-radius: 9px;
-  background: var(--status-info-bg);
-  border: 1px solid var(--status-info-border);
+.wb-dev-strip {
+  padding: 10px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 14px;
+  flex-wrap: wrap;
 }
 
-.wb-unbind-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.wb-unbind-text strong {
-  font-size: 12.5px;
-  color: var(--status-info-fg);
-}
-
-.wb-unbind-text span {
-  font-size: 11px;
-  color: var(--text-secondary);
-  line-height: 1.4;
-}
-
-.wb-devops-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.wb-devops-btn {
+.wb-dev-strip-head {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 10px 11px;
-  border-radius: 9px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.wb-dev-strip-actions {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wb-unbind-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
+  flex-wrap: wrap;
+}
+
+.wb-unbind-inline-copy {
+  font-size: 12px;
+  color: var(--status-info-fg);
+  font-weight: 500;
+}
+
+.wb-devops-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background: oklch(0.992 0.003 250);
   text-align: left;
@@ -1501,15 +1557,15 @@ onMounted(async () => {
   transition: all 120ms var(--ease-out-expo);
 }
 
-.wb-devops-btn:hover {
+.wb-devops-pill:hover {
   border-color: var(--brand-primary);
   background: var(--brand-soft);
 }
 
 .wb-devops-ico {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -1533,16 +1589,26 @@ onMounted(async () => {
 }
 
 .wb-devops-copy strong {
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1.2;
   color: var(--text-primary);
 }
 
 .wb-devops-copy span {
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 1.2;
   color: var(--text-muted);
   white-space: nowrap;
+  max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.wb-dev-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--border-subtle);
+  flex-shrink: 0;
 }
 
 .wb-ops-chips {
@@ -1556,7 +1622,7 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
+  height: 30px;
   padding: 0 10px;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
@@ -1566,6 +1632,7 @@ onMounted(async () => {
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 110ms var(--ease-out-expo);
 }
 
@@ -1575,19 +1642,21 @@ onMounted(async () => {
   color: var(--text-primary);
 }
 
-/* Quick Shortcuts Grid */
+/* Quick Shortcuts Balanced Full-Width Dock */
 .wb-quick-card {
   overflow: hidden;
 }
 
 .wb-quick-grid {
   padding: 10px 12px 12px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .wb-quick-tile {
+  flex: 1 1 calc((100% - var(--quick-cols, 4) * 8px) / var(--quick-cols, 4));
+  min-width: 175px;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -1598,7 +1667,6 @@ onMounted(async () => {
   text-align: left;
   font-family: inherit;
   cursor: pointer;
-  min-width: 0;
   transition: all 120ms var(--ease-out-expo);
 }
 
@@ -1675,9 +1743,28 @@ onMounted(async () => {
   color: var(--text-muted);
 }
 
+@media (max-width: 1180px) {
+  .wb-kpi-grid {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .wb-kpi-card {
+    flex: 1 1 calc((100% - var(--kpi-md-cols, 3) * 12px) / var(--kpi-md-cols, 3));
+    min-width: 195px;
+  }
+}
+
 @media (max-width: 1120px) {
-  .wb-main-grid {
-    grid-template-columns: 1fr;
+  .wb-band--hero,
+  .wb-band--split,
+  .wb-band--stream {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wb-dev-strip-actions {
+    justify-content: flex-start;
+  }
+  .wb-dev-sep {
+    display: none;
   }
 }
 
@@ -1688,9 +1775,11 @@ onMounted(async () => {
   .wb-body {
     padding: 12px 14px 24px;
   }
-  .wb-devops-actions,
-  .wb-quick-grid {
-    grid-template-columns: 1fr;
+  .wb-kpi-card {
+    min-width: 145px;
+  }
+  .wb-quick-tile {
+    min-width: 145px;
   }
 }
 </style>
