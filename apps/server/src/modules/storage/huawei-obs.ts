@@ -224,7 +224,7 @@ export function buildObsPublicUrl(cfg: Pick<HuaweiObsRuntimeConfig, 'endpoint' |
 
 export async function putObsObject(
   cfg: HuaweiObsRuntimeConfig,
-  input: { key: string; body: Buffer; contentType: string }
+  input: { key: string; body: Buffer; contentType: string; timeoutMs?: number }
 ): Promise<void> {
   const obsHeaders: Record<string, string> = {}
   if (cfg.acl === 'public-read') {
@@ -236,8 +236,52 @@ export async function putObsObject(
     body: input.body,
     contentType: input.contentType,
     obsHeaders,
+    timeoutMs: input.timeoutMs,
     actionName: 'PUT_OBJECT'
   })
+}
+
+export function buildObsPresignedPutUrl(
+  cfg: HuaweiObsRuntimeConfig,
+  input: { key: string; contentType: string; expiresInSeconds?: number }
+): { uploadUrl: string; headers: Record<string, string> } {
+  const bucket = cfg.bucket.trim()
+  const endpoint = normalizeObsEndpoint(cfg.endpoint, bucket)
+  const accessKeyId = cfg.accessKeyId.trim()
+  const secretAccessKey = cfg.secretAccessKey.trim()
+  if (!bucket || !endpoint || !accessKeyId || !secretAccessKey) {
+    throw new HuaweiObsError(422, '华为云 OBS 配置不完整，请核对 Endpoint、Bucket 与 AK/SK', 'OBS_CONFIG_INCOMPLETE')
+  }
+
+  const encodedKey = encodeObsKey(input.key)
+  const expires = Math.floor(Date.now() / 1000) + Math.max(60, input.expiresInSeconds ?? 900)
+  const headers: Record<string, string> = {
+    'Content-Type': input.contentType
+  }
+  let canonicalObsHeaders = ''
+  if (cfg.acl === 'public-read') {
+    headers['x-obs-acl'] = 'public-read'
+    canonicalObsHeaders = 'x-obs-acl:public-read\n'
+  }
+
+  const canonicalResource = `/${bucket}/${encodedKey}`
+  const stringToSign = ['PUT', '', input.contentType, String(expires), `${canonicalObsHeaders}${canonicalResource}`].join(
+    '\n'
+  )
+  const signature = crypto
+    .createHmac('sha1', secretAccessKey)
+    .update(stringToSign, 'utf8')
+    .digest('base64')
+
+  const qs = new URLSearchParams({
+    AccessKeyId: accessKeyId,
+    Expires: String(expires),
+    Signature: signature
+  })
+  return {
+    uploadUrl: `https://${bucket}.${endpoint}/${encodedKey}?${qs.toString()}`,
+    headers
+  }
 }
 
 export async function getObsObject(

@@ -36,5 +36,11 @@ export const env = {
   TRUST_PROXY: process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1',
   /** 登录日志与操作日志保留天数 */
   LOG_RETENTION_DAYS: Math.max(1, Number(process.env.LOG_RETENTION_DAYS) || 180),
+  /** 帮助中心 PDF 导出字体路径（如 NotoSansSC-Regular.ttf），未配置时自动探测本机中文字体 */
+  HELP_PDF_FONT_PATH: (process.env.HELP_PDF_FONT_PATH || '').trim(),
+  /** 帮助中心导出任务缓存目录（默认位于项目数据目录） */
+  HELP_EXPORT_DIR: (process.env.HELP_EXPORT_DIR || '').trim(),
+  /** 帮助中心公开访问域名默认兜底（可被系统设置项 help_public_base_url 覆盖） */
+  HELP_PUBLIC_BASE_URL: (process.env.HELP_PUBLIC_BASE_URL || '').trim(),
   NODE_ENV: nodeEnv
 }

@@ -11,10 +11,12 @@ import {
   Collection,
   Connection,
   DataAnalysis,
+  Document,
   Expand,
   Files,
   Fold,
   FolderOpened,
+  Guide,
   HomeFilled,
   Key,
   Link,
@@ -23,6 +25,7 @@ import {
   Management,
   Monitor,
   MostlyCloudy,
+  Notebook,
   Operation,
   Promotion,
   Search,
@@ -51,7 +54,7 @@ interface NavChild {
 }
 
 interface NavGroup {
-  key: 'project' | 'devops' | 'assets' | 'system'
+  key: 'project' | 'devops' | 'assets' | 'help' | 'system'
   label: string
   icon: Component
   showYunxiaoStatus?: boolean
@@ -71,6 +74,7 @@ function readSavedGroups(): Record<NavGroup['key'], boolean> {
     project: true,
     devops: true,
     assets: true,
+    help: true,
     system: true
   }
   try {
@@ -81,6 +85,7 @@ function readSavedGroups(): Record<NavGroup['key'], boolean> {
       project: typeof parsed.project === 'boolean' ? parsed.project : true,
       devops: typeof parsed.devops === 'boolean' ? parsed.devops : true,
       assets: typeof parsed.assets === 'boolean' ? parsed.assets : true,
+      help: typeof parsed.help === 'boolean' ? parsed.help : true,
       system: typeof parsed.system === 'boolean' ? parsed.system : true
     }
   } catch {
@@ -140,6 +145,16 @@ const navGroups = computed<NavGroup[]>(() => {
       ]
     },
     {
+      key: 'help',
+      label: '帮助中心',
+      icon: Notebook,
+      children: [
+        { name: 'help-docs', path: '/help/docs', label: '文档中心', icon: Document, permission: 'help:doc:view' },
+        { name: 'help-releases', path: '/help/releases', label: '发布日志', icon: Tickets, permission: 'help:release:view' },
+        { name: 'help-sites', path: '/help/sites', label: '客户站点', icon: Guide, permission: 'help:site:view' }
+      ]
+    },
+    {
       key: 'system',
       label: '系统管理',
       icon: Tools,
@@ -177,7 +192,11 @@ watch(
   { deep: true }
 )
 
-const activeRouteName = computed(() => navigatingTo.value || String(route.name || ''))
+const activeRouteName = computed(() => {
+  const raw = navigatingTo.value || String(route.name || '')
+  if (raw === 'help-doc-create' || raw === 'help-doc-edit') return 'help-docs'
+  return raw
+})
 const isNavigating = computed(() => Boolean(navigatingTo.value && navigatingTo.value !== route.name))
 
 function isGroupActive(group: NavGroup): boolean {

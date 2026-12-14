@@ -23,6 +23,7 @@ export const OPERATION_LOG_MODULES = [
   '项目',
   'Excel',
   '资源台账',
+  '帮助中心',
   '云效',
   '成员管理',
   '角色权限',

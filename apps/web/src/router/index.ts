@@ -37,7 +37,13 @@ const routeLoaders = {
   'system-profile': () => import('@/views/system/ProfileView.vue'),
   'system-login-logs': () => import('@/views/system/LoginLogsView.vue'),
   'code-repos': () => import('@/views/CodeReposView.vue'),
-  deployments: () => import('@/views/DeploymentsView.vue')
+  deployments: () => import('@/views/DeploymentsView.vue'),
+  'help-docs': () => import('@/views/help/HelpDocsView.vue'),
+  'help-doc-editor': () => import('@/views/help/HelpDocEditorView.vue'),
+  'help-releases': () => import('@/views/help/HelpReleasesView.vue'),
+  'help-sites': () => import('@/views/help/HelpSitesView.vue'),
+  'help-preview': () => import('@/views/help/HelpDocPreviewView.vue'),
+  'public-help': () => import('@/views/help/PublicHelpCenterView.vue')
 } as const
 
 type RouteLoaderKey = keyof typeof routeLoaders
@@ -70,6 +76,36 @@ const router = createRouter({
       name: 'public-feedback',
       component: routeLoaders['public-feedback'],
       meta: { public: true, title: '需求反馈与版本进度' }
+    },
+    {
+      path: '/r/:token',
+      name: 'public-help-root',
+      component: routeLoaders['public-help'],
+      meta: { public: true, title: '帮助中心' }
+    },
+    {
+      path: '/r/:token/docs/:slug',
+      name: 'public-help-doc',
+      component: routeLoaders['public-help'],
+      meta: { public: true, title: '帮助文档' }
+    },
+    {
+      path: '/r/:token/changelog',
+      name: 'public-help-changelog',
+      component: routeLoaders['public-help'],
+      meta: { public: true, title: '更新日志' }
+    },
+    {
+      path: '/r/:token/export-jobs',
+      name: 'public-help-exports',
+      component: routeLoaders['public-help'],
+      meta: { public: true, title: '文档导出任务' }
+    },
+    {
+      path: '/help-preview',
+      name: 'help-preview',
+      component: routeLoaders['help-preview'],
+      meta: { title: '客户视角预览', permission: 'help:doc:view' }
     },
     {
       path: '/',
@@ -120,6 +156,36 @@ const router = createRouter({
           name: 'assets-cloud-accounts',
           component: routeLoaders['assets-cloud-accounts'],
           meta: { title: '云账号', permission: 'asset:cloud_account:view' }
+        },
+        {
+          path: 'help/docs',
+          name: 'help-docs',
+          component: routeLoaders['help-docs'],
+          meta: { title: '文档中心', permission: 'help:doc:view' }
+        },
+        {
+          path: 'help/docs/new',
+          name: 'help-doc-create',
+          component: routeLoaders['help-doc-editor'],
+          meta: { title: '新建文档', permission: 'help:doc:manage' }
+        },
+        {
+          path: 'help/docs/:id/edit',
+          name: 'help-doc-edit',
+          component: routeLoaders['help-doc-editor'],
+          meta: { title: '编辑文档', permission: 'help:doc:view' }
+        },
+        {
+          path: 'help/releases',
+          name: 'help-releases',
+          component: routeLoaders['help-releases'],
+          meta: { title: '发布日志', permission: 'help:release:view' }
+        },
+        {
+          path: 'help/sites',
+          name: 'help-sites',
+          component: routeLoaders['help-sites'],
+          meta: { title: '客户站点', permission: 'help:site:view' }
         },
         {
           path: 'sprints',

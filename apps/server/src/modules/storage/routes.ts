@@ -15,6 +15,7 @@ import { env } from '../../config/env.js'
 import { decryptAssetSecret, encryptAssetSecret, maskAssetSecret } from '../../lib/crypto.js'
 import { prisma } from '../../lib/prisma.js'
 import {
+  buildObsPresignedPutUrl,
   buildObsPublicUrl,
   getObsObject,
   HuaweiObsError,
@@ -351,6 +352,119 @@ export async function uploadImageBufferToPrimaryObs(
     name: filename || `screenshot.${detected.ext}`,
     size: buffer.length,
     contentType: detected.mime
+  }
+}
+
+export async function uploadHelpMediaBufferToPrimaryObs(input: {
+  buffer: Buffer
+  ext: string
+  contentType: string
+  mediaType: 'images' | 'videos'
+  filename: string
+  maxBytes: number
+}): Promise<{ url: string; key: string; filename: string; size: number; contentType: string }> {
+  const primary = await getPrimaryObsRecord()
+  if (!primary || !primary.enabled || !isRecordComplete(primary)) {
+    throw new HuaweiObsError(
+      422,
+      '尚未设置并启用对象存储主配置，请联系管理员前往「系统管理 → 对象存储」配置后再上传媒体文件',
+      'OBS_NOT_CONFIGURED'
+    )
+  }
+
+  if (input.buffer.length === 0) {
+    throw new HuaweiObsError(400, '上传文件内容为空，请重新选择', 'EMPTY_MEDIA')
+  }
+  if (input.buffer.length > input.maxBytes) {
+    throw new HuaweiObsError(
+      413,
+      `文件大小不能超过 ${Math.floor(input.maxBytes / 1024 / 1024)}MB`,
+      'MEDIA_TOO_LARGE'
+    )
+  }
+
+  const runtimeCfg = resolveRuntimeConfig(primary)
+  const basePrefix = normalizeObsPrefix(runtimeCfg.pathPrefix) || DEFAULT_PATH_PREFIX
+  const now = dayjs()
+  const safeStem =
+    input.filename
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .replace(/_+/g, '_')
+      .slice(0, 48) || input.mediaType
+  const storedName = `${now.format('YYYYMMDDHHmmss')}-${crypto.randomBytes(6).toString('hex')}-${safeStem}.${input.ext}`
+  const key = `${basePrefix}/help/${input.mediaType}/${now.format('YYYY/MM/DD')}/${storedName}`
+
+  await putObsObject(runtimeCfg, {
+    key,
+    body: input.buffer,
+    contentType: input.contentType,
+    timeoutMs: input.mediaType === 'videos' ? 120_000 : 30_000
+  })
+
+  const url =
+    primary.accessMode === 'proxy'
+      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeURIComponent(key)}&sig=${signProxyKey(key, primary.id)}`
+      : buildObsPublicUrl(runtimeCfg, key)
+
+  return {
+    url,
+    key,
+    filename: storedName,
+    size: input.buffer.length,
+    contentType: input.contentType
+  }
+}
+
+export async function createHelpVideoPresignedUpload(input: {
+  ext: string
+  contentType: string
+  filename: string
+}): Promise<{
+  mode: 'direct' | 'proxy'
+  uploadUrl: string
+  publicUrl: string
+  objectKey: string
+  headers: Record<string, string>
+}> {
+  const primary = await getPrimaryObsRecord()
+  if (!primary || !primary.enabled || !isRecordComplete(primary)) {
+    throw new HuaweiObsError(
+      422,
+      '尚未设置并启用对象存储主配置，请联系管理员前往「系统管理 → 对象存储」配置后再上传视频',
+      'OBS_NOT_CONFIGURED'
+    )
+  }
+
+  const runtimeCfg = resolveRuntimeConfig(primary)
+  const basePrefix = normalizeObsPrefix(runtimeCfg.pathPrefix) || DEFAULT_PATH_PREFIX
+  const now = dayjs()
+  const safeStem =
+    input.filename
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .replace(/_+/g, '_')
+      .slice(0, 48) || 'video'
+  const storedName = `${now.format('YYYYMMDDHHmmss')}-${crypto.randomBytes(6).toString('hex')}-${safeStem}.${input.ext}`
+  const key = `${basePrefix}/help/videos/${now.format('YYYY/MM/DD')}/${storedName}`
+
+  const publicUrl =
+    primary.accessMode === 'proxy'
+      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeURIComponent(key)}&sig=${signProxyKey(key, primary.id)}`
+      : buildObsPublicUrl(runtimeCfg, key)
+
+  const presigned = buildObsPresignedPutUrl(runtimeCfg, {
+    key,
+    contentType: input.contentType,
+    expiresInSeconds: 900
+  })
+
+  return {
+    mode: 'direct',
+    uploadUrl: presigned.uploadUrl,
+    publicUrl,
+    objectKey: key,
+    headers: presigned.headers
   }
 }
 

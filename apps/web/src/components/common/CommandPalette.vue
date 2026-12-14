@@ -8,8 +8,10 @@ import {
   Collection,
   Connection,
   DataAnalysis,
+  Document,
   Files,
   FolderOpened,
+  Guide,
   HomeFilled,
   Key,
   Link,
@@ -98,6 +100,36 @@ const navEntries = computed<CommandEntry[]>(() => {
       keywords: 'cloud accounts 云账号 ram aliyun 阿里云 华为云',
       permission: 'asset:cloud_account:view',
       action: () => void router.push('/assets/cloud-accounts')
+    },
+    {
+      id: 'nav-help-docs',
+      group: '页面导航',
+      label: '文档中心',
+      sub: '帮助中心 · 多级栏目树与沉浸式 Markdown 文档管理',
+      icon: Document,
+      keywords: 'help docs 文档中心 帮助文档 栏目 手册 markdown',
+      permission: 'help:doc:view',
+      action: () => void router.push('/help/docs')
+    },
+    {
+      id: 'nav-help-releases',
+      group: '页面导航',
+      label: '发布日志',
+      sub: '帮助中心 · 产线通用版与客户专版版本更新日志',
+      icon: Tickets,
+      keywords: 'help releases changelog 发布日志 更新日志 版本',
+      permission: 'help:release:view',
+      action: () => void router.push('/help/releases')
+    },
+    {
+      id: 'nav-help-sites',
+      group: '页面导航',
+      label: '客户站点',
+      sub: '帮助中心 · 客户入口、专属访问链接与公开域名',
+      icon: Guide,
+      keywords: 'help sites links 客户站点 客户链接 帮助中心 专属链接',
+      permission: 'help:site:view',
+      action: () => void router.push('/help/sites')
     },
     {
       id: 'nav-system-projects',

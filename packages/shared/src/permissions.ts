@@ -59,7 +59,15 @@ export const ALL_PERMISSION_CODES = [
   'asset:export_full',
   'asset:audit:view',
 
-  // 5. 系统管理
+  // 5. 帮助中心
+  'help:doc:view',
+  'help:doc:manage',
+  'help:release:view',
+  'help:release:manage',
+  'help:site:view',
+  'help:site:manage',
+
+  // 6. 系统管理
   'system:project:manage',
   'system:user:view',
   'system:user:manage',
@@ -71,7 +79,7 @@ export const ALL_PERMISSION_CODES = [
 
 export type PermissionCode = (typeof ALL_PERMISSION_CODES)[number]
 
-export type PermissionDomainKey = 'project' | 'feedback' | 'devops' | 'assets' | 'system'
+export type PermissionDomainKey = 'project' | 'feedback' | 'devops' | 'assets' | 'help' | 'system'
 
 export type PermissionKind = 'page' | 'action' | 'sensitive'
 
@@ -528,6 +536,76 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
     ]
   },
   {
+    key: 'help',
+    label: '帮助中心',
+    description: '控制帮助文档、文档栏目树、产线发布日志以及对外客户站点与专属链接管理',
+    modules: [
+      {
+        key: 'help-docs',
+        label: '文档中心',
+        items: [
+          {
+            code: 'help:doc:view',
+            label: '访问文档中心',
+            description: '访问「文档中心」页，浏览各产线帮助文档与多级栏目树',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'help:doc:manage',
+            label: '维护文档与栏目',
+            description: '新建/编辑/发布/归档/删除帮助文档、管理栏目树排序、上传图片与视频媒体',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['help:doc:view']
+          }
+        ]
+      },
+      {
+        key: 'help-releases',
+        label: '发布日志',
+        items: [
+          {
+            code: 'help:release:view',
+            label: '访问发布日志',
+            description: '访问「发布日志」页，查看各产线通用版与客户专版发版记录',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'help:release:manage',
+            label: '维护发布日志',
+            description: '新建/编辑/发布/归档/删除版本发布日志并向客户门户同步更新',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['help:release:view']
+          }
+        ]
+      },
+      {
+        key: 'help-sites',
+        label: '客户站点与链接',
+        items: [
+          {
+            code: 'help:site:view',
+            label: '访问客户站点',
+            description: '访问「客户站点」页，查看各客户入口状态、复制分享链接与预览公开页',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'help:site:manage',
+            label: '维护客户站点与链接',
+            description: '新建/编辑/启停/删除客户帮助站点、重置客户专属链接 Token 与配置公开域名',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['help:site:view']
+          }
+        ]
+      }
+    ]
+  },
+  {
     key: 'system',
     label: '系统管理',
     description: '控制项目字典、成员账号、角色权限、云效企业接入、对象存储与安全日志',
@@ -693,7 +771,12 @@ export const MEMBER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'asset:miniprogram:view',
   'asset:domain:view',
   'asset:dns:manage',
-  'asset:export'
+  'asset:export',
+  'help:doc:view',
+  'help:doc:manage',
+  'help:release:view',
+  'help:release:manage',
+  'help:site:view'
 ]
 
 export const PM_DEFAULT_PERMISSIONS: PermissionCode[] = [
@@ -725,6 +808,12 @@ export const PM_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'asset:miniprogram:view',
   'asset:domain:view',
   'asset:export',
+  'help:doc:view',
+  'help:doc:manage',
+  'help:release:view',
+  'help:release:manage',
+  'help:site:view',
+  'help:site:manage',
   'system:project:manage'
 ]
 
@@ -767,7 +856,10 @@ export const VIEWER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'project:analytics:view',
   'work_item:export',
   'feedback:view',
-  'feedback:export'
+  'feedback:export',
+  'help:doc:view',
+  'help:release:view',
+  'help:site:view'
 ]
 
 export const PRESET_ROLE_TEMPLATES: PresetRoleTemplate[] = [
@@ -892,7 +984,14 @@ export const IMAGE_UPLOAD_PERMISSIONS: readonly PermissionCode[] = [
   'work_item:manage_all',
   'feedback:submit',
   'feedback:review',
-  'feedback:convert'
+  'feedback:convert',
+  'help:doc:manage'
+]
+
+export const HELP_READ_PERMISSIONS: readonly PermissionCode[] = [
+  'help:doc:view',
+  'help:release:view',
+  'help:site:view'
 ]
 
 export const ASSET_READ_PERMISSIONS: readonly PermissionCode[] = [

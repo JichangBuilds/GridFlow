@@ -7,6 +7,7 @@ import {
   LEGACY_EXCEL_IMPORT_PREFIX
 } from './idempotency.js'
 import { prisma as defaultPrisma } from './prisma.js'
+import { purgeExpiredHelpExports } from '../modules/help/export-worker.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -47,10 +48,11 @@ export function registerLogRetention(app: FastifyInstance) {
   const run = async () => {
     try {
       const res = await purgeExpiredLogs()
-      if (res.login || res.operation || res.importReceipts) {
+      const expiredExports = await purgeExpiredHelpExports()
+      if (res.login || res.operation || res.importReceipts || expiredExports) {
         app.log.info(
-          res,
-          `已清理超过 ${env.LOG_RETENTION_DAYS} 天的登录/操作日志与超过 ${IMPORT_RECEIPT_RETENTION_DAYS} 天的导入回执`
+          { ...res, expiredExports },
+          `已清理超过 ${env.LOG_RETENTION_DAYS} 天的登录/操作日志、导入回执与过期帮助导出文件`
         )
       }
     } catch (err) {

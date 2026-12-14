@@ -24,6 +24,7 @@ import { workbenchRoutes } from './modules/workbench/routes.js'
 import { yunxiaoRoutes } from './modules/yunxiao/routes.js'
 import { storageRoutes } from './modules/storage/routes.js'
 import { systemRoutes } from './modules/system/routes.js'
+import { helpRoutes } from './modules/help/routes.js'
 import { registerOperationLogHook } from './plugins/operation-log.js'
 import { registerLogRetention } from './lib/log-retention.js'
 
@@ -94,6 +95,7 @@ export async function buildApp() {
   await yunxiaoRoutes(app)
   await storageRoutes(app)
   await systemRoutes(app)
+  await helpRoutes(app)
 
   // Serve built Vue frontend in production if present
   const webDistDir = path.resolve(__dirname, '../../web/dist')
