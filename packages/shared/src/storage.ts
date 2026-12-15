@@ -366,6 +366,10 @@ export function parseRichContent(raw: string | null | undefined): ParsedRichCont
   return { text, images, attachments }
 }
 
+function sanitizeMarkdownUrl(url: string): string {
+  return url.trim().replace(/\(/g, '%28').replace(/\)/g, '%29')
+}
+
 export function composeRichContent(
   text: string,
   images: EmbeddedImage[] = [],
@@ -375,14 +379,14 @@ export function composeRichContent(
   const validImages = images
     .map((img) => ({
       alt: (img.alt || '截图').replace(/[\[\]\r\n]/g, '').trim() || '截图',
-      url: img.url.trim()
+      url: sanitizeMarkdownUrl(img.url)
     }))
     .filter((img) => Boolean(img.url))
 
   const validAttachments = attachments
     .map((att) => ({
       name: sanitizeAttachmentDisplayName(att.name),
-      url: att.url.trim(),
+      url: sanitizeMarkdownUrl(att.url),
       size: att.size && Number.isFinite(att.size) && att.size > 0 ? Math.round(att.size) : undefined
     }))
     .filter((att) => Boolean(att.url))

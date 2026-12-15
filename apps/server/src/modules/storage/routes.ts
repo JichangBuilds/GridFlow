@@ -11,6 +11,7 @@ import {
   type HuaweiObsAccessMode,
   type HuaweiObsAcl,
   type HuaweiObsConfigDTO,
+  type HuaweiObsTestResultDTO,
   type StorageObsConfigItemDTO,
   type UploadedFileDTO,
   type UploadedImageDTO
@@ -194,6 +195,27 @@ function toLegacyDTO(row: StorageObsConfig | null): HuaweiObsConfigDTO {
   }
 }
 
+function encodeQueryParamRFC3986(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+}
+
+export function decryptObsSecret(cipherText: string): string {
+  try {
+    return decryptAssetSecret(cipherText)
+  } catch {
+    throw new HuaweiObsError(
+      422,
+      '华为云 OBS 密钥解密失败（可能因服务器加密密钥 ASSET_SECRET_KEY / YUNXIAO_TOKEN_SECRET / JWT_SECRET 与历史配置不一致导致），请核对环境变量或前往「系统管理 → 对象存储」重新保存 AK/SK',
+      'OBS_SECRET_DECRYPT_FAILED'
+    )
+  }
+}
+
+export function buildSignedFileProxyUrl(configId: number, key: string, safeName: string): string {
+  const sig = signFileProxyKey(key, safeName, configId)
+  return `/api/storage/obs/file?cid=${configId}&key=${encodeQueryParamRFC3986(key)}&name=${encodeQueryParamRFC3986(safeName)}&sig=${sig}`
+}
+
 function resolveRuntimeConfig(row: StorageObsConfig): HuaweiObsRuntimeConfig {
   if (!row.accessKeyIdEnc || !row.secretKeyEnc) {
     throw new HuaweiObsError(
@@ -205,8 +227,8 @@ function resolveRuntimeConfig(row: StorageObsConfig): HuaweiObsRuntimeConfig {
   return {
     endpoint: row.endpoint,
     bucket: row.bucket,
-    accessKeyId: decryptAssetSecret(row.accessKeyIdEnc),
-    secretAccessKey: decryptAssetSecret(row.secretKeyEnc),
+    accessKeyId: decryptObsSecret(row.accessKeyIdEnc),
+    secretAccessKey: decryptObsSecret(row.secretKeyEnc),
     pathPrefix: row.pathPrefix || DEFAULT_PATH_PREFIX,
     customDomain: row.customDomain || '',
     acl: (row.acl === 'public-read' ? 'public-read' : 'none') as HuaweiObsAcl
@@ -370,7 +392,7 @@ export async function uploadImageBufferToPrimaryObs(
 
   const url =
     primary.accessMode === 'proxy'
-      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeURIComponent(key)}&sig=${signProxyKey(key, primary.id)}`
+      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeQueryParamRFC3986(key)}&sig=${signProxyKey(key, primary.id)}`
       : buildObsPublicUrl(runtimeCfg, key)
 
   return {
@@ -412,8 +434,7 @@ export async function uploadAttachmentBufferToPrimaryObs(
   })
 
   // 统一走签名代理读取/下载：免除 OBS CORS 配置门槛（docx/md 在线预览同源拉取），并在下载时精准还原原始中文文件名
-  const sig = signFileProxyKey(key, validated.safeName, primary.id)
-  const url = `/api/storage/obs/file?cid=${primary.id}&key=${encodeURIComponent(key)}&name=${encodeURIComponent(validated.safeName)}&sig=${sig}`
+  const url = buildSignedFileProxyUrl(primary.id, key, validated.safeName)
 
   return {
     url,
@@ -474,7 +495,7 @@ export async function uploadHelpMediaBufferToPrimaryObs(input: {
 
   const url =
     primary.accessMode === 'proxy'
-      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeURIComponent(key)}&sig=${signProxyKey(key, primary.id)}`
+      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeQueryParamRFC3986(key)}&sig=${signProxyKey(key, primary.id)}`
       : buildObsPublicUrl(runtimeCfg, key)
 
   return {
@@ -520,7 +541,7 @@ export async function createHelpVideoPresignedUpload(input: {
 
   const publicUrl =
     primary.accessMode === 'proxy'
-      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeURIComponent(key)}&sig=${signProxyKey(key, primary.id)}`
+      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeQueryParamRFC3986(key)}&sig=${signProxyKey(key, primary.id)}`
       : buildObsPublicUrl(runtimeCfg, key)
 
   const presigned = buildObsPresignedPutUrl(runtimeCfg, {
@@ -764,7 +785,21 @@ export async function storageRoutes(app: FastifyInstance) {
       })
     }
 
-    const result = await testHuaweiObsConnection(resolveRuntimeConfig(existing))
+    let result: HuaweiObsTestResultDTO
+    try {
+      result = await testHuaweiObsConnection(resolveRuntimeConfig(existing))
+    } catch (err) {
+      if (err instanceof HuaweiObsError) {
+        result = {
+          ok: false,
+          bucketReachable: false,
+          writeVerified: false,
+          message: err.message
+        }
+      } else {
+        throw err
+      }
+    }
     const updated = await prisma.storageObsConfig.update({
       where: { id },
       data: {
@@ -912,10 +947,24 @@ export async function storageRoutes(app: FastifyInstance) {
 
     const bucket = (body.bucket ?? refRecord?.bucket ?? '').trim()
     const endpoint = normalizeObsEndpoint(body.endpoint ?? refRecord?.endpoint ?? '', bucket)
-    const accessKeyId =
-      body.accessKeyId?.trim() || (refRecord?.accessKeyIdEnc ? decryptAssetSecret(refRecord.accessKeyIdEnc) : '')
-    const secretAccessKey =
-      body.secretAccessKey?.trim() || (refRecord?.secretKeyEnc ? decryptAssetSecret(refRecord.secretKeyEnc) : '')
+    let accessKeyId: string
+    let secretAccessKey: string
+    try {
+      accessKeyId =
+        body.accessKeyId?.trim() || (refRecord?.accessKeyIdEnc ? decryptObsSecret(refRecord.accessKeyIdEnc) : '')
+      secretAccessKey =
+        body.secretAccessKey?.trim() || (refRecord?.secretKeyEnc ? decryptObsSecret(refRecord.secretKeyEnc) : '')
+    } catch (err) {
+      if (err instanceof HuaweiObsError) {
+        return {
+          ok: false,
+          bucketReachable: false,
+          writeVerified: false,
+          message: err.message
+        }
+      }
+      throw err
+    }
 
     if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
       return reply
@@ -944,7 +993,15 @@ export async function storageRoutes(app: FastifyInstance) {
     if (!file) {
       return reply.code(400).send({ message: '请选择要上传的图片文件' })
     }
-    const buffer = await file.toBuffer()
+    let buffer: Buffer
+    try {
+      buffer = await file.toBuffer()
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'FST_REQ_FILE_TOO_LARGE') {
+        return reply.code(413).send({ code: 'IMAGE_TOO_LARGE', message: '单张图片大小不能超过 10MB' })
+      }
+      throw err
+    }
     try {
       const result = await uploadImageBufferToPrimaryObs(buffer, file.filename || '')
       return reply.code(201).send(result)

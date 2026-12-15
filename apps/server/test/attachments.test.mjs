@@ -15,6 +15,11 @@ import {
   resolveSafeProxyMime,
   validateAndDetectAttachment
 } from '../src/modules/storage/attachment-validator.ts'
+import { env } from '../src/config/env.ts'
+import { decryptAssetSecret, encryptAssetSecret } from '../src/lib/crypto.ts'
+import { HttpError } from '../src/lib/errors.ts'
+import { HuaweiObsError } from '../src/modules/storage/huawei-obs.ts'
+import { buildSignedFileProxyUrl, decryptObsSecret } from '../src/modules/storage/routes.ts'
 import { resolveOperationMeta } from '../src/modules/system/operation-catalog.ts'
 
 test('富媒体内容支持纯文本、截图与 Word/PDF/MD 附件混排无损往返且不误伤普通链接', () => {
@@ -158,4 +163,75 @@ test('操作日志目录已登记附件上传接口', () => {
     module: '需求',
     action: '上传附件'
   })
+})
+
+test('含括号文件名的签名代理链接不会破坏 Markdown 附件解析往返', () => {
+  const validated = validateAndDetectAttachment(
+    Buffer.from('%PDF-1.7\n1 0 obj\n', 'latin1'),
+    '需求规格说明书(终版)[v2].pdf'
+  )
+  assert.equal(validated.safeName, '需求规格说明书(终版)(v2).pdf')
+
+  const url = buildSignedFileProxyUrl(1, 'proj-manager/attachments/202612/demo.pdf', validated.safeName)
+  assert.doesNotMatch(url, /[()]/)
+  assert.match(url, /%28/)
+  assert.match(url, /%29/)
+
+  const composed = composeRichContent('请查看附件', [], [
+    { name: validated.safeName, url, ext: validated.ext, size: 12345 }
+  ])
+  const parsed = parseRichContent(composed)
+  assert.equal(parsed.text, '请查看附件')
+  assert.equal(parsed.attachments.length, 1)
+  assert.equal(parsed.attachments[0].name, validated.safeName)
+  assert.equal(parsed.attachments[0].url, url)
+  assert.equal(parsed.attachments[0].size, 12345)
+
+  // composeRichContent 也会对外部传入含括号的链接兜底编码
+  const legacyComposed = composeRichContent('历史链接', [], [
+    { name: '测试(1).pdf', url: '/api/storage/obs/file?cid=1&key=a.pdf&name=测试(1).pdf&sig=1234567890abcdef12345678', ext: 'pdf', size: 100 }
+  ])
+  const legacyParsed = parseRichContent(legacyComposed)
+  assert.equal(legacyParsed.attachments.length, 1)
+  assert.doesNotMatch(legacyParsed.attachments[0].url, /[()]/)
+})
+
+test('OBS 密钥解密失败抛出可公开的 422 业务错误而非 500 内部异常', () => {
+  assert.throws(
+    () => decryptObsSecret('00112233445566778899aabb:00112233445566778899aabbccddeeff:deadbeef'),
+    (err) => {
+      assert.ok(err instanceof HuaweiObsError)
+      assert.ok(err instanceof HttpError)
+      assert.equal(err.statusCode, 422)
+      assert.equal(err.code, 'OBS_SECRET_DECRYPT_FAILED')
+      assert.match(err.message, /OBS 密钥解密失败/)
+      return true
+    }
+  )
+
+  const netErr = new HuaweiObsError(502, '连接华为云 OBS 超时', 'OBS_NETWORK_ERROR')
+  assert.ok(netErr instanceof HttpError)
+  assert.equal(netErr.statusCode, 502)
+})
+
+test('加密凭据解密支持密钥派生链平滑兼容且能拦截畸形密文', () => {
+  const prevAssetKey = env.ASSET_SECRET_KEY
+  const prevYunxiaoKey = env.YUNXIAO_TOKEN_SECRET
+  try {
+    env.ASSET_SECRET_KEY = ''
+    env.YUNXIAO_TOKEN_SECRET = ''
+    const legacyCipher = encryptAssetSecret('legacy-secret-value')
+
+    // 后续显式配置 ASSET_SECRET_KEY 后，新密文使用新主密钥，旧密文仍可通过派生链平滑解密
+    env.ASSET_SECRET_KEY = 'explicit-asset-secret-key-for-test'
+    const newCipher = encryptAssetSecret('new-secret-value')
+    assert.equal(decryptAssetSecret(newCipher), 'new-secret-value')
+    assert.equal(decryptAssetSecret(legacyCipher), 'legacy-secret-value')
+
+    // 格式损坏或密钥完全不匹配时抛出异常
+    assert.throws(() => decryptAssetSecret('invalid-cipher'), /格式无效/)
+  } finally {
+    env.ASSET_SECRET_KEY = prevAssetKey
+    env.YUNXIAO_TOKEN_SECRET = prevYunxiaoKey
+  }
 })

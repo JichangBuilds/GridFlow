@@ -3226,7 +3226,15 @@ export async function feedbackRoutes(
     const file = await request.file()
     if (!file) return reply.code(400).send({ message: '请选择要上传的图片' })
 
-    const buffer = await file.toBuffer()
+    let buffer: Buffer
+    try {
+      buffer = await file.toBuffer()
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'FST_REQ_FILE_TOO_LARGE') {
+        return reply.code(413).send({ code: 'IMAGE_TOO_LARGE', message: '单张图片大小不能超过 10MB' })
+      }
+      throw err
+    }
     try {
       const uploaded = await uploadImageBufferToPrimaryObs(
         buffer,

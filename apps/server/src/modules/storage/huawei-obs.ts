@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import type { HuaweiObsAcl, HuaweiObsTestResultDTO } from '@proj-manager/shared'
+import { HttpError } from '../../lib/errors.js'
 
 export interface HuaweiObsRuntimeConfig {
   endpoint: string
@@ -11,15 +12,10 @@ export interface HuaweiObsRuntimeConfig {
   acl: HuaweiObsAcl
 }
 
-export class HuaweiObsError extends Error {
-  statusCode: number
-  code: string
-
+export class HuaweiObsError extends HttpError {
   constructor(statusCode: number, message: string, code = 'HUAWEI_OBS_ERROR') {
-    super(message)
+    super(statusCode, code, message)
     this.name = 'HuaweiObsError'
-    this.statusCode = statusCode
-    this.code = code
   }
 }
 
