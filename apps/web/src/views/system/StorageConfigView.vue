@@ -297,7 +297,7 @@ async function handleSetPrimary(row: StorageObsConfigItemDTO) {
     await ElMessageBox.confirm(
       `确定将「${row.name}」（Bucket：${row.bucket}）设为当前主配置吗？${
         row.enabled ? '' : '（该配置当前为停用状态，设为主配置将自动启用）'
-      }切换后新上传的截图将写入该存储桶，历史私有桶图片仍可正常展示。`,
+      }切换后新上传的截图与文档附件将写入该存储桶，历史文件仍可按原配置正常访问。`,
       '切换对象存储主配置',
       {
         type: 'info',
@@ -321,10 +321,10 @@ async function handleSetPrimary(row: StorageObsConfigItemDTO) {
 
 async function handleDelete(row: StorageObsConfigItemDTO) {
   const warnSuffix = row.isPrimary
-    ? '这是最后一套存储配置，删除后全站截图上传功能将暂停。'
+    ? '这是最后一套存储配置，删除后全站截图与文档附件上传功能将暂停。'
     : row.accessMode === 'proxy'
-      ? '若历史需求中有使用该私有桶代理上传的图片，删除后这些历史图片将无法再通过代理读取。'
-      : '删除后不会清理 OBS 桶中已上传的历史图片对象。'
+      ? '若历史需求中有使用该存储桶上传的私有图片或文档附件，删除后将无法再通过代理读取。'
+      : '删除后不会清理 OBS 桶中已上传的历史文件对象。'
 
   try {
     await ElMessageBox.confirm(`确定删除对象存储配置「${row.name}」吗？${warnSuffix}`, '删除存储配置', {
@@ -395,7 +395,7 @@ onMounted(() => {
             </span>
           </div>
           <p class="page-sub">
-            支持保存多套华为云 OBS 对象存储配置并指定唯一主配置，新上传截图写入主配置，历史私有桶图片按来源自动路由；AK/SK 经 AES-256-GCM 加密存库
+            支持保存多套华为云 OBS 对象存储配置并指定唯一主配置，新上传截图与文档附件写入主配置，历史文件按来源自动路由；AK/SK 经 AES-256-GCM 加密存库
           </p>
         </div>
 

@@ -19,6 +19,7 @@ import type {
   TencentDocsBatchAnalyzeResponse,
   TencentDocsBatchCommitBoardInput,
   TencentDocsBatchCommitResponse,
+  UploadedFileDTO,
   UploadedImageDTO,
   WorkItemDTO,
   WorkItemPriority,
@@ -549,6 +550,23 @@ export const publicFeedbackApi = {
       `/public/feedback/${encodeURIComponent(token)}/upload-image`,
       form,
       {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+          ...(passcode ? { 'x-share-passcode': passcode } : {})
+        }
+      }
+    )
+    return data
+  },
+
+  async uploadFile(token: string, file: File, passcode?: string) {
+    const form = new FormData()
+    form.append('file', file)
+    const { data } = await publicClient.post<UploadedFileDTO>(
+      `/public/feedback/${encodeURIComponent(token)}/upload-file`,
+      form,
+      {
+        timeout: 60000,
         headers: {
           'Content-Type': 'multipart/form-data',
           ...(passcode ? { 'x-share-passcode': passcode } : {})

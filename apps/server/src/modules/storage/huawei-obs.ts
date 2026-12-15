@@ -286,11 +286,13 @@ export function buildObsPresignedPutUrl(
 
 export async function getObsObject(
   cfg: HuaweiObsRuntimeConfig,
-  key: string
+  key: string,
+  options?: { timeoutMs?: number }
 ): Promise<{ buffer: Buffer; contentType: string; etag: string | null }> {
   const res = await obsFetch(cfg, {
     method: 'GET',
     key,
+    timeoutMs: options?.timeoutMs,
     actionName: 'GET_OBJECT'
   })
   const arr = await res.arrayBuffer()

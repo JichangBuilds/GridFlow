@@ -147,6 +147,10 @@ function uploadPublicImage(file: File) {
   return publicFeedbackApi.uploadImage(token.value, file, activePasscode.value || undefined)
 }
 
+function uploadPublicFile(file: File) {
+  return publicFeedbackApi.uploadFile(token.value, file, activePasscode.value || undefined)
+}
+
 async function handlePublicSubmit() {
   if (!submitForm.reporterName.trim()) {
     ElMessage.warning('请填写您的姓名或科室')
@@ -493,9 +497,14 @@ onMounted(() => {
                   <span v-else class="text-xs text-slate-300">—</span>
                 </td>
                 <td class="pm-grid-cell">
-                  <div v-if="item.customerReply" class="text-xs text-slate-700 line-clamp-2">
-                    {{ formatRichTextSummary(item.customerReply, 80) }}
-                  </div>
+                  <RichCellContent
+                    v-if="item.customerReply"
+                    :content="item.customerReply"
+                    compact
+                    :max-lines="2"
+                    :max-thumbs="2"
+                    :max-files="2"
+                  />
                   <span v-else class="text-xs text-slate-300">—</span>
                 </td>
               </tr>
@@ -629,7 +638,8 @@ onMounted(() => {
             :rows="5"
             :upload-enabled="Boolean(board?.imageUploadEnabled)"
             :custom-upload="uploadPublicImage"
-            placeholder="请尽量写清操作路径、期望效果或报错现象；支持直接粘贴截图..."
+            :custom-file-upload="uploadPublicFile"
+            placeholder="请尽量写清操作路径、期望效果或报错现象；支持粘贴截图或上传 Word / PDF / MD 等附件..."
           />
         </el-form-item>
       </el-form>

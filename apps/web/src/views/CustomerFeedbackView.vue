@@ -21,6 +21,7 @@ import {
   List,
   Loading,
   MoreFilled,
+  Paperclip,
   Picture,
   Plus,
   Promotion,
@@ -34,20 +35,27 @@ import {
   Upload
 } from '@element-plus/icons-vue'
 import {
+  ATTACHMENT_ACCEPT_ATTR,
   FEEDBACK_PRIORITY_LIST,
   FEEDBACK_STATUS_LIST,
   FEEDBACK_TYPE_LIST,
-  composeTextWithImages,
+  IMAGE_ACCEPT_ATTR,
+  MAX_ATTACHMENT_BYTES,
+  composeRichContent,
+  extractFileExt,
   formatRichTextSummary,
+  getAttachmentKindMeta,
   getFeedbackPriorityMeta,
   getFeedbackStatusMeta,
   getFeedbackTypeMeta,
   getStatusMeta,
-  parseEmbeddedImages,
+  isAllowedAttachmentFile,
+  parseRichContent,
   type CustomerFeedbackBoardDTO,
   type CustomerFeedbackBoardStatsDTO,
   type CustomerFeedbackItemDTO,
   type CustomerReleaseDTO,
+  type EmbeddedAttachment,
   type EmbeddedImage,
   type FeedbackStatus,
   type FeedbackType,
@@ -56,6 +64,7 @@ import {
 } from '@proj-manager/shared'
 import { storageApi, workItemApi } from '@/api'
 import { feedbackApi, type UpdateFeedbackItemPayload } from '@/api/feedback'
+import { openAttachmentPreview } from '@/composables/useAttachmentPreview'
 import { useDragSelect } from '@/composables/useDragSelect'
 import { useAuthStore } from '@/stores/auth'
 import { useFeedbackStore } from '@/stores/feedback'
@@ -231,6 +240,7 @@ const isIndeterminate = computed(
 // On-demand inline quick-add bar (Single Board Mode)
 const quickAddOpen = ref(false)
 const quickAddContentRef = ref<HTMLInputElement | null>(null)
+const quickAddAttachInputRef = ref<HTMLInputElement | null>(null)
 const quickAdd = reactive({
   reporterName: '',
   moduleName: '',
@@ -238,6 +248,9 @@ const quickAdd = reactive({
   priority: 'P1' as WorkItemPriority,
   content: ''
 })
+const quickAddImages = ref<EmbeddedImage[]>([])
+const quickAddAttachments = ref<EmbeddedAttachment[]>([])
+const quickAddUploading = ref(false)
 const quickAdding = ref(false)
 
 function openQuickAdd() {
@@ -858,10 +871,121 @@ async function copyBoardShareUrl(board: CustomerFeedbackBoardDTO) {
 }
 
 // Inline quick add
+async function uploadQuickAddFiles(files: File[]) {
+  if (files.length === 0) return
+  const imageFiles: File[] = []
+  const docFiles: File[] = []
+  const rejectedNames: string[] = []
+  const oversizedNames: string[] = []
+
+  for (const file of files) {
+    if (file.type.startsWith('image/')) {
+      imageFiles.push(file)
+    } else if (!isAllowedAttachmentFile(file.name)) {
+      rejectedNames.push(file.name || '未知文件')
+    } else if (file.size > MAX_ATTACHMENT_BYTES) {
+      oversizedNames.push(file.name)
+    } else {
+      docFiles.push(file)
+    }
+  }
+
+  if (rejectedNames.length > 0) {
+    ElMessage.warning(
+      `不支持的文件类型（${rejectedNames.slice(0, 2).join('、')}），支持截图及 Word/PDF/MD/TXT/Excel/PPT/ZIP`
+    )
+  }
+  if (oversizedNames.length > 0) {
+    ElMessage.warning(`以下附件超过 20MB 上限：${oversizedNames.slice(0, 2).join('、')}`)
+  }
+  if (imageFiles.length === 0 && docFiles.length === 0) return
+
+  quickAddUploading.value = true
+  let imgOk = 0
+  let fileOk = 0
+  try {
+    for (const file of imageFiles) {
+      try {
+        const uploaded = await storageApi.uploadImage(file)
+        const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
+        quickAddImages.value = [...quickAddImages.value, { alt, url: uploaded.url }]
+        imgOk++
+      } catch {
+        // interceptor shows toast
+      }
+    }
+    for (const file of docFiles) {
+      try {
+        const uploaded = await storageApi.uploadFile(file)
+        quickAddAttachments.value = [
+          ...quickAddAttachments.value,
+          {
+            name: uploaded.name || file.name,
+            url: uploaded.url,
+            ext: uploaded.ext || extractFileExt(uploaded.name || file.name),
+            size: uploaded.size || file.size
+          }
+        ]
+        fileOk++
+      } catch {
+        // interceptor shows toast
+      }
+    }
+    if (imgOk > 0 && fileOk > 0) {
+      ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
+    } else if (imgOk > 0) {
+      ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
+    } else if (fileOk > 0) {
+      ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
+    }
+  } finally {
+    quickAddUploading.value = false
+  }
+}
+
+function handleQuickAddPaste(event: ClipboardEvent) {
+  const clipItems = event.clipboardData?.items
+  if (!clipItems) return
+  const files: File[] = []
+  for (const clipItem of Array.from(clipItems)) {
+    if (clipItem.kind === 'file') {
+      const f = clipItem.getAsFile()
+      if (f && (f.type.startsWith('image/') || isAllowedAttachmentFile(f.name))) {
+        files.push(f)
+      }
+    }
+  }
+  if (files.length > 0) {
+    event.preventDefault()
+    void uploadQuickAddFiles(files)
+  }
+}
+
+function handleQuickAddFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (files.length > 0) {
+    void uploadQuickAddFiles(files)
+  }
+}
+
+function removeQuickAddImage(idx: number) {
+  quickAddImages.value = quickAddImages.value.filter((_, i) => i !== idx)
+}
+
+function removeQuickAddAttachment(idx: number) {
+  quickAddAttachments.value = quickAddAttachments.value.filter((_, i) => i !== idx)
+}
+
 async function handleQuickAdd() {
   if (!selectedBoardId.value) return
-  const content = quickAdd.content.trim()
-  if (!content) {
+  const composedContent = composeRichContent(
+    quickAdd.content,
+    quickAddImages.value,
+    quickAddAttachments.value
+  )
+  if (!composedContent) {
     ElMessage.warning('请输入需求或问题描述')
     return
   }
@@ -874,16 +998,23 @@ async function handleQuickAdd() {
       reporterName: quickAdd.reporterName.trim(),
       type: quickAdd.type,
       priority: quickAdd.priority,
-      content,
+      content: composedContent,
       reportedAt: dayjs().format('YYYY-MM-DD')
     })
     quickAdd.content = ''
+    quickAddImages.value = []
+    quickAddAttachments.value = []
     ElMessage.success('已新增客户反馈')
     await Promise.all([loadItems(), loadBoards(), loadBoardFacets(selectedBoardId.value)])
     void nextTick(() => quickAddContentRef.value?.focus())
   } finally {
     quickAdding.value = false
   }
+}
+
+function getInternalNoteAttachmentCount(note: string | null | undefined): number {
+  if (!note) return 0
+  return parseRichContent(note).attachments.length
 }
 
 // Inline single item update
@@ -906,10 +1037,13 @@ type InlineEditableField = 'content' | 'moduleName' | 'reporterName' | 'customer
 const editingCell = ref<{ id: number; field: InlineEditableField } | null>(null)
 const editingValue = ref('')
 const editingImages = ref<EmbeddedImage[]>([])
+const editingAttachments = ref<EmbeddedAttachment[]>([])
 const inlineUploading = ref(false)
+const inlineDragOver = ref(false)
 const suppressInlineBlur = ref(false)
 const inlineEditorRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null)
 const inlineFileInputRef = ref<HTMLInputElement | null>(null)
+const inlineAttachmentInputRef = ref<HTMLInputElement | null>(null)
 
 function isRichInlineField(field: InlineEditableField): boolean {
   return field === 'content' || field === 'customerReply' || field === 'internalNote'
@@ -938,12 +1072,14 @@ async function startInlineEdit(item: CustomerFeedbackItemDTO, field: InlineEdita
   editingCell.value = { id: item.id, field }
   const rawVal = (item[field] ?? '') as string
   if (isRichInlineField(field)) {
-    const parsed = parseEmbeddedImages(rawVal)
+    const parsed = parseRichContent(rawVal)
     editingValue.value = parsed.text
     editingImages.value = [...parsed.images]
+    editingAttachments.value = [...parsed.attachments]
   } else {
     editingValue.value = rawVal
     editingImages.value = []
+    editingAttachments.value = []
   }
 
   await nextTick()
@@ -958,7 +1094,9 @@ function cancelInlineEdit() {
   editingCell.value = null
   editingValue.value = ''
   editingImages.value = []
+  editingAttachments.value = []
   inlineUploading.value = false
+  inlineDragOver.value = false
   suppressInlineBlur.value = false
 }
 
@@ -967,9 +1105,9 @@ function handleInlineBlur(item: CustomerFeedbackItemDTO, field: InlineEditableFi
   void commitInlineEdit(item, field)
 }
 
-function triggerInlineImageUpload() {
+function triggerInlineInput(inputEl: HTMLInputElement | null) {
   suppressInlineBlur.value = true
-  inlineFileInputRef.value?.click()
+  inputEl?.click()
   const restore = () => {
     window.removeEventListener('focus', restore)
     setTimeout(() => {
@@ -983,25 +1121,85 @@ function triggerInlineImageUpload() {
   window.addEventListener('focus', restore)
 }
 
+function triggerInlineImageUpload() {
+  triggerInlineInput(inlineFileInputRef.value)
+}
+
+function triggerInlineAttachmentUpload() {
+  triggerInlineInput(inlineAttachmentInputRef.value)
+}
+
 async function uploadInlineFiles(files: File[]) {
-  const imageFiles = files.filter((f) => f.type.startsWith('image/'))
-  if (imageFiles.length === 0) return
+  if (files.length === 0) return
+
+  const imageFiles: File[] = []
+  const docFiles: File[] = []
+  const rejectedNames: string[] = []
+  const oversizedNames: string[] = []
+
+  for (const file of files) {
+    if (file.type.startsWith('image/')) {
+      imageFiles.push(file)
+    } else if (!isAllowedAttachmentFile(file.name)) {
+      rejectedNames.push(file.name || '未知文件')
+    } else if (file.size > MAX_ATTACHMENT_BYTES) {
+      oversizedNames.push(file.name)
+    } else {
+      docFiles.push(file)
+    }
+  }
+
+  if (rejectedNames.length > 0) {
+    ElMessage.warning(
+      `不支持的文件类型（${rejectedNames.slice(0, 2).join('、')}），支持截图及 Word/PDF/MD/TXT/Excel/PPT/ZIP`
+    )
+  }
+  if (oversizedNames.length > 0) {
+    ElMessage.warning(`以下附件超过 20MB 上限：${oversizedNames.slice(0, 2).join('、')}`)
+  }
+  if (imageFiles.length === 0 && docFiles.length === 0) {
+    suppressInlineBlur.value = false
+    return
+  }
+
   inlineUploading.value = true
   suppressInlineBlur.value = true
-  let okCount = 0
+  let imgOk = 0
+  let fileOk = 0
   try {
     for (const file of imageFiles) {
       try {
         const uploaded = await storageApi.uploadImage(file)
         const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
         editingImages.value = [...editingImages.value, { alt, url: uploaded.url }]
-        okCount++
+        imgOk++
       } catch {
         // axios interceptor shows error toast
       }
     }
-    if (okCount > 0) {
-      ElMessage.success(okCount > 1 ? `已上传 ${okCount} 张截图` : '截图已上传')
+    for (const file of docFiles) {
+      try {
+        const uploaded = await storageApi.uploadFile(file)
+        editingAttachments.value = [
+          ...editingAttachments.value,
+          {
+            name: uploaded.name || file.name,
+            url: uploaded.url,
+            ext: uploaded.ext || extractFileExt(uploaded.name || file.name),
+            size: uploaded.size || file.size
+          }
+        ]
+        fileOk++
+      } catch {
+        // axios interceptor shows error toast
+      }
+    }
+    if (imgOk > 0 && fileOk > 0) {
+      ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
+    } else if (imgOk > 0) {
+      ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
+    } else if (fileOk > 0) {
+      ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
     }
   } finally {
     inlineUploading.value = false
@@ -1017,13 +1215,23 @@ function handleInlinePaste(event: ClipboardEvent) {
   if (!clipItems) return
   const files: File[] = []
   for (const clipItem of Array.from(clipItems)) {
-    if (clipItem.kind === 'file' && clipItem.type.startsWith('image/')) {
+    if (clipItem.kind === 'file') {
       const f = clipItem.getAsFile()
-      if (f) files.push(f)
+      if (f && (f.type.startsWith('image/') || isAllowedAttachmentFile(f.name))) {
+        files.push(f)
+      }
     }
   }
   if (files.length > 0) {
     event.preventDefault()
+    void uploadInlineFiles(files)
+  }
+}
+
+function handleInlineDrop(event: DragEvent) {
+  inlineDragOver.value = false
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (files.length > 0) {
     void uploadInlineFiles(files)
   }
 }
@@ -1043,6 +1251,10 @@ function removeInlineImage(idx: number) {
   editingImages.value = editingImages.value.filter((_, i) => i !== idx)
 }
 
+function removeInlineAttachment(idx: number) {
+  editingAttachments.value = editingAttachments.value.filter((_, i) => i !== idx)
+}
+
 function onInlineSingleLineEnter(
   event: KeyboardEvent,
   item: CustomerFeedbackItemDTO,
@@ -1056,7 +1268,7 @@ function onInlineSingleLineEnter(
 async function commitInlineEdit(item: CustomerFeedbackItemDTO, field: InlineEditableField) {
   if (!isEditingCell(item.id, field)) return
   const nextVal = isRichInlineField(field)
-    ? composeTextWithImages(editingValue.value, editingImages.value)
+    ? composeRichContent(editingValue.value, editingImages.value, editingAttachments.value)
     : editingValue.value.trim()
   const prevVal = ((item[field] ?? '') as string).trim()
   cancelInlineEdit()
@@ -2187,53 +2399,116 @@ async function handleImportedOrPasted() {
           </div>
 
           <!-- On-Demand Inline Quick Add Bar (Single Board Mode) -->
-          <div v-if="currentBoard && canSubmit && quickAddOpen" class="quick-add-bar">
-            <input
-              v-model="quickAdd.reporterName"
-              list="qa-reporters"
-              class="qa-input w-24"
-              placeholder="提出人"
-              @keydown.esc="closeQuickAdd"
-            />
-            <datalist id="qa-reporters">
-              <option v-for="r in boardFacets.reporters" :key="r" :value="r" />
-            </datalist>
-            <input
-              v-model="quickAdd.moduleName"
-              list="qa-modules"
-              class="qa-input w-28"
-              placeholder="模块(可选)"
-              @keydown.esc="closeQuickAdd"
-            />
-            <datalist id="qa-modules">
-              <option v-for="m in boardFacets.modules" :key="m" :value="m" />
-            </datalist>
-            <select v-model="quickAdd.type" class="qa-select w-18">
-              <option v-for="t in FEEDBACK_TYPE_LIST" :key="t.value" :value="t.value">{{ t.label }}</option>
-            </select>
-            <select v-model="quickAdd.priority" class="qa-select w-18">
-              <option v-for="p in FEEDBACK_PRIORITY_LIST" :key="p.value" :value="p.value">{{ p.shortLabel }}</option>
-            </select>
-            <input
-              ref="quickAddContentRef"
-              v-model="quickAdd.content"
-              class="qa-input flex-1 min-w-[180px]"
-              placeholder="输入客户需求或问题描述，Enter 保存、Esc 收起..."
-              :disabled="quickAdding"
-              @keydown.enter.prevent="handleQuickAdd"
-              @keydown.esc="closeQuickAdd"
-            />
-            <el-button
-              size="small"
-              type="primary"
-              :loading="quickAdding"
-              @click="handleQuickAdd"
-            >
-              保存
-            </el-button>
-            <button type="button" class="qa-close-btn" title="收起 (Esc)" @click="closeQuickAdd">
-              <el-icon :size="13"><Close /></el-icon>
-            </button>
+          <div v-if="currentBoard && canSubmit && quickAddOpen" class="quick-add-wrap">
+            <div class="quick-add-bar">
+              <input
+                v-model="quickAdd.reporterName"
+                list="qa-reporters"
+                class="qa-input w-24"
+                placeholder="提出人"
+                @keydown.esc="closeQuickAdd"
+              />
+              <datalist id="qa-reporters">
+                <option v-for="r in boardFacets.reporters" :key="r" :value="r" />
+              </datalist>
+              <input
+                v-model="quickAdd.moduleName"
+                list="qa-modules"
+                class="qa-input w-28"
+                placeholder="模块(可选)"
+                @keydown.esc="closeQuickAdd"
+              />
+              <datalist id="qa-modules">
+                <option v-for="m in boardFacets.modules" :key="m" :value="m" />
+              </datalist>
+              <select v-model="quickAdd.type" class="qa-select w-18">
+                <option v-for="t in FEEDBACK_TYPE_LIST" :key="t.value" :value="t.value">{{ t.label }}</option>
+              </select>
+              <select v-model="quickAdd.priority" class="qa-select w-18">
+                <option v-for="p in FEEDBACK_PRIORITY_LIST" :key="p.value" :value="p.value">{{ p.shortLabel }}</option>
+              </select>
+              <input
+                ref="quickAddContentRef"
+                v-model="quickAdd.content"
+                class="qa-input flex-1 min-w-[180px]"
+                placeholder="输入客户需求或问题描述（可粘贴截图 / 点击右侧挂附件），Enter 保存..."
+                :disabled="quickAdding"
+                @paste="handleQuickAddPaste"
+                @keydown.enter.prevent="handleQuickAdd"
+                @keydown.esc="closeQuickAdd"
+              />
+              <button
+                type="button"
+                class="qa-attach-btn"
+                :disabled="quickAddUploading || quickAdding"
+                title="上传截图或 Word / PDF / MD 等文档附件"
+                @click="quickAddAttachInputRef?.click()"
+              >
+                <el-icon v-if="quickAddUploading" :size="13" class="is-loading"><Loading /></el-icon>
+                <el-icon v-else :size="13"><Paperclip /></el-icon>
+                <span>附件</span>
+              </button>
+              <input
+                ref="quickAddAttachInputRef"
+                type="file"
+                :accept="`${IMAGE_ACCEPT_ATTR},${ATTACHMENT_ACCEPT_ATTR}`"
+                multiple
+                class="hidden"
+                @change="handleQuickAddFileChange"
+              />
+              <el-button
+                size="small"
+                type="primary"
+                :loading="quickAdding"
+                :disabled="quickAddUploading"
+                @click="handleQuickAdd"
+              >
+                保存
+              </el-button>
+              <button type="button" class="qa-close-btn" title="收起 (Esc)" @click="closeQuickAdd">
+                <el-icon :size="13"><Close /></el-icon>
+              </button>
+            </div>
+            <div v-if="quickAddImages.length > 0 || quickAddAttachments.length > 0" class="qa-media-strip">
+              <div v-for="(img, idx) in quickAddImages" :key="`${img.url}-${idx}`" class="inline-thumb">
+                <img :src="img.url" :alt="img.alt" class="inline-thumb-img" />
+                <button
+                  type="button"
+                  class="inline-thumb-del"
+                  title="移除截图"
+                  @click="removeQuickAddImage(idx)"
+                >
+                  <el-icon :size="9"><Close /></el-icon>
+                </button>
+              </div>
+              <span
+                v-for="(att, idx) in quickAddAttachments"
+                :key="`${att.url}-${idx}`"
+                class="inline-file-chip"
+                :title="`点击预览：${att.name}`"
+                @click="openAttachmentPreview(att)"
+              >
+                <span
+                  class="inline-file-badge font-mono-code"
+                  :style="{
+                    color: getAttachmentKindMeta(att.ext).color,
+                    backgroundColor: getAttachmentKindMeta(att.ext).bgColor,
+                    borderColor: getAttachmentKindMeta(att.ext).borderColor
+                  }"
+                >
+                  {{ getAttachmentKindMeta(att.ext).badge }}
+                </span>
+                <span class="inline-file-name">{{ att.name }}</span>
+                <button
+                  type="button"
+                  class="inline-file-del"
+                  title="移除附件"
+                  @click.stop="removeQuickAddAttachment(idx)"
+                >
+                  <el-icon :size="9"><Close /></el-icon>
+                </button>
+              </span>
+            </div>
           </div>
 
           <!-- Clean Scannable Table Card (Inline-Editable + Dedicated Customer Line Column) -->
@@ -2241,7 +2516,15 @@ async function handleImportedOrPasted() {
             <input
               ref="inlineFileInputRef"
               type="file"
-              accept="image/*"
+              :accept="IMAGE_ACCEPT_ATTR"
+              multiple
+              class="hidden"
+              @change="handleInlineFileChange"
+            />
+            <input
+              ref="inlineAttachmentInputRef"
+              type="file"
+              :accept="ATTACHMENT_ACCEPT_ATTR"
               multiple
               class="hidden"
               @change="handleInlineFileChange"
@@ -2505,19 +2788,55 @@ async function handleImportedOrPasted() {
 
                     <!-- 3. Core Wide Content (Click to Edit Inline) + Calm Metadata Subline -->
                     <td class="fb-cell cell-main">
-                      <div v-if="isEditingCell(item.id, 'content')" class="inline-rich-editor">
+                      <div
+                        v-if="isEditingCell(item.id, 'content')"
+                        class="inline-rich-editor"
+                        :class="{ 'is-drag-over': inlineDragOver }"
+                        @dragover.prevent="inlineDragOver = true"
+                        @dragleave.self="inlineDragOver = false"
+                        @drop.prevent="handleInlineDrop"
+                      >
                         <textarea
                           ref="inlineEditorRef"
                           v-model="editingValue"
                           rows="3"
                           class="inline-textarea"
-                          placeholder="输入客户需求或问题描述，支持 ⌘/Ctrl+V 粘贴截图..."
+                          placeholder="输入客户需求或问题描述，支持粘贴截图或拖入 Word / PDF / MD 附件..."
                           @blur="handleInlineBlur(item, 'content')"
                           @paste="handleInlinePaste"
                           @keydown.meta.enter.prevent="commitInlineEdit(item, 'content')"
                           @keydown.ctrl.enter.prevent="commitInlineEdit(item, 'content')"
                           @keydown.esc.prevent="cancelInlineEdit"
                         />
+                        <div v-if="editingAttachments.length > 0" class="inline-files-bar" @mousedown.prevent>
+                          <span
+                            v-for="(att, idx) in editingAttachments"
+                            :key="`${att.url}-${idx}`"
+                            class="inline-file-chip"
+                            :title="`点击预览：${att.name}`"
+                            @click="openAttachmentPreview(att)"
+                          >
+                            <span
+                              class="inline-file-badge font-mono-code"
+                              :style="{
+                                color: getAttachmentKindMeta(att.ext).color,
+                                backgroundColor: getAttachmentKindMeta(att.ext).bgColor,
+                                borderColor: getAttachmentKindMeta(att.ext).borderColor
+                              }"
+                            >
+                              {{ getAttachmentKindMeta(att.ext).badge }}
+                            </span>
+                            <span class="inline-file-name">{{ att.name }}</span>
+                            <button
+                              type="button"
+                              class="inline-file-del"
+                              title="移除附件"
+                              @click.stop="removeInlineAttachment(idx)"
+                            >
+                              <el-icon :size="9"><Close /></el-icon>
+                            </button>
+                          </span>
+                        </div>
                         <div class="inline-rich-bar" @mousedown.prevent>
                           <div class="inline-thumbs">
                             <div
@@ -2546,6 +2865,16 @@ async function handleImportedOrPasted() {
                               <el-icon v-if="inlineUploading" :size="11" class="is-loading"><Loading /></el-icon>
                               <el-icon v-else :size="11"><Picture /></el-icon>
                               <span>{{ inlineUploading ? '上传中' : '截图' }}</span>
+                            </button>
+                            <button
+                              type="button"
+                              class="inline-upload-btn"
+                              :disabled="inlineUploading"
+                              title="上传 Word / PDF / MD 等附件"
+                              @click="triggerInlineAttachmentUpload"
+                            >
+                              <el-icon :size="11"><Paperclip /></el-icon>
+                              <span>附件</span>
                             </button>
                             <button type="button" class="inline-cancel-btn" @click="cancelInlineEdit">取消</button>
                             <button
@@ -2733,20 +3062,56 @@ async function handleImportedOrPasted() {
                     <!-- 6. Inline-Editable Customer Reply & Internal Note -->
                     <td class="fb-cell cell-reply">
                       <!-- Customer Reply -->
-                      <div v-if="isEditingCell(item.id, 'customerReply')" class="inline-rich-editor">
+                      <div
+                        v-if="isEditingCell(item.id, 'customerReply')"
+                        class="inline-rich-editor"
+                        :class="{ 'is-drag-over': inlineDragOver }"
+                        @dragover.prevent="inlineDragOver = true"
+                        @dragleave.self="inlineDragOver = false"
+                        @drop.prevent="handleInlineDrop"
+                      >
                         <div class="inline-field-tag">对外答复（客户可见）</div>
                         <textarea
                           ref="inlineEditorRef"
                           v-model="editingValue"
                           rows="2"
                           class="inline-textarea is-sm"
-                          placeholder="输入给客户的答复，支持粘贴截图..."
+                          placeholder="输入给客户的答复，支持粘贴截图或拖入附件..."
                           @blur="handleInlineBlur(item, 'customerReply')"
                           @paste="handleInlinePaste"
                           @keydown.meta.enter.prevent="commitInlineEdit(item, 'customerReply')"
                           @keydown.ctrl.enter.prevent="commitInlineEdit(item, 'customerReply')"
                           @keydown.esc.prevent="cancelInlineEdit"
                         />
+                        <div v-if="editingAttachments.length > 0" class="inline-files-bar" @mousedown.prevent>
+                          <span
+                            v-for="(att, idx) in editingAttachments"
+                            :key="`${att.url}-${idx}`"
+                            class="inline-file-chip"
+                            :title="`点击预览：${att.name}`"
+                            @click="openAttachmentPreview(att)"
+                          >
+                            <span
+                              class="inline-file-badge font-mono-code"
+                              :style="{
+                                color: getAttachmentKindMeta(att.ext).color,
+                                backgroundColor: getAttachmentKindMeta(att.ext).bgColor,
+                                borderColor: getAttachmentKindMeta(att.ext).borderColor
+                              }"
+                            >
+                              {{ getAttachmentKindMeta(att.ext).badge }}
+                            </span>
+                            <span class="inline-file-name">{{ att.name }}</span>
+                            <button
+                              type="button"
+                              class="inline-file-del"
+                              title="移除附件"
+                              @click.stop="removeInlineAttachment(idx)"
+                            >
+                              <el-icon :size="9"><Close /></el-icon>
+                            </button>
+                          </span>
+                        </div>
                         <div class="inline-rich-bar" @mousedown.prevent>
                           <div class="inline-thumbs">
                             <div
@@ -2770,10 +3135,20 @@ async function handleImportedOrPasted() {
                               type="button"
                               class="inline-upload-btn"
                               :disabled="inlineUploading"
+                              title="上传截图"
                               @click="triggerInlineImageUpload"
                             >
                               <el-icon v-if="inlineUploading" :size="11" class="is-loading"><Loading /></el-icon>
                               <el-icon v-else :size="11"><Picture /></el-icon>
+                            </button>
+                            <button
+                              type="button"
+                              class="inline-upload-btn"
+                              :disabled="inlineUploading"
+                              title="上传文档附件"
+                              @click="triggerInlineAttachmentUpload"
+                            >
+                              <el-icon :size="11"><Paperclip /></el-icon>
                             </button>
                             <button type="button" class="inline-cancel-btn" @click="cancelInlineEdit">取消</button>
                             <button
@@ -2800,26 +3175,63 @@ async function handleImportedOrPasted() {
                           compact
                           :max-lines="2"
                           :max-thumbs="2"
+                          :max-files="2"
                         />
                         <span v-else-if="canReview" class="reply-placeholder">点击填写答复...</span>
                         <span v-else class="rd-dash-static">—</span>
                       </div>
 
                       <!-- Internal Note -->
-                      <div v-if="isEditingCell(item.id, 'internalNote')" class="inline-rich-editor mt-1.5">
+                      <div
+                        v-if="isEditingCell(item.id, 'internalNote')"
+                        class="inline-rich-editor mt-1.5"
+                        :class="{ 'is-drag-over': inlineDragOver }"
+                        @dragover.prevent="inlineDragOver = true"
+                        @dragleave.self="inlineDragOver = false"
+                        @drop.prevent="handleInlineDrop"
+                      >
                         <div class="inline-field-tag is-note">内部备注（仅团队可见）</div>
                         <textarea
                           ref="inlineEditorRef"
                           v-model="editingValue"
                           rows="2"
                           class="inline-textarea is-sm"
-                          placeholder="输入内部评估/研发备注..."
+                          placeholder="输入内部评估/研发备注，支持粘贴截图或拖入文档附件..."
                           @blur="handleInlineBlur(item, 'internalNote')"
                           @paste="handleInlinePaste"
                           @keydown.meta.enter.prevent="commitInlineEdit(item, 'internalNote')"
                           @keydown.ctrl.enter.prevent="commitInlineEdit(item, 'internalNote')"
                           @keydown.esc.prevent="cancelInlineEdit"
                         />
+                        <div v-if="editingAttachments.length > 0" class="inline-files-bar" @mousedown.prevent>
+                          <span
+                            v-for="(att, idx) in editingAttachments"
+                            :key="`${att.url}-${idx}`"
+                            class="inline-file-chip"
+                            :title="`点击预览：${att.name}`"
+                            @click="openAttachmentPreview(att)"
+                          >
+                            <span
+                              class="inline-file-badge font-mono-code"
+                              :style="{
+                                color: getAttachmentKindMeta(att.ext).color,
+                                backgroundColor: getAttachmentKindMeta(att.ext).bgColor,
+                                borderColor: getAttachmentKindMeta(att.ext).borderColor
+                              }"
+                            >
+                              {{ getAttachmentKindMeta(att.ext).badge }}
+                            </span>
+                            <span class="inline-file-name">{{ att.name }}</span>
+                            <button
+                              type="button"
+                              class="inline-file-del"
+                              title="移除附件"
+                              @click.stop="removeInlineAttachment(idx)"
+                            >
+                              <el-icon :size="9"><Close /></el-icon>
+                            </button>
+                          </span>
+                        </div>
                         <div class="inline-rich-bar" @mousedown.prevent>
                           <div class="inline-thumbs">
                             <div
@@ -2843,10 +3255,20 @@ async function handleImportedOrPasted() {
                               type="button"
                               class="inline-upload-btn"
                               :disabled="inlineUploading"
+                              title="上传截图"
                               @click="triggerInlineImageUpload"
                             >
                               <el-icon v-if="inlineUploading" :size="11" class="is-loading"><Loading /></el-icon>
                               <el-icon v-else :size="11"><Picture /></el-icon>
+                            </button>
+                            <button
+                              type="button"
+                              class="inline-upload-btn"
+                              :disabled="inlineUploading"
+                              title="上传文档附件"
+                              @click="triggerInlineAttachmentUpload"
+                            >
+                              <el-icon :size="11"><Paperclip /></el-icon>
                             </button>
                             <button type="button" class="inline-cancel-btn" @click="cancelInlineEdit">取消</button>
                             <button
@@ -2868,7 +3290,14 @@ async function handleImportedOrPasted() {
                           :title="`${formatRichTextSummary(item.internalNote, 240)}${canSubmit ? '\n（点击直接编辑）' : ''}`"
                           @click="canSubmit ? startInlineEdit(item, 'internalNote') : openFeedbackDrawer(item)"
                         >
-                          内部备注
+                          <span>内部备注</span>
+                          <span
+                            v-if="getInternalNoteAttachmentCount(item.internalNote) > 0"
+                            class="note-attach-badge"
+                          >
+                            <el-icon :size="10"><Paperclip /></el-icon>
+                            {{ getInternalNoteAttachmentCount(item.internalNote) }}
+                          </span>
                         </button>
                         <button
                           v-else-if="canSubmit"
@@ -5122,5 +5551,120 @@ async function handleImportedOrPasted() {
   padding-left: 12px;
   font-size: 11px;
   color: #94a3b8;
+}
+
+.quick-add-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qa-attach-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.qa-attach-btn:hover:not(:disabled) {
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+  background: var(--brand-soft);
+}
+
+.qa-media-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 4px 2px;
+}
+
+.inline-rich-editor.is-drag-over {
+  box-shadow: 0 0 0 2px var(--brand-primary);
+  border-radius: 6px;
+}
+
+.inline-files-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.inline-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 170px;
+  height: 22px;
+  padding: 0 3px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  font-size: 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.inline-file-chip:hover {
+  border-color: var(--brand-primary);
+}
+
+.inline-file-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 15px;
+  min-width: 18px;
+  padding: 0 3px;
+  border-radius: 3px;
+  border: 1px solid;
+  font-size: 9px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.inline-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inline-file-del {
+  width: 15px;
+  height: 15px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.inline-file-del:hover {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.note-attach-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  color: #4338ca;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
 }
 </style>

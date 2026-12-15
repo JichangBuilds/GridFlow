@@ -9,6 +9,7 @@ import {
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
+  parseRichContent,
   WORK_ITEM_STATUS_LIST,
   type WorkItemDTO,
   type WorkItemStatus,
@@ -236,8 +237,18 @@ function canEdit(item: WorkItemDTO): boolean {
   return canEditWorkItem(item, auth.user)
 }
 
-function hasImage(desc: string): boolean {
-  return /!\[[^\]]*\]\([^)]+\)/.test(desc)
+function hasImage(item: WorkItemDTO): boolean {
+  return (
+    parseRichContent(item.description).images.length > 0 ||
+    parseRichContent(item.remark).images.length > 0
+  )
+}
+
+function getAttachmentCount(item: WorkItemDTO): number {
+  return (
+    parseRichContent(item.description).attachments.length +
+    parseRichContent(item.remark).attachments.length
+  )
 }
 
 function cleanSummary(desc: string): string {
@@ -416,7 +427,10 @@ function goToViewAll() {
 
             <div class="wb-task-desc-row">
               <span class="wb-task-desc" :title="cleanSummary(item.description)">{{ cleanSummary(item.description) }}</span>
-              <span v-if="hasImage(item.description)" class="wb-img-tag">含截图</span>
+              <span v-if="hasImage(item)" class="wb-img-tag">含截图</span>
+              <span v-if="getAttachmentCount(item) > 0" class="wb-img-tag">
+                附件 {{ getAttachmentCount(item) }}
+              </span>
             </div>
           </div>
 

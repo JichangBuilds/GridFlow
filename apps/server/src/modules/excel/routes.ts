@@ -92,7 +92,11 @@ export async function excelRoutes(app: FastifyInstance, prisma = defaultPrisma) 
       orderBy: [{ project: { sortOrder: 'asc' } }, { moduleName: 'asc' }, { sortOrder: 'asc' }]
     })
 
-    const buffer = await buildExcelExportBuffer(items, sheetTitle)
+    const reqHost = String(request.headers['x-forwarded-host'] || request.headers.host || '').split(',')[0].trim()
+    const reqProto = String(request.headers['x-forwarded-proto'] || request.protocol || 'https').split(',')[0].trim()
+    const publicOrigin = reqHost ? `${reqProto}://${reqHost}` : ''
+
+    const buffer = await buildExcelExportBuffer(items, sheetTitle, publicOrigin)
     const fileName = encodeURIComponent(`${sheetTitle}-${dayjs().format('YYYYMMDD')}.xlsx`)
 
     return reply

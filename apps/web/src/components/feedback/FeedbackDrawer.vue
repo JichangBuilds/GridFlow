@@ -8,6 +8,7 @@ import {
   FEEDBACK_SOURCE_LABELS,
   FEEDBACK_STATUS_LIST,
   FEEDBACK_TYPE_LIST,
+  formatRichTextSummary,
   getFeedbackPriorityMeta,
   getFeedbackStatusMeta,
   getFeedbackTypeMeta,
@@ -579,7 +580,7 @@ function formatTime(iso: string) {
                 </span>
                 <span v-if="wi.ownerName" class="text-[11px] text-slate-500">@{{ wi.ownerName }}</span>
               </div>
-              <div class="text-xs text-slate-600 truncate mt-1">{{ wi.description }}</div>
+              <div class="text-xs text-slate-600 truncate mt-1">{{ formatRichTextSummary(wi.description, 140) }}</div>
             </div>
             <el-button
               v-if="canConvert"
@@ -605,7 +606,7 @@ function formatTime(iso: string) {
           :model-value="canEditDraftFields ? editContent : item.content"
           :readonly="!canEditDraftFields"
           :rows="4"
-          placeholder="请输入客户原始需求或问题描述，支持粘贴截图..."
+          placeholder="请输入客户原始需求或问题描述，支持粘贴截图或上传 Word / PDF / MD 等附件..."
           @update:model-value="(v) => (editContent = v)"
         />
       </div>
@@ -620,7 +621,7 @@ function formatTime(iso: string) {
           :model-value="canReview ? editCustomerReply : item.customerReply || ''"
           :readonly="!canReview"
           :rows="3"
-          placeholder="写给客户的回复、已有功能指引、不处理原因或上线说明..."
+          placeholder="写给客户的回复、已有功能指引或上线说明，支持附带截图与文档附件..."
           empty-text="暂无对外答复"
           @update:model-value="(v) => (editCustomerReply = v)"
         />
@@ -636,7 +637,7 @@ function formatTime(iso: string) {
           :model-value="canSubmit ? editInternalNote : item.internalNote || ''"
           :readonly="!canSubmit"
           :rows="3"
-          placeholder="记录技术评估、工作量判断、合同范围、架构方案等（客户完全不可见）..."
+          placeholder="记录技术评估、工作量判断、方案文档等，支持粘贴截图或拖拽 Word / PDF / MD 附件（客户不可见）..."
           empty-text="暂无内部备注"
           @update:model-value="(v) => (editInternalNote = v)"
         />

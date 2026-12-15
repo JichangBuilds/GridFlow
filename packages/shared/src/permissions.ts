@@ -988,6 +988,8 @@ export const IMAGE_UPLOAD_PERMISSIONS: readonly PermissionCode[] = [
   'help:doc:manage'
 ]
 
+export const ATTACHMENT_UPLOAD_PERMISSIONS: readonly PermissionCode[] = IMAGE_UPLOAD_PERMISSIONS
+
 export const HELP_READ_PERMISSIONS: readonly PermissionCode[] = [
   'help:doc:view',
   'help:release:view',

@@ -4,16 +4,26 @@ import type { StorageObsConfig } from '@prisma/client'
 import dayjs from 'dayjs'
 import { z } from 'zod'
 import {
+  ATTACHMENT_UPLOAD_PERMISSIONS,
+  extractFileExt,
   IMAGE_UPLOAD_PERMISSIONS,
+  isAllowedAttachmentExt,
   type HuaweiObsAccessMode,
   type HuaweiObsAcl,
   type HuaweiObsConfigDTO,
   type StorageObsConfigItemDTO,
+  type UploadedFileDTO,
   type UploadedImageDTO
 } from '@proj-manager/shared'
 import { env } from '../../config/env.js'
 import { decryptAssetSecret, encryptAssetSecret, maskAssetSecret } from '../../lib/crypto.js'
 import { prisma } from '../../lib/prisma.js'
+import {
+  buildContentDisposition,
+  canInlinePreviewExt,
+  resolveSafeProxyMime,
+  validateAndDetectAttachment
+} from './attachment-validator.js'
 import {
   buildObsPresignedPutUrl,
   buildObsPublicUrl,
@@ -106,6 +116,23 @@ function signProxyKey(objectKey: string, configId?: number): string {
 
 function verifyProxySignature(objectKey: string, sig: string, configId?: number): boolean {
   const expected = signProxyKey(objectKey, configId)
+  if (sig.length !== expected.length) return false
+  return crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expected, 'utf8'))
+}
+
+function signFileProxyKey(objectKey: string, filename: string, configId?: number): string {
+  const payload =
+    configId !== undefined ? `file:${configId}:${objectKey}:${filename}` : `file:${objectKey}:${filename}`
+  return crypto.createHmac('sha256', getProxySigningKey()).update(payload, 'utf8').digest('hex').slice(0, 24)
+}
+
+function verifyFileProxySignature(
+  objectKey: string,
+  filename: string,
+  sig: string,
+  configId?: number
+): boolean {
+  const expected = signFileProxyKey(objectKey, filename, configId)
   if (sig.length !== expected.length) return false
   return crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expected, 'utf8'))
 }
@@ -352,6 +379,49 @@ export async function uploadImageBufferToPrimaryObs(
     name: filename || `screenshot.${detected.ext}`,
     size: buffer.length,
     contentType: detected.mime
+  }
+}
+
+export async function uploadAttachmentBufferToPrimaryObs(
+  buffer: Buffer,
+  filename: string,
+  subDir = 'attachments'
+): Promise<UploadedFileDTO> {
+  const primary = await getPrimaryObsRecord()
+  if (!primary || !primary.enabled || !isRecordComplete(primary)) {
+    throw new HuaweiObsError(
+      422,
+      '尚未设置并启用对象存储主配置，请联系管理员前往「系统管理 → 对象存储」配置后再上传附件',
+      'OBS_NOT_CONFIGURED'
+    )
+  }
+
+  const validated = validateAndDetectAttachment(buffer, filename)
+  const runtimeCfg = resolveRuntimeConfig(primary)
+  const basePrefix = normalizeObsPrefix(runtimeCfg.pathPrefix) || DEFAULT_PATH_PREFIX
+  const cleanSubDir = subDir.replace(/^\/+|\/+$/g, '')
+  const prefix = cleanSubDir ? `${basePrefix}/${cleanSubDir}` : `${basePrefix}/attachments`
+  const now = dayjs()
+  const key = `${prefix}/${now.format('YYYYMM')}/${now.format('YYYYMMDD-HHmmss')}-${crypto.randomBytes(4).toString('hex')}.${validated.ext}`
+
+  await putObsObject(runtimeCfg, {
+    key,
+    body: buffer,
+    contentType: validated.mime,
+    timeoutMs: 60_000
+  })
+
+  // 统一走签名代理读取/下载：免除 OBS CORS 配置门槛（docx/md 在线预览同源拉取），并在下载时精准还原原始中文文件名
+  const sig = signFileProxyKey(key, validated.safeName, primary.id)
+  const url = `/api/storage/obs/file?cid=${primary.id}&key=${encodeURIComponent(key)}&name=${encodeURIComponent(validated.safeName)}&sig=${sig}`
+
+  return {
+    url,
+    key,
+    name: validated.safeName,
+    ext: validated.ext,
+    size: buffer.length,
+    contentType: validated.mime
   }
 }
 
@@ -881,6 +951,113 @@ export async function storageRoutes(app: FastifyInstance) {
     } catch (err) {
       if (err instanceof HuaweiObsError) {
         return reply.code(err.statusCode).send({ code: err.code, message: err.message })
+      }
+      throw err
+    }
+  })
+
+  // 上传文档附件到当前主配置 OBS（需具备任一内容编辑权限）
+  app.post(
+    '/api/storage/upload-file',
+    { preHandler: [app.requireAnyPermission(ATTACHMENT_UPLOAD_PERMISSIONS, '内容编辑与附件上传')] },
+    async (request, reply) => {
+      const file = await request.file()
+      if (!file) {
+        return reply.code(400).send({ message: '请选择要上传的附件文件' })
+      }
+      let buffer: Buffer
+      try {
+        buffer = await file.toBuffer()
+      } catch (err) {
+        if ((err as { code?: string })?.code === 'FST_REQ_FILE_TOO_LARGE') {
+          return reply.code(413).send({ code: 'FILE_TOO_LARGE', message: '单个附件大小不能超过 20MB' })
+        }
+        throw err
+      }
+      try {
+        const result = await uploadAttachmentBufferToPrimaryObs(buffer, file.filename || '')
+        return reply.code(201).send(result)
+      } catch (err) {
+        if (err instanceof HuaweiObsError) {
+          return reply.code(err.statusCode).send({ code: err.code, message: err.message })
+        }
+        throw err
+      }
+    }
+  )
+
+  // 签名代理读取/下载文档附件（支持在线预览与还原原中文文件名下载）
+  app.get('/api/storage/obs/file', async (request, reply) => {
+    const parsed = z
+      .object({
+        cid: z.coerce.number().int().positive().optional(),
+        key: z.string().min(1).max(512),
+        name: z.string().min(1).max(200),
+        sig: z.string().min(16).max(64),
+        download: z.enum(['0', '1']).optional()
+      })
+      .safeParse(request.query)
+
+    if (!parsed.success) {
+      return reply.code(400).send({ message: '附件参数无效' })
+    }
+
+    const { cid, key, name, sig, download } = parsed.data
+    const keyExt = extractFileExt(key)
+    if (key.includes('..') || !isAllowedAttachmentExt(keyExt)) {
+      return reply.code(400).send({ message: '非法的附件路径或格式' })
+    }
+    if (!verifyFileProxySignature(key, name, sig, cid)) {
+      return reply.code(403).send({ message: '附件访问签名无效' })
+    }
+
+    await ensureMigratedObsConfigs()
+
+    let targetRecord: StorageObsConfig | null = null
+    if (cid !== undefined) {
+      targetRecord = await prisma.storageObsConfig.findUnique({ where: { id: cid } })
+    } else {
+      targetRecord = await getPrimaryObsRecord()
+    }
+
+    if (!targetRecord || !isRecordComplete(targetRecord)) {
+      return reply.code(404).send({ message: '对应的 OBS 存储配置不存在或未配置密钥' })
+    }
+
+    const inline = download !== '1' && canInlinePreviewExt(keyExt)
+    const contentType = resolveSafeProxyMime(keyExt)
+    const disposition = buildContentDisposition(name, inline)
+
+    const sendFile = (obj: { buffer: Buffer; etag: string | null }) => {
+      reply.header('Content-Type', contentType)
+      reply.header('Content-Disposition', disposition)
+      reply.header('X-Content-Type-Options', 'nosniff')
+      reply.header('Cache-Control', 'public, max-age=86400, immutable')
+      if (obj.etag) reply.header('ETag', obj.etag)
+      return reply.send(obj.buffer)
+    }
+
+    try {
+      const obj = await getObsObject(resolveRuntimeConfig(targetRecord), key, { timeoutMs: 60_000 })
+      return sendFile(obj)
+    } catch (err) {
+      if (cid === undefined && err instanceof HuaweiObsError && err.statusCode === 404) {
+        const others = await prisma.storageObsConfig.findMany({
+          where: { id: { not: targetRecord.id } },
+          orderBy: { id: 'asc' }
+        })
+        for (const candidate of others) {
+          if (!isRecordComplete(candidate)) continue
+          try {
+            const fallbackObj = await getObsObject(resolveRuntimeConfig(candidate), key, { timeoutMs: 60_000 })
+            return sendFile(fallbackObj)
+          } catch {
+            // continue trying next candidate
+          }
+        }
+      }
+      if (err instanceof HuaweiObsError) {
+        return reply.code(err.statusCode).send({ message: err.message })
       }
       throw err
     }

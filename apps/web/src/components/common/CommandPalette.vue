@@ -29,6 +29,7 @@ import {
   User
 } from '@element-plus/icons-vue'
 import {
+  formatRichTextSummary,
   getSprintStatusMeta,
   getStatusMeta,
   WORK_ITEM_READ_PERMISSIONS,
@@ -252,7 +253,7 @@ const workItemEntries = computed<CommandEntry[]>(() =>
     return {
       id: `item-${item.id}`,
       group: '匹配的需求记录',
-      label: item.description.replace(/!\[[^\]]*\]\([^)]+\)/g, '[截图]').trim() || '[图片需求]',
+      label: formatRichTextSummary(item.description, 100) || '[媒体需求]',
       sub: `${item.code} · ${item.project?.name || ''}${item.moduleName ? ` / ${item.moduleName}` : ''}${item.sprint?.name ? ` · ${item.sprint.name}` : ' · 未排期'}`,
       badge: st.label,
       badgeStyle: { color: st.color, backgroundColor: st.bgColor, borderColor: st.borderColor },

@@ -24,6 +24,7 @@ import type {
   SprintStatus,
   StorageObsConfigItemDTO,
   StorageObsConfigUpsertPayload,
+  UploadedFileDTO,
   UploadedImageDTO,
   UserDTO,
   UserEffectivePermissionsDTO,
@@ -993,6 +994,15 @@ export const storageApi = {
     const { data } = await apiClient.post<UploadedImageDTO>('/storage/upload-image', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 30000
+    })
+    return data
+  },
+  async uploadFile(file: File) {
+    const form = new FormData()
+    form.append('file', file)
+    const { data } = await apiClient.post<UploadedFileDTO>('/storage/upload-file', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000
     })
     return data
   }

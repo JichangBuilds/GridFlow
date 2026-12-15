@@ -51,6 +51,7 @@ const CATALOG: Record<string, OperationMeta> = {
   'POST /api/work-items/batch-delete': { module: '需求', action: '批量删除需求' },
   'POST /api/work-items/reorder': { module: '需求', action: '调整需求排序' },
   'POST /api/storage/upload-image': { module: '需求', action: '上传图片' },
+  'POST /api/storage/upload-file': { module: '需求', action: '上传附件' },
 
   // 迭代 / 项目
   'POST /api/sprints': { module: '迭代', action: '新增迭代' },

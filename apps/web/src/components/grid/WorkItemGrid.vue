@@ -9,20 +9,28 @@ import {
   Document,
   DocumentCopy,
   Loading,
+  Paperclip,
   Picture,
   Plus
 } from '@element-plus/icons-vue'
 import {
+  ATTACHMENT_ACCEPT_ATTR,
   canDeleteWorkItem,
   canEditWorkItem,
-  composeTextWithImages,
+  composeRichContent,
+  extractFileExt,
+  getAttachmentKindMeta,
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
-  parseEmbeddedImages,
+  IMAGE_ACCEPT_ATTR,
+  isAllowedAttachmentFile,
+  MAX_ATTACHMENT_BYTES,
+  parseRichContent,
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
+  type EmbeddedAttachment,
   type EmbeddedImage,
   type WorkItemDTO,
   type WorkItemPriority,
@@ -30,6 +38,7 @@ import {
   type WorkItemType
 } from '@proj-manager/shared'
 import { storageApi, workItemApi, type CreateWorkItemPayload } from '@/api'
+import { openAttachmentPreview } from '@/composables/useAttachmentPreview'
 import { useDragSelect } from '@/composables/useDragSelect'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -575,14 +584,17 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleGlobalKeydown)
 })
 
-// Active inline text editing cell (with IME composition guard & screenshot paste/upload)
+// Active inline text editing cell (with IME composition guard & screenshot/attachment upload)
 const editingCell = ref<{ id: number; field: 'moduleName' | 'description' | 'remark' } | null>(null)
 const editingValue = ref('')
 const editingImages = ref<EmbeddedImage[]>([])
+const editingAttachments = ref<EmbeddedAttachment[]>([])
 const inlineUploading = ref(false)
+const inlineDragOver = ref(false)
 const suppressInlineBlur = ref(false)
 const editInputRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null)
 const inlineFileInputRef = ref<HTMLInputElement | null>(null)
+const inlineAttachmentInputRef = ref<HTMLInputElement | null>(null)
 
 function isEditing(id: number, field: 'moduleName' | 'description' | 'remark') {
   return editingCell.value?.id === id && editingCell.value?.field === field
@@ -594,12 +606,14 @@ async function startEdit(item: WorkItemDTO, field: 'moduleName' | 'description' 
   editingCell.value = { id: item.id, field }
   const rawVal = (item[field] ?? '') as string
   if (field === 'description' || field === 'remark') {
-    const parsed = parseEmbeddedImages(rawVal)
+    const parsed = parseRichContent(rawVal)
     editingValue.value = parsed.text
     editingImages.value = [...parsed.images]
+    editingAttachments.value = [...parsed.attachments]
   } else {
     editingValue.value = rawVal
     editingImages.value = []
+    editingAttachments.value = []
   }
   await nextTick()
   const el = Array.isArray(editInputRef.value) ? editInputRef.value[0] : editInputRef.value
@@ -613,7 +627,9 @@ function cancelEdit() {
   editingCell.value = null
   editingValue.value = ''
   editingImages.value = []
+  editingAttachments.value = []
   inlineUploading.value = false
+  inlineDragOver.value = false
   suppressInlineBlur.value = false
 }
 
@@ -622,9 +638,9 @@ function handleInlineBlur(item: WorkItemDTO, field: 'moduleName' | 'description'
   void commitTextEdit(item, field)
 }
 
-function triggerInlineImageUpload() {
+function triggerInlineInput(inputEl: HTMLInputElement | null) {
   suppressInlineBlur.value = true
-  inlineFileInputRef.value?.click()
+  inputEl?.click()
   const restore = () => {
     window.removeEventListener('focus', restore)
     setTimeout(() => {
@@ -638,25 +654,87 @@ function triggerInlineImageUpload() {
   window.addEventListener('focus', restore)
 }
 
-async function uploadInlineFiles(files: File[]) {
-  const imageFiles = files.filter((f) => f.type.startsWith('image/'))
-  if (imageFiles.length === 0) return
+function triggerInlineImageUpload() {
+  triggerInlineInput(inlineFileInputRef.value)
+}
+
+function triggerInlineAttachmentUpload() {
+  triggerInlineInput(inlineAttachmentInputRef.value)
+}
+
+async function uploadInlineMixedFiles(files: File[]) {
+  if (files.length === 0) return
+
+  const imageFiles: File[] = []
+  const docFiles: File[] = []
+  const rejectedNames: string[] = []
+  const oversizedNames: string[] = []
+
+  for (const file of files) {
+    if (file.type.startsWith('image/')) {
+      imageFiles.push(file)
+    } else if (!isAllowedAttachmentFile(file.name)) {
+      rejectedNames.push(file.name || '未知文件')
+    } else if (file.size > MAX_ATTACHMENT_BYTES) {
+      oversizedNames.push(file.name)
+    } else {
+      docFiles.push(file)
+    }
+  }
+
+  if (rejectedNames.length > 0) {
+    ElMessage.warning(
+      `不支持的文件类型（${rejectedNames.slice(0, 2).join('、')}），支持截图及 Word/PDF/MD/TXT/Excel/PPT/ZIP`
+    )
+  }
+  if (oversizedNames.length > 0) {
+    ElMessage.warning(`以下附件超过 20MB 上限：${oversizedNames.slice(0, 2).join('、')}`)
+  }
+  if (imageFiles.length === 0 && docFiles.length === 0) {
+    suppressInlineBlur.value = false
+    return
+  }
+
   inlineUploading.value = true
   suppressInlineBlur.value = true
-  let okCount = 0
+  let imgOk = 0
+  let fileOk = 0
   try {
     for (const file of imageFiles) {
       try {
         const uploaded = await storageApi.uploadImage(file)
         const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
         editingImages.value = [...editingImages.value, { alt, url: uploaded.url }]
-        okCount++
+        imgOk++
       } catch {
         // interceptor shows toast
       }
     }
-    if (okCount > 0) {
-      ElMessage.success(okCount > 1 ? `已上传 ${okCount} 张截图` : '截图已上传')
+
+    for (const file of docFiles) {
+      try {
+        const uploaded = await storageApi.uploadFile(file)
+        editingAttachments.value = [
+          ...editingAttachments.value,
+          {
+            name: uploaded.name || file.name,
+            url: uploaded.url,
+            ext: uploaded.ext || extractFileExt(uploaded.name || file.name),
+            size: uploaded.size || file.size
+          }
+        ]
+        fileOk++
+      } catch {
+        // interceptor shows toast
+      }
+    }
+
+    if (imgOk > 0 && fileOk > 0) {
+      ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
+    } else if (imgOk > 0) {
+      ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
+    } else if (fileOk > 0) {
+      ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
     }
   } finally {
     inlineUploading.value = false
@@ -672,14 +750,24 @@ function handleInlinePaste(event: ClipboardEvent) {
   if (!items) return
   const files: File[] = []
   for (const item of Array.from(items)) {
-    if (item.kind === 'file' && item.type.startsWith('image/')) {
+    if (item.kind === 'file') {
       const f = item.getAsFile()
-      if (f) files.push(f)
+      if (f && (f.type.startsWith('image/') || isAllowedAttachmentFile(f.name))) {
+        files.push(f)
+      }
     }
   }
   if (files.length > 0) {
     event.preventDefault()
-    void uploadInlineFiles(files)
+    void uploadInlineMixedFiles(files)
+  }
+}
+
+function handleInlineDrop(event: DragEvent) {
+  inlineDragOver.value = false
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (files.length > 0) {
+    void uploadInlineMixedFiles(files)
   }
 }
 
@@ -688,7 +776,7 @@ function handleInlineFileChange(event: Event) {
   const files = Array.from(input.files ?? [])
   input.value = ''
   if (files.length > 0) {
-    void uploadInlineFiles(files)
+    void uploadInlineMixedFiles(files)
   } else {
     suppressInlineBlur.value = false
   }
@@ -696,6 +784,10 @@ function handleInlineFileChange(event: Event) {
 
 function removeInlineImage(idx: number) {
   editingImages.value = editingImages.value.filter((_, i) => i !== idx)
+}
+
+function removeInlineAttachment(idx: number) {
+  editingAttachments.value = editingAttachments.value.filter((_, i) => i !== idx)
 }
 
 function onInlineEnter(
@@ -712,7 +804,7 @@ async function commitTextEdit(item: WorkItemDTO, field: 'moduleName' | 'descript
   if (!isEditing(item.id, field)) return
   const nextVal =
     field === 'description' || field === 'remark'
-      ? composeTextWithImages(editingValue.value, editingImages.value)
+      ? composeRichContent(editingValue.value, editingImages.value, editingAttachments.value)
       : editingValue.value.trim()
   const prevVal = ((item[field] ?? '') as string).trim()
   cancelEdit()
@@ -1239,21 +1331,54 @@ defineExpose({
                 <div
                   v-if="isEditing(row.item.id, 'description')"
                   class="inline-rich-editor"
+                  :class="{ 'is-drag-over': inlineDragOver }"
                   @click.stop
                   @dblclick.stop
+                  @dragover.prevent="inlineDragOver = true"
+                  @dragleave.self="inlineDragOver = false"
+                  @drop.prevent="handleInlineDrop"
                 >
                   <textarea
                     ref="editInputRef"
                     v-model="editingValue"
                     rows="3"
                     class="inline-textarea"
-                    placeholder="输入需求描述，支持 ⌘/Ctrl+V 粘贴截图..."
+                    placeholder="输入需求描述，支持 ⌘/Ctrl+V 粘贴截图或拖入 Word / PDF / MD 附件..."
                     @blur="handleInlineBlur(row.item, 'description')"
                     @paste="handleInlinePaste"
                     @keydown.meta.enter.prevent="commitTextEdit(row.item, 'description')"
                     @keydown.ctrl.enter.prevent="commitTextEdit(row.item, 'description')"
                     @keydown.esc.prevent="cancelEdit"
                   />
+                  <div v-if="editingAttachments.length > 0" class="inline-files-bar" @mousedown.prevent>
+                    <span
+                      v-for="(att, idx) in editingAttachments"
+                      :key="`${att.url}-${idx}`"
+                      class="inline-file-chip"
+                      :title="`点击预览：${att.name}`"
+                      @click="openAttachmentPreview(att)"
+                    >
+                      <span
+                        class="inline-file-badge font-mono-code"
+                        :style="{
+                          color: getAttachmentKindMeta(att.ext).color,
+                          backgroundColor: getAttachmentKindMeta(att.ext).bgColor,
+                          borderColor: getAttachmentKindMeta(att.ext).borderColor
+                        }"
+                      >
+                        {{ getAttachmentKindMeta(att.ext).badge }}
+                      </span>
+                      <span class="inline-file-name">{{ att.name }}</span>
+                      <button
+                        type="button"
+                        class="inline-file-del"
+                        title="移除附件"
+                        @click.stop="removeInlineAttachment(idx)"
+                      >
+                        <el-icon :size="9"><Close /></el-icon>
+                      </button>
+                    </span>
+                  </div>
                   <div class="inline-rich-bar" @mousedown.prevent>
                     <div class="inline-thumbs">
                       <div
@@ -1281,7 +1406,17 @@ defineExpose({
                       >
                         <el-icon v-if="inlineUploading" :size="12" class="is-loading"><Loading /></el-icon>
                         <el-icon v-else :size="12"><Picture /></el-icon>
-                        <span>{{ inlineUploading ? '上传中...' : '上传截图' }}</span>
+                        <span>{{ inlineUploading ? '上传中...' : '截图' }}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="inline-upload-btn"
+                        :disabled="inlineUploading"
+                        title="上传 Word / PDF / MD 等附件"
+                        @click="triggerInlineAttachmentUpload"
+                      >
+                        <el-icon :size="12"><Paperclip /></el-icon>
+                        <span>附件</span>
                       </button>
                       <button type="button" class="inline-cancel-btn" @click="cancelEdit">取消</button>
                       <button
@@ -1380,17 +1515,54 @@ defineExpose({
                 }"
                 @click="startEdit(row.item, 'remark')"
               >
-                <div v-if="isEditing(row.item.id, 'remark')" class="inline-rich-editor" @click.stop>
+                <div
+                  v-if="isEditing(row.item.id, 'remark')"
+                  class="inline-rich-editor"
+                  :class="{ 'is-drag-over': inlineDragOver }"
+                  @click.stop
+                  @dragover.prevent="inlineDragOver = true"
+                  @dragleave.self="inlineDragOver = false"
+                  @drop.prevent="handleInlineDrop"
+                >
                   <input
                     ref="editInputRef"
                     v-model="editingValue"
                     class="inline-input"
-                    placeholder="补充备注 / 粘贴截图..."
+                    placeholder="补充备注 / 粘贴截图 / 拖入附件..."
                     @blur="handleInlineBlur(row.item, 'remark')"
                     @paste="handleInlinePaste"
                     @keydown.enter="onInlineEnter($event, row.item, 'remark')"
                     @keydown.esc.prevent="cancelEdit"
                   />
+                  <div v-if="editingAttachments.length > 0" class="inline-files-bar" @mousedown.prevent>
+                    <span
+                      v-for="(att, idx) in editingAttachments"
+                      :key="`${att.url}-${idx}`"
+                      class="inline-file-chip"
+                      :title="`点击预览：${att.name}`"
+                      @click="openAttachmentPreview(att)"
+                    >
+                      <span
+                        class="inline-file-badge font-mono-code"
+                        :style="{
+                          color: getAttachmentKindMeta(att.ext).color,
+                          backgroundColor: getAttachmentKindMeta(att.ext).bgColor,
+                          borderColor: getAttachmentKindMeta(att.ext).borderColor
+                        }"
+                      >
+                        {{ getAttachmentKindMeta(att.ext).badge }}
+                      </span>
+                      <span class="inline-file-name">{{ att.name }}</span>
+                      <button
+                        type="button"
+                        class="inline-file-del"
+                        title="移除附件"
+                        @click.stop="removeInlineAttachment(idx)"
+                      >
+                        <el-icon :size="9"><Close /></el-icon>
+                      </button>
+                    </span>
+                  </div>
                   <div class="inline-rich-bar" @mousedown.prevent>
                     <div class="inline-thumbs">
                       <div
@@ -1419,6 +1591,16 @@ defineExpose({
                         <el-icon v-if="inlineUploading" :size="12" class="is-loading"><Loading /></el-icon>
                         <el-icon v-else :size="12"><Picture /></el-icon>
                         <span>{{ inlineUploading ? '上传中' : '截图' }}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="inline-upload-btn"
+                        :disabled="inlineUploading"
+                        title="上传 Word / PDF / MD 等附件"
+                        @click="triggerInlineAttachmentUpload"
+                      >
+                        <el-icon :size="12"><Paperclip /></el-icon>
+                        <span>附件</span>
                       </button>
                       <button type="button" class="inline-cancel-btn" @click="cancelEdit">取消</button>
                       <button
@@ -1481,11 +1663,19 @@ defineExpose({
       </table>
     </div>
 
-    <!-- Shared hidden file input for inline screenshot upload -->
+    <!-- Shared hidden file inputs for inline screenshot & attachment upload -->
     <input
       ref="inlineFileInputRef"
       type="file"
-      accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+      :accept="IMAGE_ACCEPT_ATTR"
+      multiple
+      class="hidden"
+      @change="handleInlineFileChange"
+    />
+    <input
+      ref="inlineAttachmentInputRef"
+      type="file"
+      :accept="ATTACHMENT_ACCEPT_ATTR"
       multiple
       class="hidden"
       @change="handleInlineFileChange"
@@ -2403,5 +2593,74 @@ defineExpose({
 }
 .fb-origin-badge:hover {
   background: #dbeafe;
+}
+
+.inline-rich-editor.is-drag-over {
+  box-shadow: 0 0 0 2px var(--brand-primary);
+  border-radius: 6px;
+}
+
+.inline-files-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.inline-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 170px;
+  height: 22px;
+  padding: 0 3px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  font-size: 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.inline-file-chip:hover {
+  border-color: var(--brand-primary);
+}
+
+.inline-file-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 15px;
+  min-width: 18px;
+  padding: 0 3px;
+  border-radius: 3px;
+  border: 1px solid;
+  font-size: 9px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.inline-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inline-file-del {
+  width: 15px;
+  height: 15px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.inline-file-del:hover {
+  background: #fee2e2;
+  color: #dc2626;
 }
 </style>

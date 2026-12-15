@@ -499,7 +499,7 @@ function formatTime(iso: string) {
           :model-value="effectiveReadonly ? item.description : editDesc"
           :readonly="effectiveReadonly"
           :rows="4"
-          placeholder="请输入详细需求描述，支持直接 Ctrl/Cmd+V 粘贴或拖拽截图..."
+          placeholder="请输入详细需求描述，支持粘贴截图或拖拽上传 Word / PDF / MD 等附件..."
           empty-text="暂无描述"
           @update:model-value="(v) => (editDesc = v)"
         />
@@ -511,7 +511,7 @@ function formatTime(iso: string) {
           :model-value="effectiveReadonly ? item.remark || '' : editRemark"
           :readonly="effectiveReadonly"
           :rows="3"
-          placeholder="记录关联文档、接口说明或上线注意事项，支持粘贴/上传截图..."
+          placeholder="记录关联文档、接口说明或上线注意事项，支持粘贴截图与上传 Word / PDF / MD 等附件..."
           empty-text="暂无备注"
           @update:model-value="(v) => (editRemark = v)"
         />

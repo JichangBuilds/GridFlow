@@ -12,6 +12,8 @@ import {
   getFeedbackStatusMeta,
   getFeedbackTypeMeta,
   hasPermission,
+  mergeAttachmentsIntoRichText,
+  parseRichContent,
   type CustomerFeedbackBoardDTO,
   type CustomerFeedbackBoardStatsDTO,
   type CustomerFeedbackItemDTO,
@@ -34,7 +36,11 @@ import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/for
 import { nameToFullPinyinUsername } from '../../lib/pinyin.js'
 import { clientIp } from '../../lib/request-meta.js'
 import { HuaweiObsError } from '../storage/huawei-obs.js'
-import { isPrimaryObsReady, uploadImageBufferToPrimaryObs } from '../storage/routes.js'
+import {
+  isPrimaryObsReady,
+  uploadAttachmentBufferToPrimaryObs,
+  uploadImageBufferToPrimaryObs
+} from '../storage/routes.js'
 import { notifyDingTalkPublicFeedback } from './dingtalk.js'
 import {
   analyzeFeedbackSheets,
@@ -1730,6 +1736,12 @@ export async function feedbackRoutes(
       const codes = await allocateWorkItemCodes(tx, d.tasks.map((task) => task.type))
       const nextSort = await projectSortAllocator(tx, d.tasks.map((task) => task.projectId))
       const createdWorkItems = []
+      const feedbackNoteMedia = parseRichContent(feedback.internalNote)
+      const defaultFeedbackRemarkBase = `来源客户反馈：${feedback.board.name} ${displayCode}（提出人：${feedback.reporterName || '客户'}）`
+      const defaultFeedbackRemark =
+        feedbackNoteMedia.attachments.length > 0
+          ? mergeAttachmentsIntoRichText(defaultFeedbackRemarkBase, feedbackNoteMedia.attachments)
+          : defaultFeedbackRemarkBase
 
       for (const [index, task] of d.tasks.entries()) {
         const code = codes[index]
@@ -1747,7 +1759,7 @@ export async function feedbackRoutes(
             ownerId: task.ownerId ?? null,
             sprintId,
             status,
-            remark: task.remark || `来源客户反馈：${feedback.board.name} ${displayCode}（提出人：${feedback.reporterName || '客户'}）`,
+            remark: task.remark || defaultFeedbackRemark,
             sortOrder: nextSort(task.projectId),
             createdById: request.user.id
           },
@@ -1898,6 +1910,12 @@ export async function feedbackRoutes(
           const sprintId = d.sprintId ?? null
           const status: WorkItemStatus = sprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
           const displayCode = formatFeedbackDisplayCode(fb.board.code, fb.seqNo)
+          const fbNoteMedia = parseRichContent(fb.internalNote)
+          const batchRemarkBase = `来源客户反馈：${fb.board.name} ${displayCode}（提出人：${fb.reporterName || '客户'}）`
+          const batchRemark =
+            fbNoteMedia.attachments.length > 0
+              ? mergeAttachmentsIntoRichText(batchRemarkBase, fbNoteMedia.attachments)
+              : batchRemarkBase
 
           const workItem = await tx.workItem.create({
             data: {
@@ -1910,7 +1928,7 @@ export async function feedbackRoutes(
               ownerId: d.ownerId ?? null,
               sprintId,
               status,
-              remark: `来源客户反馈：${fb.board.name} ${displayCode}（提出人：${fb.reporterName || '客户'}）`,
+              remark: batchRemark,
               sortOrder: nextSort(projectId),
               createdById: request.user.id
             }
@@ -2926,10 +2944,15 @@ export async function feedbackRoutes(
       })
     ])
 
+    const reqHost = String(request.headers['x-forwarded-host'] || request.headers.host || '').split(',')[0].trim()
+    const reqProto = String(request.headers['x-forwarded-proto'] || request.protocol || 'https').split(',')[0].trim()
+    const publicOrigin = reqHost ? `${reqProto}://${reqHost}` : ''
+
     const buffer = await buildFeedbackExcelExportBuffer({
       boardName: board.name,
       boardCode: board.code,
       includeInternal,
+      publicOrigin,
       items: items.map((it) => ({
         seqNo: it.seqNo,
         sectionName: it.section?.boardId === boardId ? it.section.name : null,
@@ -3209,6 +3232,52 @@ export async function feedbackRoutes(
         buffer,
         file.filename || 'customer-upload.png',
         `customer-feedback/${board.code.toLowerCase()}`
+      )
+      return reply.code(201).send(uploaded)
+    } catch (err) {
+      if (err instanceof HuaweiObsError) {
+        return reply.code(err.statusCode).send({ code: err.code, message: err.message })
+      }
+      throw err
+    }
+  })
+
+  app.post('/api/public/feedback/:token/upload-file', async (request, reply) => {
+    const token = String((request.params as { token: string }).token || '')
+    const board = await loadSharedBoard(token)
+    if (!board || !board.allowPublicSubmit) {
+      return reply.code(403).send({ message: '当前页面未开放附件上传' })
+    }
+    if (board.sharePasscode) {
+      const provided = extractPasscodeHeader(request)
+      if (!provided || !safeEqualPasscode(board.sharePasscode, provided)) {
+        return reply.code(403).send({ message: '访问码无效，请重新验证' })
+      }
+    }
+
+    const ip = clientIp(request) || 'unknown'
+    if (!checkPublicRateLimit(`upload-file:${ip}:${token}`, 20, 10 * 60 * 1000)) {
+      return reply.code(429).send({ message: '附件上传过于频繁，请稍后再试' })
+    }
+
+    const file = await request.file()
+    if (!file) return reply.code(400).send({ message: '请选择要上传的附件文件' })
+
+    let buffer: Buffer
+    try {
+      buffer = await file.toBuffer()
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'FST_REQ_FILE_TOO_LARGE') {
+        return reply.code(413).send({ code: 'FILE_TOO_LARGE', message: '单个附件大小不能超过 20MB' })
+      }
+      throw err
+    }
+
+    try {
+      const uploaded = await uploadAttachmentBufferToPrimaryObs(
+        buffer,
+        file.filename || '',
+        `customer-feedback/${board.code.toLowerCase()}/attachments`
       )
       return reply.code(201).send(uploaded)
     } catch (err) {

@@ -15,6 +15,7 @@ import {
   User
 } from '@element-plus/icons-vue'
 import {
+  formatRichTextSummary,
   getSprintStatusMeta,
   getStatusMeta,
   WORK_ITEM_PRIORITY_LIST,
@@ -630,7 +631,7 @@ function clearFilters() {
         <div class="flex flex-wrap gap-2">
           <div v-for="rec in carryOutRecords" :key="rec.id" class="carry-snapshot-chip">
             <span class="font-mono-code text-[11px] text-amber-700">{{ rec.workItemCode }}</span>
-            <span class="text-xs text-slate-700 truncate max-w-xs">{{ rec.workItemDescription }}</span>
+            <span class="text-xs text-slate-700 truncate max-w-xs">{{ formatRichTextSummary(rec.workItemDescription, 80) }}</span>
             <span class="text-[11px] text-amber-800">
               → {{ rec.toSprintName }}（{{ getStatusMeta(rec.statusAtCarry).label }}）
             </span>
