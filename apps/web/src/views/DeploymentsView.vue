@@ -41,6 +41,7 @@ import { copyText } from '@/utils/clipboard'
 import { useAuthStore } from '@/stores/auth'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import YunxiaoUnboundState from '@/components/yunxiao/YunxiaoUnboundState.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const auth = useAuthStore()
 
@@ -1357,13 +1358,12 @@ onUnmounted(() => {
       </section>
     </div>
 
-    <!-- Trigger Pipeline Dialog -->
-    <el-dialog
+    <!-- Trigger Pipeline Drawer -->
+    <AppDrawer
       v-model="triggerDialogVisible"
       :title="`触发部署 · ${triggerTarget?.name || ''}`"
-      width="min(600px, 94vw)"
-      :close-on-click-modal="false"
-      destroy-on-close
+      size="md"
+      mode="form"
     >
       <div v-loading="loadingTriggerDetail">
         <el-alert
@@ -1481,7 +1481,7 @@ onUnmounted(() => {
           :content="triggerDisabledReason"
           placement="top"
         >
-          <span class="inline-block ml-2">
+          <span class="inline-block">
             <el-button
               :type="isProdPipeline ? 'danger' : 'primary'"
               :icon="VideoPlay"
@@ -1494,13 +1494,12 @@ onUnmounted(() => {
           </span>
         </el-tooltip>
       </template>
-    </el-dialog>
+    </AppDrawer>
 
     <!-- Run History & Live Stages/Logs Drawer -->
-    <el-drawer
+    <AppDrawer
       v-model="runsDrawerVisible"
-      size="min(860px, 95vw)"
-      destroy-on-close
+      size="lg"
       :title="activePipeline ? `流水线运行记录 · ${activePipeline.name}` : '流水线运行记录'"
     >
       <template v-if="activePipeline">
@@ -1936,7 +1935,7 @@ onUnmounted(() => {
           </div>
         </div>
       </template>
-    </el-drawer>
+    </AppDrawer>
 
     <!-- Fullscreen Dark Log Modal -->
     <el-dialog
@@ -1945,6 +1944,7 @@ onUnmounted(() => {
       append-to-body
       :show-close="true"
       class="log-fullscreen-dialog"
+      modal-class="pm-overlay-backdrop"
       :title="`终端日志 · ${activePipeline?.name || ''} #${selectedRunId} · ${activeJob?.name || ''}`"
     >
       <div class="log-fullscreen-shell">

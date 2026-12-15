@@ -21,6 +21,8 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import UserPermissionsDrawer from '@/components/system/UserPermissionsDrawer.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
+import AppDialog from '@/components/common/AppDialog.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -822,12 +824,12 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- Create / Edit User Dialog -->
-    <el-dialog
+    <!-- Create / Edit User Drawer -->
+    <AppDrawer
       v-model="userDialogVisible"
       :title="editingUserId ? '编辑团队成员' : '新增团队成员'"
-      width="min(460px, 94vw)"
-      :close-on-click-modal="false"
+      size="sm"
+      mode="form"
     >
       <el-form label-position="top">
         <el-form-item label="成员姓名" required>
@@ -902,14 +904,14 @@ onMounted(async () => {
           {{ editingUserId ? '保存修改' : '创建成员账号' }}
         </el-button>
       </template>
-    </el-dialog>
+    </AppDrawer>
 
     <!-- Reset Password Dialog -->
-    <el-dialog
+    <AppDialog
       v-model="resetDialogVisible"
       title="重置成员登录密码"
-      width="min(420px, 94vw)"
-      :close-on-click-modal="false"
+      size="xs"
+      mode="confirm"
     >
       <div v-if="resetTargetUser" class="space-y-4">
         <div class="reset-target-banner">
@@ -943,13 +945,14 @@ onMounted(async () => {
           确认重置密码
         </el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
     <!-- Credential Copy Dialog -->
-    <el-dialog
+    <AppDialog
       v-model="credentialDialogVisible"
       :title="credentialResult.title"
-      width="min(420px, 94vw)"
+      size="xs"
+      mode="info"
     >
       <div class="cred-box">
         <div class="cred-row">
@@ -974,7 +977,7 @@ onMounted(async () => {
           复制账号与密码
         </el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
     <YunxiaoBindDialog
       v-model="yunxiaoBindDialogVisible"

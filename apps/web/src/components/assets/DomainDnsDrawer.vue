@@ -25,6 +25,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useProjectColor } from '@/composables/useProjectColor'
 import CopyValue from './CopyValue.vue'
 import DnsRecordDialog from './DnsRecordDialog.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 import { DOMAIN_SOURCE_META, ENV_META, getDnsTypeMeta, getSubjectPalette } from './ui'
 
 const props = defineProps<{
@@ -271,11 +272,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <el-drawer
+  <AppDrawer
     :model-value="true"
-    size="min(1180px, 92vw)"
-    class="dns-wide-drawer"
-    destroy-on-close
+    size="xl"
+    drawer-class="dns-wide-drawer"
     @closed="emit('close')"
   >
     <template #header>
@@ -638,7 +638,7 @@ onMounted(async () => {
       @close="dialogVisible = false"
       @saved="handleRecordSaved"
     />
-  </el-drawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

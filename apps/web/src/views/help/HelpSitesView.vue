@@ -26,6 +26,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 import { buildPublicHelpUrl, titleToSlug } from '@/utils/help'
+import AppDrawer from '@/components/common/AppDrawer.vue'
+import AppDialog from '@/components/common/AppDialog.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -611,8 +613,8 @@ async function handleBatchAction(action: 'activate' | 'disable' | 'delete') {
       </div>
     </div>
 
-    <!-- 公开域名配置弹窗 -->
-    <el-dialog v-model="domainDialogOpen" title="帮助中心公开访问域名" width="500px" destroy-on-close>
+    <!-- 公开域名配置微弹窗 -->
+    <AppDialog v-model="domainDialogOpen" title="帮助中心公开访问域名" size="xs" mode="form">
       <p class="text-xs text-slate-500 leading-relaxed mt-0 mb-3">
         配置独立公开域名（如 <code class="font-mono-code">https://help.example.com</code>）后，复制客户链接时自动拼接该域名，避免暴露内部研发平台地址。留空则默认使用当前访问域名。
       </p>
@@ -625,14 +627,14 @@ async function handleBatchAction(action: 'activate' | 'disable' | 'delete') {
         <el-button size="small" @click="domainDialogOpen = false">取消</el-button>
         <el-button size="small" type="primary" :loading="domainSaving" @click="saveDomainSettings">保存</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
-    <!-- 新增 / 编辑客户站点弹窗 -->
-    <el-dialog
+    <!-- 新增 / 编辑客户站点抽屉 -->
+    <AppDrawer
       v-model="formDialogOpen"
       :title="editingId ? '编辑客户站点' : '新建客户站点'"
-      width="580px"
-      destroy-on-close
+      size="md"
+      mode="form"
     >
       <el-form label-position="top" size="small">
         <div class="grid grid-cols-2 gap-3">
@@ -703,7 +705,7 @@ async function handleBatchAction(action: 'activate' | 'disable' | 'delete') {
         <el-button size="small" @click="formDialogOpen = false">取消</el-button>
         <el-button size="small" type="primary" :loading="formSubmitting" @click="submitSiteForm">保存</el-button>
       </template>
-    </el-dialog>
+    </AppDrawer>
   </div>
 </template>
 

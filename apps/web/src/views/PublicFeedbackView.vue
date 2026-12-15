@@ -22,6 +22,7 @@ import { publicFeedbackApi } from '@/api/feedback'
 import RichCellContent from '@/components/common/RichCellContent.vue'
 import RichImageField from '@/components/common/RichImageField.vue'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const route = useRoute()
 const token = computed(() => String(route.params.token || ''))
@@ -546,11 +547,12 @@ onMounted(() => {
       </footer>
     </div>
 
-    <!-- Read-only Detail Modal -->
-    <el-dialog
+    <!-- Read-only Detail Drawer -->
+    <AppDrawer
       v-model="detailVisible"
       :title="`反馈详情 · ${detailItem?.displayCode || ''}`"
-      width="min(620px, 94vw)"
+      size="md"
+      lock-scroll
     >
       <div v-if="detailItem" class="space-y-4">
         <div class="flex flex-wrap items-center gap-2">
@@ -592,14 +594,15 @@ onMounted(() => {
           <RichImageField :model-value="detailItem.customerReply" readonly />
         </div>
       </div>
-    </el-dialog>
+    </AppDrawer>
 
-    <!-- Public Submit Modal -->
-    <el-dialog
+    <!-- Public Submit Drawer -->
+    <AppDrawer
       v-model="submitVisible"
       :title="`提交新反馈 · ${board?.name || ''}`"
-      width="min(600px, 94vw)"
-      :close-on-click-modal="false"
+      size="md"
+      mode="form"
+      lock-scroll
     >
       <el-form label-position="top">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -650,7 +653,7 @@ onMounted(() => {
           提交反馈
         </el-button>
       </template>
-    </el-dialog>
+    </AppDrawer>
   </div>
 </template>
 

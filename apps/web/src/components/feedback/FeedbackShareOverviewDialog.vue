@@ -6,6 +6,7 @@ import type { CustomerFeedbackBoardDTO } from '@proj-manager/shared'
 import { feedbackApi } from '@/api/feedback'
 import { useAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/clipboard'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -134,11 +135,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     title="客户对外分享管理"
-    width="min(760px, 95vw)"
-    top="8vh"
+    size="lg"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="space-y-3">
@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
         {{ activeBoards.length === 0 ? '暂无启用中的客户反馈本' : '当前筛选条件下没有匹配的客户产线' }}
       </div>
 
-      <div v-else class="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden max-h-[58vh] overflow-y-auto">
+      <div v-else class="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
         <div
           v-for="b in filteredBoards"
           :key="b.id"
@@ -268,7 +268,7 @@ onBeforeUnmount(() => {
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">关闭</el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

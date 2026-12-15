@@ -8,6 +8,7 @@ import { assetApi } from '@/api'
 import { useAssetsStore } from '@/stores/assets'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useProjectColor } from '@/composables/useProjectColor'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   domain?: AssetDomainDTO | null
@@ -106,14 +107,11 @@ async function handleSave() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="true"
     :title="isEdit ? `编辑域名 · ${domain?.domainName}` : '手工登记域名'"
-    width="min(560px, 94vw)"
-    :close-on-click-modal="false"
-    align-center
-    append-to-body
-    destroy-on-close
+    size="sm"
+    mode="form"
     @closed="emit('close')"
   >
     <el-form label-position="top" class="domain-form" @submit.prevent="handleSave">
@@ -203,7 +201,7 @@ async function handleSave() {
         </el-button>
       </div>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

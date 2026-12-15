@@ -7,6 +7,7 @@ import { feedbackApi, type UpdateFeedbackBoardPayload } from '@/api/feedback'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -387,11 +388,11 @@ async function save() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="dialogTitle"
-    width="min(620px, 95vw)"
-    :close-on-click-modal="false"
+    size="md"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <el-tabs v-model="activeTab">
@@ -681,7 +682,7 @@ async function save() {
         </div>
       </div>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

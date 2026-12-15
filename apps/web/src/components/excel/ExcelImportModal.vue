@@ -10,6 +10,7 @@ import {
 } from '@proj-manager/shared'
 import { excelApi, type ExcelPreviewResponse } from '@/api'
 import { useWorkspaceStore } from '@/stores/workspace'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -156,11 +157,11 @@ async function handleCommit() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     v-model="dialogVisible"
     title="历史 Excel 排期表一键导入"
-    width="min(860px, 94vw)"
-    :close-on-click-modal="false"
+    size="lg"
+    mode="form"
     @closed="handleDialogClosed"
   >
     <el-steps :active="step" finish-status="success" simple class="mb-5">
@@ -320,7 +321,7 @@ async function handleCommit() {
 
       <!-- Preview Table -->
       <div class="border border-slate-200 rounded-lg overflow-hidden">
-        <el-table :data="preview.items.slice(0, 50)" size="small" max-height="240">
+        <el-table :data="preview.items.slice(0, 50)" size="small" max-height="360">
           <el-table-column prop="projectName" label="项目" width="95" />
           <el-table-column prop="moduleName" label="模块" width="95" />
           <el-table-column prop="code" label="编号" width="155">
@@ -382,7 +383,7 @@ async function handleCommit() {
         <el-button type="primary" @click="handleFinishAndClose">完成并查看数据</el-button>
       </template>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

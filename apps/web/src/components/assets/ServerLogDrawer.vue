@@ -22,6 +22,7 @@ import type {
 } from '@proj-manager/shared'
 import { assetApi } from '@/api'
 import { ENV_META } from './ui'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -430,11 +431,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <el-drawer
+  <AppDrawer
     v-model="visible"
-    size="min(1080px, 96vw)"
+    size="xl"
     :destroy-on-close="false"
-    class="server-log-drawer"
+    drawer-class="server-log-drawer"
     @closed="stopStream"
   >
     <template #header>
@@ -761,7 +762,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </div>
-  </el-drawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

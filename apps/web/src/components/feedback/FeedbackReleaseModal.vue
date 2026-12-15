@@ -11,6 +11,7 @@ import {
 } from '@proj-manager/shared'
 import { feedbackApi } from '@/api/feedback'
 import { useDragSelect } from '@/composables/useDragSelect'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -146,11 +147,11 @@ async function submit() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="`${isEditing ? '编辑版本发布记录' : '生成客户版本发布单'} · ${boardName}`"
-    width="min(680px, 95vw)"
-    :close-on-click-modal="false"
+    size="md"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <el-form label-position="top">
@@ -172,7 +173,7 @@ async function submit() {
         <div
           v-loading="loading"
           data-drag-select-root
-          class="w-full max-h-48 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100"
+          class="w-full max-h-72 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100"
         >
           <div v-if="candidateItems.length === 0" class="py-5 text-center text-xs text-slate-400">
             暂无待关联发版的已完成/处理中反馈（也可直接填写下方发布说明创建纯版本记录）
@@ -242,7 +243,7 @@ async function submit() {
         {{ isEditing ? '保存更新' : `确认发布 (${selectedIds.length} 项)` }}
       </el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

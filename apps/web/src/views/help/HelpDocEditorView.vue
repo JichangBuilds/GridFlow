@@ -17,6 +17,7 @@ import { helpApi } from '@/api/help'
 import { useAuthStore } from '@/stores/auth'
 import { useMarkdownSplitSync } from '@/composables/useMarkdownSplitSync'
 import HelpMarkdownRenderer from '@/components/help/HelpMarkdownRenderer.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 import { HELP_PREVIEW_STORAGE_KEY, titleToSlug, type HelpPreviewPayload } from '@/utils/help'
 
 interface CatTreeSelectNode {
@@ -581,7 +582,7 @@ function goBack() {
     </header>
 
     <!-- 右侧抽屉：文档属性配置（不干扰写作主视野） -->
-    <el-drawer v-model="propsDrawerOpen" title="文档属性设置" size="420px">
+    <AppDrawer v-model="propsDrawerOpen" title="文档属性设置" size="sm" :destroy-on-close="false">
       <el-form label-position="top" size="small">
         <el-form-item label="发布范围">
           <el-select v-model="form.siteId" filterable :disabled="!canManage" style="width: 100%">
@@ -651,7 +652,7 @@ function goBack() {
           />
         </el-form-item>
       </el-form>
-    </el-drawer>
+    </AppDrawer>
 
     <!-- 吸顶 Markdown 工具栏（彻底告别上传按钮被甩在最上方） -->
     <div v-if="viewMode !== 'preview'" class="editor-md-toolbar">

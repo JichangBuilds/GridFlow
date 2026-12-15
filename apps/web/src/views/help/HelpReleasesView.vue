@@ -33,6 +33,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 import { buildPublicHelpUrl } from '@/utils/help'
+import AppDrawer from '@/components/common/AppDrawer.vue'
+import AppDialog from '@/components/common/AppDialog.vue'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -93,8 +95,30 @@ const importLoading = ref(false)
 const importProjectId = ref<number | null>(null)
 const importBoardId = ref<number | null>(null)
 const importDays = ref(30)
+const importSourceFilter = ref<'ALL' | 'WORK_ITEM' | 'FEEDBACK'>('ALL')
 const importCandidates = ref<HelpHighlightCandidateDTO[]>([])
 const importChecked = ref<string[]>([])
+
+const importSourceCounts = computed(() => {
+  let workItem = 0
+  let feedback = 0
+  for (const item of importCandidates.value) {
+    if (item.source === 'WORK_ITEM') workItem++
+    else feedback++
+  }
+  return { all: importCandidates.value.length, workItem, feedback }
+})
+
+const visibleImportCandidates = computed(() => {
+  if (importSourceFilter.value === 'ALL') return importCandidates.value
+  return importCandidates.value.filter((item) => item.source === importSourceFilter.value)
+})
+
+const allVisibleImportChecked = computed(
+  () =>
+    visibleImportCandidates.value.length > 0 &&
+    visibleImportCandidates.value.every((item) => importChecked.value.includes(candidateKey(item)))
+)
 
 const filteredSitesForSelect = computed(() => {
   if (!filters.productLine) return sites.value
@@ -310,34 +334,73 @@ function applyPastedHighlights() {
   ElMessage.success(`已追加 ${lines.length} 条要点`)
 }
 
+let importLoadSeq = 0
+
 async function openImportCandidatesDialog() {
   const site = selectedSiteObj.value
   importProjectId.value = site?.linkedProjectId ?? null
   importBoardId.value = site?.linkedFeedbackBoardId ?? null
+  importSourceFilter.value = 'ALL'
   importChecked.value = []
   importDialogOpen.value = true
-  await loadImportCandidates()
+  await loadImportCandidates(true)
 }
 
-async function loadImportCandidates() {
+async function loadImportCandidates(useSiteFallback = false) {
+  const seq = ++importLoadSeq
+  if (!useSiteFallback && !importProjectId.value && !importBoardId.value) {
+    importCandidates.value = []
+    importChecked.value = []
+    importLoading.value = false
+    return
+  }
+
   importLoading.value = true
   try {
     const res = await helpApi.fetchHighlightCandidates({
-      siteId: !importProjectId.value && !importBoardId.value ? form.siteId ?? undefined : undefined,
+      siteId: useSiteFallback && !importProjectId.value && !importBoardId.value ? form.siteId ?? undefined : undefined,
       projectId: importProjectId.value ?? undefined,
       boardId: importBoardId.value ?? undefined,
       days: importDays.value
     })
+    if (seq !== importLoadSeq) return
     importCandidates.value = res.items
-    if (!importProjectId.value && res.linkedProjectId) importProjectId.value = res.linkedProjectId
-    if (!importBoardId.value && res.linkedFeedbackBoardId) importBoardId.value = res.linkedFeedbackBoardId
+    if (useSiteFallback) {
+      if (!importProjectId.value && res.linkedProjectId) importProjectId.value = res.linkedProjectId
+      if (!importBoardId.value && res.linkedFeedbackBoardId) importBoardId.value = res.linkedFeedbackBoardId
+    }
+    const validKeys = new Set(res.items.map((item) => candidateKey(item)))
+    importChecked.value = importChecked.value.filter((key) => validKeys.has(key))
   } finally {
-    importLoading.value = false
+    if (seq === importLoadSeq) importLoading.value = false
   }
 }
 
 function candidateKey(item: HelpHighlightCandidateDTO) {
   return `${item.source}:${item.id}`
+}
+
+function isCandidateChecked(item: HelpHighlightCandidateDTO) {
+  return importChecked.value.includes(candidateKey(item))
+}
+
+function toggleCandidate(item: HelpHighlightCandidateDTO) {
+  const key = candidateKey(item)
+  const idx = importChecked.value.indexOf(key)
+  if (idx >= 0) importChecked.value.splice(idx, 1)
+  else importChecked.value.push(key)
+}
+
+function toggleSelectAllVisibleCandidates() {
+  const keys = visibleImportCandidates.value.map((item) => candidateKey(item))
+  if (keys.length === 0) return
+  if (allVisibleImportChecked.value) {
+    const keySet = new Set(keys)
+    importChecked.value = importChecked.value.filter((key) => !keySet.has(key))
+  } else {
+    const merged = new Set([...importChecked.value, ...keys])
+    importChecked.value = [...merged]
+  }
 }
 
 function confirmImportCandidates() {
@@ -777,11 +840,11 @@ async function handleBatch(action: 'publish' | 'archive' | 'delete' | 'update_ty
     </div>
 
     <!-- 新增 / 编辑发布日志抽屉 -->
-    <el-drawer
+    <AppDrawer
       v-model="drawerOpen"
       :title="editingId ? '编辑版本发布日志' : '新增版本发布日志'"
-      size="min(620px, 95vw)"
-      destroy-on-close
+      size="md"
+      mode="form"
     >
       <el-form label-position="top" size="small">
         <el-form-item label="目标发布站点" required>
@@ -886,7 +949,7 @@ async function handleBatch(action: 'publish' | 'archive' | 'delete' | 'update_ty
       </el-form>
 
       <template #footer>
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between w-full">
           <el-button size="small" @click="drawerOpen = false">取消</el-button>
           <div class="flex items-center gap-2">
             <el-button size="small" :loading="drawerSubmitting" @click="submitRelease('DRAFT')">存草稿</el-button>
@@ -904,43 +967,148 @@ async function handleBatch(action: 'publish' | 'archive' | 'delete' | 'update_ty
           </div>
         </div>
       </template>
-    </el-drawer>
+    </AppDrawer>
 
-    <!-- 从研发需求 / 客户反馈引入要点弹窗 -->
-    <el-dialog v-model="importDialogOpen" title="从已完成研发需求 / 客户反馈引入更新要点" width="640px" destroy-on-close>
-      <div class="flex items-center gap-2 mb-3 flex-wrap">
-        <el-select v-model="importProjectId" size="small" clearable filterable placeholder="选择研发项目" style="width: 190px" @change="loadImportCandidates">
-          <el-option v-for="p in workspace.projects" :key="p.id" :label="p.name" :value="p.id" />
-        </el-select>
-        <el-select v-model="importBoardId" size="small" clearable filterable placeholder="选择客户反馈本" style="width: 190px" @change="loadImportCandidates">
-          <el-option v-for="b in feedbackBoards" :key="b.id" :label="b.name" :value="b.id" />
-        </el-select>
-        <el-select v-model="importDays" size="small" style="width: 105px" @change="loadImportCandidates">
-          <el-option label="近 14 天" :value="14" />
-          <el-option label="近 30 天" :value="30" />
-          <el-option label="近 60 天" :value="60" />
-        </el-select>
+    <!-- 从研发需求 / 客户反馈引入要点弹窗（抽屉内二级操作） -->
+    <AppDialog v-model="importDialogOpen" title="从已完成研发需求 / 客户反馈引入更新要点" size="sm" mode="form">
+      <div class="cand-filter-grid">
+        <div class="cand-filter-field">
+          <span class="cand-filter-label">研发项目</span>
+          <el-select
+            v-model="importProjectId"
+            size="small"
+            clearable
+            filterable
+            placeholder="不限研发项目"
+            class="w-full"
+            @change="loadImportCandidates(false)"
+          >
+            <el-option v-for="p in workspace.projects" :key="p.id" :label="p.name" :value="p.id" />
+          </el-select>
+        </div>
+        <div class="cand-filter-field">
+          <span class="cand-filter-label">客户反馈本</span>
+          <el-select
+            v-model="importBoardId"
+            size="small"
+            clearable
+            filterable
+            placeholder="不限客户反馈本"
+            class="w-full"
+            @change="loadImportCandidates(false)"
+          >
+            <el-option v-for="b in feedbackBoards" :key="b.id" :label="b.name" :value="b.id" />
+          </el-select>
+        </div>
+        <div class="cand-filter-field">
+          <span class="cand-filter-label">时间范围</span>
+          <el-select v-model="importDays" size="small" class="w-full" @change="loadImportCandidates(false)">
+            <el-option label="近 14 天" :value="14" />
+            <el-option label="近 30 天" :value="30" />
+            <el-option label="近 60 天" :value="60" />
+            <el-option label="近 90 天" :value="90" />
+          </el-select>
+        </div>
+      </div>
+
+      <div class="cand-toolbar">
+        <div class="cand-source-tabs">
+          <button
+            type="button"
+            class="cand-source-tab"
+            :class="{ 'is-active': importSourceFilter === 'ALL' }"
+            @click="importSourceFilter = 'ALL'"
+          >
+            全部
+            <span class="font-mono-code">{{ importSourceCounts.all }}</span>
+          </button>
+          <button
+            type="button"
+            class="cand-source-tab"
+            :class="{ 'is-active': importSourceFilter === 'WORK_ITEM' }"
+            @click="importSourceFilter = 'WORK_ITEM'"
+          >
+            研发需求
+            <span class="font-mono-code">{{ importSourceCounts.workItem }}</span>
+          </button>
+          <button
+            type="button"
+            class="cand-source-tab"
+            :class="{ 'is-active': importSourceFilter === 'FEEDBACK' }"
+            @click="importSourceFilter = 'FEEDBACK'"
+          >
+            客户反馈
+            <span class="font-mono-code">{{ importSourceCounts.feedback }}</span>
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <el-button
+            v-if="visibleImportCandidates.length > 0"
+            link
+            type="primary"
+            size="small"
+            @click="toggleSelectAllVisibleCandidates"
+          >
+            {{ allVisibleImportChecked ? '取消全选' : '全选当前' }}
+          </el-button>
+          <el-button
+            v-if="importChecked.length > 0"
+            link
+            type="info"
+            size="small"
+            @click="importChecked = []"
+          >
+            清空已选
+          </el-button>
+        </div>
       </div>
 
       <div v-loading="importLoading" class="cand-list">
-        <div v-if="importCandidates.length === 0" class="py-8 text-center text-xs text-slate-400">
-          选择研发项目或客户反馈本后，自动拉取近期已完成/已上线条目供一键勾选引入
+        <div v-if="!importProjectId && !importBoardId" class="cand-empty">
+          请在上方选择至少一个研发项目或客户反馈本，系统将自动拉取近期已完成/已上线条目
         </div>
-        <el-checkbox-group v-else v-model="importChecked" class="flex flex-col gap-1.5">
-          <label v-for="item in importCandidates" :key="candidateKey(item)" class="cand-row">
-            <el-checkbox :value="candidateKey(item)" />
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5 text-[11px] text-slate-500">
+        <div v-else-if="visibleImportCandidates.length === 0" class="cand-empty">
+          {{
+            importCandidates.length === 0
+              ? `近 ${importDays} 天内暂无可引入的已完成 / 已上线条目，可尝试扩大时间范围`
+              : '当前来源筛选下暂无条目，可切换查看「全部」'
+          }}
+        </div>
+        <div v-else class="cand-list-items">
+          <div
+            v-for="item in visibleImportCandidates"
+            :key="candidateKey(item)"
+            role="checkbox"
+            :aria-checked="isCandidateChecked(item)"
+            tabindex="0"
+            class="cand-row"
+            :class="{ 'is-checked': isCandidateChecked(item) }"
+            @click="toggleCandidate(item)"
+            @keydown.space.prevent="toggleCandidate(item)"
+            @keydown.enter.prevent="toggleCandidate(item)"
+          >
+            <el-checkbox
+              :model-value="isCandidateChecked(item)"
+              class="cand-checkbox"
+              :tabindex="-1"
+              aria-hidden="true"
+            />
+            <div class="cand-content">
+              <div class="cand-meta">
                 <span class="cand-tag" :class="item.source === 'WORK_ITEM' ? 'is-req' : 'is-fb'">
                   {{ item.source === 'WORK_ITEM' ? '研发需求' : '客户反馈' }}
                 </span>
-                <code class="font-mono-code">{{ item.code }}</code>
-                <span>{{ item.statusLabel }}</span>
+                <code class="cand-code font-mono-code">{{ item.code }}</code>
+                <span class="cand-status">{{ item.statusLabel }}</span>
+                <span v-if="item.updatedAt" class="cand-date font-mono-code">
+                  {{ dayjs(item.updatedAt).format('MM-DD') }}
+                </span>
               </div>
-              <div class="text-xs text-slate-800 mt-0.5 leading-snug whitespace-normal">{{ item.text }}</div>
+              <div class="cand-text">{{ item.text }}</div>
             </div>
-          </label>
-        </el-checkbox-group>
+          </div>
+        </div>
       </div>
 
       <template #footer>
@@ -949,7 +1117,7 @@ async function handleBatch(action: 'publish' | 'archive' | 'delete' | 'update_ty
           引入所选 {{ importChecked.length }} 条
         </el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 
@@ -1264,42 +1432,197 @@ async function handleBatch(action: 'publish' | 'archive' | 'delete' | 'update_ty
   border: 1px dashed var(--border-strong);
 }
 
+.cand-filter-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 112px;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.cand-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cand-filter-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.cand-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.cand-source-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+}
+
+.cand-source-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.cand-source-tab:hover {
+  color: var(--text-primary);
+}
+
+.cand-source-tab.is-active {
+  background: var(--surface-card);
+  color: var(--brand-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px oklch(0.2 0.02 255 / 0.08);
+}
+
 .cand-list {
-  max-height: 340px;
+  max-height: 360px;
+  min-height: 140px;
   overflow-y: auto;
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 8px;
+  background: oklch(0.99 0.003 250);
+}
+
+.cand-empty {
+  padding: 36px 16px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.cand-list-items {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
 .cand-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 7px 8px;
-  border-radius: 6px;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
   border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
   cursor: pointer;
+  user-select: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .cand-row:hover {
+  border-color: var(--border-default);
   background: var(--surface-hover);
 }
 
+.cand-row.is-checked {
+  border-color: oklch(0.7 0.14 258);
+  background: var(--brand-soft);
+}
+
+.cand-checkbox {
+  height: auto !important;
+  margin-right: 0 !important;
+  margin-top: 2px;
+  flex-shrink: 0;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.cand-checkbox :deep(.el-checkbox__label) {
+  display: none;
+}
+
+.cand-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cand-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  line-height: 1.4;
+}
+
 .cand-tag {
+  display: inline-flex;
+  align-items: center;
   font-size: 10.5px;
   font-weight: 600;
-  padding: 0 5px;
+  line-height: 1.4;
+  padding: 1px 6px;
   border-radius: 4px;
 }
 
 .cand-tag.is-req {
   background: #eff6ff;
   color: #1d4ed8;
+  border: 1px solid #dbeafe;
 }
 
 .cand-tag.is-fb {
   background: #f0fdf4;
   color: #15803d;
+  border: 1px solid #dcfce7;
+}
+
+.cand-code {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.cand-status {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.cand-date {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.cand-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+@media (max-width: 600px) {
+  .cand-filter-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

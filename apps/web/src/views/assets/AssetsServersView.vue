@@ -21,6 +21,7 @@ import CopyValue from '@/components/assets/CopyValue.vue'
 import ExpiryBadge from '@/components/assets/ExpiryBadge.vue'
 import SecretCell from '@/components/assets/SecretCell.vue'
 import ServerLogDrawer from '@/components/assets/ServerLogDrawer.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 import { ENV_META, PANEL_META, SERVER_STATUS_META, getProviderMeta } from '@/components/assets/ui'
 
 const router = useRouter()
@@ -399,9 +400,10 @@ function jumpToServicesLedger(hostIp: string) {
   </AssetList>
 
   <!-- Server Detail Drawer -->
-  <el-drawer
+  <AppDrawer
     v-model="drawerVisible"
-    size="min(840px, 95vw)"
+    size="lg"
+    :destroy-on-close="false"
     @closed="handleDrawerClosed"
   >
     <template #header>
@@ -688,7 +690,7 @@ function jumpToServicesLedger(hostIp: string) {
         </div>
       </div>
     </div>
-  </el-drawer>
+  </AppDrawer>
 
   <AssetEditDialog
     v-if="editingService"

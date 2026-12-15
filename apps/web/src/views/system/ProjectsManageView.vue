@@ -6,6 +6,7 @@ import { Bell, Plus, Refresh, Search, TopRight } from '@element-plus/icons-vue'
 import type { ProjectCategory, ProjectDTO } from '@proj-manager/shared'
 import { projectApi } from '@/api'
 import { useWorkspaceStore } from '@/stores/workspace'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const router = useRouter()
 const workspace = useWorkspaceStore()
@@ -513,12 +514,12 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- Create / Edit Project Dialog -->
-    <el-dialog
+    <!-- Create / Edit Project Drawer -->
+    <AppDrawer
       v-model="dialogVisible"
       :title="editingProjectId ? '编辑项目 / 客户线' : '新建项目 / 客户线'"
-      width="min(520px, 94vw)"
-      :close-on-click-modal="false"
+      size="sm"
+      mode="form"
     >
       <div class="preview-banner">
         <span class="preview-label">排期看板展示预览</span>
@@ -626,7 +627,7 @@ onMounted(async () => {
           {{ editingProjectId ? '保存更改' : '创建项目' }}
         </el-button>
       </template>
-    </el-dialog>
+    </AppDrawer>
   </div>
 </template>
 

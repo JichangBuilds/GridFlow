@@ -30,6 +30,7 @@ import { publicHelpApi } from '@/api/help'
 import HelpMarkdownRenderer from '@/components/help/HelpMarkdownRenderer.vue'
 import PublicDocTreeNav from '@/components/help/PublicDocTreeNav.vue'
 import PublicHelpSearchModal from '@/components/help/PublicHelpSearchModal.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 import { copyText } from '@/utils/clipboard'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
 
@@ -839,6 +840,7 @@ onBeforeUnmount(() => {
       v-model="mobileNavOpen"
       direction="ltr"
       size="290px"
+      modal-class="pm-overlay-backdrop"
       :title="portal ? `${portal.site.productLine} · 目录` : '文档目录'"
     >
       <div v-if="portal" class="pub-mobile-drawer-body">
@@ -872,7 +874,7 @@ onBeforeUnmount(() => {
     </el-drawer>
 
     <!-- 导出任务右侧抽屉（不打断阅读上下文） -->
-    <el-drawer v-model="exportDrawerOpen" title="帮助手册导出任务" size="420px">
+    <AppDrawer v-model="exportDrawerOpen" title="帮助手册导出任务" size="sm" lock-scroll>
       <div class="pub-export-drawer">
         <p class="pub-changelog-sub" style="margin-top: 0">
           整本手册后台打包生成，进度实时刷新，文件保留 {{ exportRetentionDays }} 天。
@@ -924,7 +926,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
-    </el-drawer>
+    </AppDrawer>
 
     <!-- ⌘K 全局全文搜索弹窗 -->
     <PublicHelpSearchModal

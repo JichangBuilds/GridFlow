@@ -5,6 +5,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { getStatusMeta, type SprintDTO, type WorkItemDTO } from '@proj-manager/shared'
 import { sprintApi } from '@/api'
 import { useDragSelect } from '@/composables/useDragSelect'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -150,11 +151,11 @@ async function handleExecute() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="`结束并结转迭代 · ${sourceSprint?.name || ''}`"
-    width="min(760px, 94vw)"
-    :close-on-click-modal="false"
+    size="lg"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <el-skeleton v-if="loading" :rows="6" animated />
@@ -184,13 +185,13 @@ async function handleExecute() {
         </div>
         <div
           data-drag-select-root
-          class="border border-slate-200 rounded-lg overflow-hidden"
+          class="carry-table-wrap border border-slate-200 rounded-lg overflow-hidden"
           @mousedown="dragSelect.onContainerMouseDown($event)"
         >
           <el-table
             :data="unfinishedItems"
             size="small"
-            max-height="240"
+            max-height="380"
             :row-class-name="rowClassName"
           >
             <el-table-column width="42" align="center">
@@ -314,7 +315,7 @@ async function handleExecute() {
         {{ selectedIds.length ? '确认执行结转' : '仅归档当前迭代' }}
       </el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>
@@ -335,7 +336,7 @@ async function handleExecute() {
   cursor: pointer;
 }
 
-:deep(.el-table__body tr.is-selected > td.el-table__cell) {
+.carry-table-wrap :deep(.el-table__body tr.is-selected > td.el-table__cell) {
   background-color: var(--surface-selected) !important;
 }
 </style>

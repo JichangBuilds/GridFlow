@@ -21,6 +21,7 @@ import { feedbackApi, type ConvertTaskPayload } from '@/api/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
 import RichCellContent from '@/components/common/RichCellContent.vue'
 import RichImageField from '@/components/common/RichImageField.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -198,11 +199,11 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
 </script>
 
 <template>
-  <el-dialog
+  <AppDrawer
     :model-value="modelValue"
     :title="`转入研发 / 关联需求 · ${item?.displayCode || ''}`"
-    width="min(780px, 95vw)"
-    :close-on-click-modal="false"
+    size="lg"
+    mode="form"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div v-if="item" class="origin-quote">
@@ -239,7 +240,7 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
             </el-button>
           </div>
 
-          <div class="space-y-3 max-h-[46vh] overflow-y-auto pr-1">
+          <div class="space-y-3">
             <div v-for="(task, idx) in tasks" :key="task.key" class="task-card">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-xs font-semibold text-slate-700">
@@ -347,7 +348,7 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
             <el-button size="small" type="primary" :loading="searching" @click="runSearch">搜索</el-button>
           </div>
 
-          <div v-loading="searching" class="max-h-[42vh] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
+          <div v-loading="searching" class="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
             <div v-if="searchResults.length === 0" class="py-8 text-center text-xs text-slate-400">
               未搜索到匹配的研发需求
             </div>
@@ -408,7 +409,7 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
         确认创建并关联 ({{ tasks.length }})
       </el-button>
     </template>
-  </el-dialog>
+  </AppDrawer>
 </template>
 
 <style scoped>

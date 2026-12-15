@@ -9,6 +9,7 @@ import AssetList from '@/components/assets/AssetList.vue'
 import CopyValue from '@/components/assets/CopyValue.vue'
 import SecretCell from '@/components/assets/SecretCell.vue'
 import ExpiryBadge from '@/components/assets/ExpiryBadge.vue'
+import AppDialog from '@/components/common/AppDialog.vue'
 
 const assets = useAssetsStore()
 const { projectColor } = useProjectColor()
@@ -171,12 +172,11 @@ async function confirmReview() {
   </AssetList>
 
   <!-- Complete Annual Review Dialog -->
-  <el-dialog
+  <AppDialog
     :model-value="Boolean(current)"
     title="登记本次微信年审完成"
-    width="min(430px, 94vw)"
-    :close-on-click-modal="false"
-    align-center
+    size="xs"
+    mode="form"
     @closed="current = undefined"
   >
     <div v-if="current" class="review-dialog-body">
@@ -210,7 +210,7 @@ async function confirmReview() {
         <el-button type="primary" :loading="busy" :disabled="!nextDate" @click="confirmReview">确认完成年审</el-button>
       </div>
     </template>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>

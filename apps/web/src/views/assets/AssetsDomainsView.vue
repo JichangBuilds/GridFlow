@@ -29,6 +29,7 @@ import CopyValue from '@/components/assets/CopyValue.vue'
 import DomainDnsDrawer from '@/components/assets/DomainDnsDrawer.vue'
 import DomainEditDialog from '@/components/assets/DomainEditDialog.vue'
 import ExpiryBadge from '@/components/assets/ExpiryBadge.vue'
+import AppDialog from '@/components/common/AppDialog.vue'
 import { DOMAIN_SOURCE_META, getSubjectPalette } from '@/components/assets/ui'
 
 const route = useRoute()
@@ -701,12 +702,11 @@ onBeforeUnmount(() => {
     />
 
     <!-- Multi-Account Sync Result Dialog -->
-    <el-dialog
+    <AppDialog
       :model-value="Boolean(syncSummary)"
       title="阿里云多主体域名同步结果"
-      width="min(680px, 94vw)"
-      align-center
-      append-to-body
+      size="sm"
+      mode="info"
       @closed="syncSummary = null"
     >
       <div v-if="syncSummary" class="sync-result-body">
@@ -740,7 +740,7 @@ onBeforeUnmount(() => {
       <template #footer>
         <el-button type="primary" @click="syncSummary = null">我知道了</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 

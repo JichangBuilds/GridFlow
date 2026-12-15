@@ -22,6 +22,7 @@ import type {
 } from '@proj-manager/shared'
 import { storageApi } from '@/api'
 import { copyText } from '@/utils/clipboard'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const HUAWEI_OBS_ENDPOINTS = [
   { label: '华北-北京四 (cn-north-4)', value: 'obs.cn-north-4.myhuaweicloud.com' },
@@ -743,16 +744,14 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Add / Edit OBS Config Dialog -->
-    <el-dialog
+    <!-- Add / Edit OBS Config Drawer -->
+    <AppDrawer
       v-model="dialogVisible"
       :title="editingItem ? `编辑对象存储配置 · ${editingItem.name}` : '新增对象存储配置'"
-      width="min(700px, 94vw)"
-      top="6vh"
-      class="obs-config-dialog"
-      :close-on-click-modal="false"
+      size="md"
+      mode="form"
     >
-      <el-form label-position="top">
+      <el-form label-position="top" class="obs-config-form">
         <!-- Basic identity -->
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-x-4">
           <el-form-item label="配置名称" required class="sm:col-span-6">
@@ -985,7 +984,7 @@ onMounted(() => {
           </div>
         </div>
       </template>
-    </el-dialog>
+    </AppDrawer>
   </div>
 </template>
 
@@ -1387,6 +1386,7 @@ onMounted(() => {
 }
 
 .dialog-foot {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1394,7 +1394,7 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
-:deep(.obs-config-dialog .el-form-item) {
+.obs-config-form :deep(.el-form-item) {
   margin-bottom: 12px;
 }
 </style>

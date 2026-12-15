@@ -24,6 +24,7 @@ import { feedbackApi, type UpdateFeedbackItemPayload } from '@/api/feedback'
 import { useAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/clipboard'
 import RichImageField from '@/components/common/RichImageField.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -286,9 +287,10 @@ function formatTime(iso: string) {
 </script>
 
 <template>
-  <el-drawer
+  <AppDrawer
     :model-value="modelValue"
-    size="min(640px, 95vw)"
+    size="md"
+    :destroy-on-close="false"
     :before-close="handleBeforeClose"
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -683,7 +685,7 @@ function formatTime(iso: string) {
         </ol>
       </div>
     </div>
-  </el-drawer>
+  </AppDrawer>
 </template>
 
 <style scoped>

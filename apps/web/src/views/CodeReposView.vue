@@ -31,6 +31,7 @@ import { copyText as writeClipboardText } from '@/utils/clipboard'
 import { useAuthStore } from '@/stores/auth'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import YunxiaoUnboundState from '@/components/yunxiao/YunxiaoUnboundState.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 interface GroupTreeNode {
   group: YunxiaoCodeGroupDTO
@@ -1220,10 +1221,9 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Repo Detail Drawer -->
-    <el-drawer
+    <AppDrawer
       v-model="drawerVisible"
-      size="min(760px, 94vw)"
-      destroy-on-close
+      size="lg"
       :title="activeRepo?.name || '代码库详情'"
     >
       <template v-if="activeRepo">
@@ -1537,7 +1537,7 @@ onBeforeUnmount(() => {
           </el-tab-pane>
         </el-tabs>
       </template>
-    </el-drawer>
+    </AppDrawer>
 
     <YunxiaoBindDialog
       v-model="bindDialogVisible"

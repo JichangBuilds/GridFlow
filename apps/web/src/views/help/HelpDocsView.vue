@@ -47,6 +47,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useMarkdownSplitSync } from '@/composables/useMarkdownSplitSync'
 import HelpMarkdownRenderer from '@/components/help/HelpMarkdownRenderer.vue'
 import HelpSpaceOutlineTree, { type SpaceOutlineNode } from '@/components/help/HelpSpaceOutlineTree.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 import { copyText } from '@/utils/clipboard'
 import {
   HELP_PREVIEW_STORAGE_KEY,
@@ -2114,7 +2115,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 右侧抽屉：文档属性配置 -->
-    <el-drawer v-model="propsDrawerOpen" title="文档属性设置" size="420px">
+    <AppDrawer v-model="propsDrawerOpen" title="文档属性设置" size="sm" :destroy-on-close="false">
       <el-form label-position="top" size="small">
         <el-form-item label="发布范围">
           <el-select v-model="editorForm.siteId" filterable style="width: 100%">
@@ -2167,13 +2168,13 @@ onBeforeUnmount(() => {
           <el-input v-model="editorForm.internalNote" type="textarea" :rows="2" />
         </el-form-item>
       </el-form>
-    </el-drawer>
+    </AppDrawer>
 
     <!-- 右侧抽屉：整本手册导出进度与下载 -->
-    <el-drawer
+    <AppDrawer
       v-model="exportDrawerOpen"
       :title="`${currentSiteObj ? currentSiteObj.name : '帮助中心'} · 手册导出`"
-      size="400px"
+      size="sm"
     >
       <div class="kb-export-drawer">
         <p class="text-xs text-slate-500 m-0 leading-relaxed">
@@ -2236,10 +2237,10 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
-    </el-drawer>
+    </AppDrawer>
 
-    <!-- 栏目新增 / 编辑弹窗 -->
-    <el-dialog v-model="catDialogOpen" :title="editingCatId ? '编辑栏目' : '新建栏目'" width="480px" destroy-on-close>
+    <!-- 栏目新增 / 编辑抽屉 -->
+    <AppDrawer v-model="catDialogOpen" :title="editingCatId ? '编辑栏目' : '新建栏目'" size="sm" mode="form">
       <el-form label-position="top" size="small">
         <div class="grid grid-cols-2 gap-3">
           <el-form-item label="栏目名称" required>
@@ -2295,17 +2296,17 @@ onBeforeUnmount(() => {
         <el-button size="small" @click="catDialogOpen = false">取消</el-button>
         <el-button size="small" type="primary" :loading="catSubmitting" @click="submitCatForm">保存</el-button>
       </template>
-    </el-dialog>
+    </AppDrawer>
 
-    <!-- 历史 .md 相对断链巡检弹窗 -->
-    <el-dialog v-model="brokenDialogOpen" title="历史 .md 相对链接巡检" width="720px" destroy-on-close>
+    <!-- 历史 .md 相对断链巡检抽屉 -->
+    <AppDrawer v-model="brokenDialogOpen" title="历史 .md 相对链接巡检" size="lg">
       <div class="kb-broken-tip">
         <el-icon><Warning /></el-icon>
         <span>
           扫描历史迁移文档中类似 <code>04-用户管理.md</code> 的相对链接。客户门户阅读时已内置自动解析跳转，也可在此一键批量重写为规范 <code>doc:slug</code>。
         </span>
       </div>
-      <el-table v-loading="brokenLoading" :data="brokenLinks" max-height="360" size="small">
+      <el-table v-loading="brokenLoading" :data="brokenLinks" max-height="520" size="small">
         <el-table-column label="文档" prop="docTitle" min-width="150" />
         <el-table-column label="范围" prop="siteLabel" width="135" />
         <el-table-column label="原链接" min-width="190">
@@ -2339,7 +2340,7 @@ onBeforeUnmount(() => {
           一键修复 {{ fixableBrokenCount }} 处
         </el-button>
       </template>
-    </el-dialog>
+    </AppDrawer>
   </div>
 </template>
 

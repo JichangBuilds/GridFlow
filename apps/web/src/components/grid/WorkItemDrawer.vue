@@ -26,6 +26,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
 import RichImageField from '@/components/common/RichImageField.vue'
+import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -261,9 +262,10 @@ function formatTime(iso: string) {
 </script>
 
 <template>
-  <el-drawer
+  <AppDrawer
     :model-value="modelValue"
-    size="min(600px, 94vw)"
+    size="md"
+    :destroy-on-close="false"
     :before-close="handleBeforeClose"
     @update:model-value="emit('update:modelValue', $event)"
   >
@@ -605,7 +607,7 @@ function formatTime(iso: string) {
         </ol>
       </div>
     </div>
-  </el-drawer>
+  </AppDrawer>
 </template>
 
 <style scoped>
