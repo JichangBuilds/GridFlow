@@ -124,7 +124,33 @@ export const ATTACHMENT_ACCEPT_ATTR = ALLOWED_ATTACHMENT_EXTS.map((ext) => `.${e
 
 export const IMAGE_ACCEPT_ATTR = 'image/png,image/jpeg,image/webp,image/gif,image/bmp'
 
-export type AttachmentPreviewMode = 'markdown' | 'pdf' | 'docx' | 'text' | 'none'
+export type AttachmentPreviewMode = 'markdown' | 'pdf' | 'docx' | 'spreadsheet' | 'text' | 'none'
+
+export interface SpreadsheetPreviewCellDTO {
+  v: string
+  rs?: number
+  cs?: number
+  skip?: boolean
+  bold?: boolean
+  bg?: string
+  fg?: string
+  align?: 'left' | 'center' | 'right'
+}
+
+export interface SpreadsheetPreviewSheetDTO {
+  name: string
+  colCount: number
+  totalRows: number
+  totalCols: number
+  truncatedRows: boolean
+  truncatedCols: boolean
+  colWidths: number[]
+  rows: SpreadsheetPreviewCellDTO[][]
+}
+
+export interface SpreadsheetPreviewDTO {
+  sheets: SpreadsheetPreviewSheetDTO[]
+}
 
 export interface AttachmentKindMeta {
   kind: 'word' | 'pdf' | 'markdown' | 'excel' | 'ppt' | 'text' | 'archive' | 'other'
@@ -198,11 +224,22 @@ export function getAttachmentKindMeta(extRaw: string | null | undefined): Attach
       previewMode: 'markdown'
     }
   }
-  if (ext === 'xls' || ext === 'xlsx') {
+  if (ext === 'xlsx') {
     return {
       kind: 'excel',
       badge: 'X',
       label: 'Excel 表格',
+      color: '#15803d',
+      bgColor: '#f0fdf4',
+      borderColor: '#bbf7d0',
+      previewMode: 'spreadsheet'
+    }
+  }
+  if (ext === 'xls') {
+    return {
+      kind: 'excel',
+      badge: 'X',
+      label: 'Excel 97-2003',
       color: '#15803d',
       bgColor: '#f0fdf4',
       borderColor: '#bbf7d0',
@@ -284,6 +321,12 @@ export function buildAttachmentDownloadUrl(url: string): string {
   if (/[?&]download=1(?:&|$)/.test(trimmed)) return trimmed
   const sep = trimmed.includes('?') ? '&' : '?'
   return `${trimmed}${sep}download=1`
+}
+
+export function buildAttachmentPreviewDataUrl(url: string): string {
+  const trimmed = url.trim()
+  if (!trimmed) return ''
+  return trimmed.replace('/api/storage/obs/file?', '/api/storage/obs/file-preview?')
 }
 
 const IMAGE_MD_REGEX = /!\[([^\]]*)\]\(((?:https?:\/\/|\/api\/storage\/)[^\s)]+)\)/g

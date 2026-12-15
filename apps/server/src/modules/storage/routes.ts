@@ -25,6 +25,7 @@ import {
   resolveSafeProxyMime,
   validateAndDetectAttachment
 } from './attachment-validator.js'
+import { parseXlsxPreviewBuffer } from './excel-preview.js'
 import {
   buildObsPresignedPutUrl,
   buildObsPublicUrl,
@@ -1115,6 +1116,54 @@ export async function storageRoutes(app: FastifyInstance) {
       }
       if (err instanceof HuaweiObsError) {
         return reply.code(err.statusCode).send({ message: err.message })
+      }
+      throw err
+    }
+  })
+
+  // 签名代理结构化预览 .xlsx 电子表格（复用同一套签名，免下载多 Sheet 在线渲染）
+  app.get('/api/storage/obs/file-preview', async (request, reply) => {
+    const parsed = z
+      .object({
+        cid: z.coerce.number().int().positive().optional(),
+        key: z.string().min(1).max(512),
+        name: z.string().min(1).max(200),
+        sig: z.string().min(16).max(64)
+      })
+      .safeParse(request.query)
+
+    if (!parsed.success) {
+      return reply.code(400).send({ message: '附件预览参数无效' })
+    }
+
+    const { cid, key, name, sig } = parsed.data
+    const keyExt = extractFileExt(key)
+    if (key.includes('..') || keyExt !== 'xlsx') {
+      return reply.code(400).send({ message: '当前仅支持对 .xlsx 电子表格进行结构化在线预览' })
+    }
+    if (!verifyFileProxySignature(key, name, sig, cid)) {
+      return reply.code(403).send({ message: '附件访问签名无效' })
+    }
+
+    await ensureMigratedObsConfigs()
+
+    const targetRecord =
+      cid !== undefined
+        ? await prisma.storageObsConfig.findUnique({ where: { id: cid } })
+        : await getPrimaryObsRecord()
+
+    if (!targetRecord || !isRecordComplete(targetRecord)) {
+      return reply.code(404).send({ message: '对应的 OBS 存储配置不存在或未配置密钥' })
+    }
+
+    try {
+      const obj = await getObsObject(resolveRuntimeConfig(targetRecord), key, { timeoutMs: 60_000 })
+      const preview = await parseXlsxPreviewBuffer(obj.buffer)
+      reply.header('Cache-Control', 'public, max-age=3600')
+      return preview
+    } catch (err) {
+      if (err instanceof HuaweiObsError) {
+        return reply.code(err.statusCode).send({ code: err.code, message: err.message })
       }
       throw err
     }

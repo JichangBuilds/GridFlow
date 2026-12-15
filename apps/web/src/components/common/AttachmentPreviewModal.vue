@@ -7,15 +7,19 @@ import {
   FullScreen,
   Loading,
   Refresh,
+  Search,
   TopRight,
   WarningFilled,
   ZoomIn,
   ZoomOut
 } from '@element-plus/icons-vue'
 import {
+  buildAttachmentPreviewDataUrl,
   formatFileSize,
   getAttachmentKindMeta,
-  type AttachmentPreviewMode
+  type AttachmentPreviewMode,
+  type SpreadsheetPreviewCellDTO,
+  type SpreadsheetPreviewDTO
 } from '@proj-manager/shared'
 import HelpMarkdownRenderer from '@/components/help/HelpMarkdownRenderer.vue'
 import { copyText } from '@/utils/clipboard'
@@ -31,6 +35,9 @@ const mdViewMode = ref<'rendered' | 'source'>('rendered')
 const csvViewMode = ref<'table' | 'source'>('table')
 const docxZoom = ref(100)
 const docxHostRef = ref<HTMLDivElement | null>(null)
+const spreadsheetData = ref<SpreadsheetPreviewDTO | null>(null)
+const activeSheetIndex = ref(0)
+const sheetSearch = ref('')
 
 let abortController: AbortController | null = null
 
@@ -38,6 +45,64 @@ const kindMeta = computed(() => getAttachmentKindMeta(activeAttachment.value?.ex
 const previewMode = computed<AttachmentPreviewMode>(() => kindMeta.value.previewMode)
 const isCsv = computed(() => (activeAttachment.value?.ext || '').toLowerCase() === 'csv')
 const formattedSize = computed(() => formatFileSize(activeAttachment.value?.size))
+
+const activeSheet = computed(() => {
+  const sheets = spreadsheetData.value?.sheets ?? []
+  return sheets[activeSheetIndex.value] ?? sheets[0] ?? null
+})
+
+const normalizedSheetSearch = computed(() => sheetSearch.value.trim().toLowerCase())
+
+const sheetMatchCount = computed(() => {
+  const kw = normalizedSheetSearch.value
+  const sheet = activeSheet.value
+  if (!kw || !sheet) return 0
+  let count = 0
+  for (const row of sheet.rows) {
+    for (const cell of row) {
+      if (!cell.skip && cell.v && cell.v.toLowerCase().includes(kw)) {
+        count++
+      }
+    }
+  }
+  return count
+})
+
+function columnIndexToLetter(index: number): string {
+  let n = index + 1
+  let result = ''
+  while (n > 0) {
+    const rem = (n - 1) % 26
+    result = String.fromCharCode(65 + rem) + result
+    n = Math.floor((n - 1) / 26)
+  }
+  return result
+}
+
+function isSheetCellMatched(cell: SpreadsheetPreviewCellDTO): boolean {
+  const kw = normalizedSheetSearch.value
+  if (!kw || cell.skip || !cell.v) return false
+  return cell.v.toLowerCase().includes(kw)
+}
+
+function buildCellInlineStyle(cell: SpreadsheetPreviewCellDTO): Record<string, string> | undefined {
+  const style: Record<string, string> = {}
+  if (cell.bold) style.fontWeight = '600'
+  if (cell.align) style.textAlign = cell.align
+  if (cell.bg) style.backgroundColor = cell.bg
+  if (cell.fg) style.color = cell.fg
+  return Object.keys(style).length > 0 ? style : undefined
+}
+
+async function copyCellValue(value: string) {
+  if (!value) return
+  try {
+    await copyText(value)
+    ElMessage.success('已复制单元格内容')
+  } catch {
+    // ignore clipboard error
+  }
+}
 
 const parsedCsvRows = computed<string[][]>(() => {
   if (!isCsv.value || !textContent.value) return []
@@ -108,6 +173,9 @@ async function loadPreviewContent() {
   abortPending()
   errorMsg.value = ''
   textContent.value = ''
+  spreadsheetData.value = null
+  activeSheetIndex.value = 0
+  sheetSearch.value = ''
   if (docxHostRef.value) {
     docxHostRef.value.innerHTML = ''
   }
@@ -126,6 +194,26 @@ async function loadPreviewContent() {
   abortController = controller
 
   try {
+    if (mode === 'spreadsheet') {
+      const previewUrl = buildAttachmentPreviewDataUrl(att.url)
+      const res = await fetch(previewUrl, { signal: controller.signal, credentials: 'same-origin' })
+      if (!res.ok) {
+        let detail = `表格预览加载失败（HTTP ${res.status}）`
+        try {
+          const json = (await res.json()) as { message?: string }
+          if (json?.message) detail = json.message
+        } catch {
+          // ignore non-JSON error body
+        }
+        throw new Error(detail)
+      }
+      const data = (await res.json()) as SpreadsheetPreviewDTO
+      if (controller.signal.aborted) return
+      spreadsheetData.value = data
+      activeSheetIndex.value = 0
+      return
+    }
+
     const res = await fetch(att.url, { signal: controller.signal, credentials: 'same-origin' })
     if (!res.ok) {
       let detail = `加载失败（HTTP ${res.status}）`
@@ -223,9 +311,10 @@ function adjustZoom(delta: number) {
   <el-dialog
     v-model="previewVisible"
     :fullscreen="fullscreen"
-    :width="fullscreen ? '100vw' : 'min(1040px, 95vw)'"
+    :width="fullscreen ? '100vw' : 'min(1080px, 95vw)'"
     top="4vh"
     class="pm-attachment-preview-dialog"
+    modal-class="pm-overlay-backdrop"
     append-to-body
     destroy-on-close
   >
@@ -249,11 +338,35 @@ function adjustZoom(delta: number) {
             <div class="preview-meta">
               <span>{{ kindMeta.label }}</span>
               <span v-if="formattedSize" class="font-mono-code">· {{ formattedSize }}</span>
+              <span
+                v-if="previewMode === 'spreadsheet' && activeSheet && !loading && !errorMsg"
+                class="font-mono-code"
+              >
+                · {{ activeSheet.rows.length }} 行 × {{ activeSheet.colCount }} 列
+              </span>
             </div>
           </div>
         </div>
 
         <div class="preview-toolbar">
+          <!-- Spreadsheet in-sheet search -->
+          <div
+            v-if="previewMode === 'spreadsheet' && activeSheet && activeSheet.rows.length > 0 && !errorMsg"
+            class="sheet-search-box"
+          >
+            <el-input
+              v-model="sheetSearch"
+              size="small"
+              clearable
+              :prefix-icon="Search"
+              placeholder="表内高亮查找..."
+              class="w-40"
+            />
+            <span v-if="normalizedSheetSearch" class="sheet-match-pill font-mono-code">
+              {{ sheetMatchCount }} 处
+            </span>
+          </div>
+
           <!-- Markdown mode switcher -->
           <el-radio-group
             v-if="previewMode === 'markdown' && !errorMsg"
@@ -390,7 +503,79 @@ function adjustZoom(delta: number) {
         </div>
       </div>
 
-      <!-- Non-previewable formats (doc/xls/xlsx/ppt/pptx/zip) -->
+      <!-- XLSX Spreadsheet Preview -->
+      <div v-else-if="previewMode === 'spreadsheet'" class="sheet-preview-shell">
+        <div v-if="spreadsheetData && spreadsheetData.sheets.length > 0" class="sheet-tabs-bar">
+          <div class="sheet-tabs-scroll">
+            <button
+              v-for="(s, idx) in spreadsheetData.sheets"
+              :key="`${s.name}-${idx}`"
+              type="button"
+              class="sheet-tab-btn"
+              :class="{ 'is-active': idx === activeSheetIndex }"
+              @click="activeSheetIndex = idx"
+            >
+              <span>{{ s.name }}</span>
+              <span class="sheet-tab-count font-mono-code">{{ s.rows.length }}</span>
+            </button>
+          </div>
+          <span class="sheet-tip-hint">双击单元格可复制内容</span>
+        </div>
+
+        <div
+          v-if="activeSheet && (activeSheet.truncatedRows || activeSheet.truncatedCols)"
+          class="sheet-truncate-banner"
+        >
+          当前工作表共 {{ activeSheet.totalRows }} 行 × {{ activeSheet.totalCols }} 列，在线预览仅展示前
+          {{ activeSheet.rows.length }} 行 × {{ activeSheet.colCount }} 列；如需查看完整内容请下载原文件。
+        </div>
+
+        <div v-if="!activeSheet || activeSheet.rows.length === 0" class="preview-state">
+          <div class="text-sm font-medium text-slate-600">当前工作表暂无数据内容</div>
+          <div class="text-xs text-slate-400 mt-1">可切换其他工作表页签或下载原文件查看</div>
+        </div>
+
+        <div v-else class="sheet-grid-scroll">
+          <table class="xlsx-table">
+            <colgroup>
+              <col style="width: 44px" />
+              <col
+                v-for="(w, cIdx) in activeSheet.colWidths"
+                :key="cIdx"
+                :style="{ width: `${w}px`, minWidth: `${w}px` }"
+              />
+            </colgroup>
+            <thead>
+              <tr>
+                <th class="xlsx-corner-th">#</th>
+                <th v-for="cIdx in activeSheet.colCount" :key="cIdx" class="xlsx-col-th font-mono-code">
+                  {{ columnIndexToLetter(cIdx - 1) }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, rIdx) in activeSheet.rows" :key="rIdx">
+                <th class="xlsx-row-th font-mono-code">{{ rIdx + 1 }}</th>
+                <template v-for="(cell, cIdx) in row" :key="cIdx">
+                  <td
+                    v-if="!cell.skip"
+                    :rowspan="cell.rs"
+                    :colspan="cell.cs"
+                    class="xlsx-td"
+                    :class="{ 'is-match': isSheetCellMatched(cell) }"
+                    :style="buildCellInlineStyle(cell)"
+                    @dblclick="copyCellValue(cell.v)"
+                  >
+                    {{ cell.v }}
+                  </td>
+                </template>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Non-previewable formats (doc/xls/ppt/pptx/zip) -->
       <div v-else class="preview-state">
         <div
           class="fallback-badge font-mono-code"
@@ -412,7 +597,9 @@ function adjustZoom(delta: number) {
           {{
             activeAttachment.ext === 'doc'
               ? '旧版 Word 97-2003 (.doc) 暂不支持浏览器免下载渲染，建议直接下载后使用 Word / WPS 打开（.docx 格式支持直接在线预览）。'
-              : '该格式暂不支持浏览器直接免下载预览，请点击下方按钮下载到本地打开。'
+              : activeAttachment.ext === 'xls'
+                ? '旧版 Excel 97-2003 (.xls) 暂不支持浏览器免下载预览，请下载后打开（.xlsx 格式支持多 Sheet 在线预览）。'
+                : '该格式暂不支持浏览器直接免下载预览，请点击下方按钮下载到本地打开。'
           }}
         </p>
         <el-button type="primary" :icon="Download" @click="handleDownload">
@@ -479,6 +666,22 @@ function adjustZoom(delta: number) {
   gap: 8px;
   flex-wrap: wrap;
   flex-shrink: 0;
+}
+
+.sheet-search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sheet-match-pill {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fcd34d;
+  white-space: nowrap;
 }
 
 .zoom-controls {
@@ -641,5 +844,170 @@ function adjustZoom(delta: number) {
 .docx-host :deep(section.pm-docx) {
   box-shadow: 0 3px 16px rgba(15, 23, 42, 0.12) !important;
   margin-bottom: 16px !important;
+}
+
+/* XLSX Spreadsheet Preview */
+.sheet-preview-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+}
+
+.sheet-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.sheet-tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.sheet-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.sheet-tab-btn:hover {
+  background: #eef2f6;
+  color: #0f172a;
+}
+
+.sheet-tab-btn.is-active {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #15803d;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.sheet-tab-count {
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.sheet-tab-btn.is-active .sheet-tab-count {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.sheet-tip-hint {
+  font-size: 11px;
+  color: #94a3b8;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sheet-truncate-banner {
+  padding: 6px 12px;
+  background: #fffbeb;
+  border-bottom: 1px solid #fde68a;
+  color: #b45309;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.sheet-grid-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #ffffff;
+}
+
+.xlsx-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: max-content;
+  min-width: 100%;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #1e293b;
+}
+
+.xlsx-corner-th {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  background: #f1f5f9;
+  border-right: 1px solid #cbd5e1;
+  border-bottom: 1px solid #cbd5e1;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  height: 26px;
+}
+
+.xlsx-col-th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #f8fafc;
+  border-right: 1px solid #e2e8f0;
+  border-bottom: 1px solid #cbd5e1;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  height: 26px;
+  padding: 0 6px;
+}
+
+.xlsx-row-th {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #f8fafc;
+  border-right: 1px solid #cbd5e1;
+  border-bottom: 1px solid #e2e8f0;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  padding: 4px 6px;
+  user-select: none;
+}
+
+.xlsx-td {
+  border-right: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+  padding: 5px 9px;
+  vertical-align: middle;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #ffffff;
+}
+
+.xlsx-td.is-match {
+  background-color: #fef08a !important;
+  color: #854d0e !important;
+  outline: 1.5px solid #eab308;
+  outline-offset: -1.5px;
 }
 </style>

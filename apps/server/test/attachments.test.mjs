@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import ExcelJS from 'exceljs'
 import {
   buildAttachmentDownloadUrl,
+  buildAttachmentPreviewDataUrl,
   composeRichContent,
   formatRichTextSummary,
   getAttachmentKindMeta,
@@ -15,6 +17,7 @@ import {
   resolveSafeProxyMime,
   validateAndDetectAttachment
 } from '../src/modules/storage/attachment-validator.ts'
+import { parseXlsxPreviewBuffer } from '../src/modules/storage/excel-preview.ts'
 import { env } from '../src/config/env.ts'
 import { decryptAssetSecret, encryptAssetSecret } from '../src/lib/crypto.ts'
 import { HttpError } from '../src/lib/errors.ts'
@@ -83,7 +86,12 @@ test('附件下载链接与类型元数据映射准确', () => {
   assert.equal(getAttachmentKindMeta('pdf').previewMode, 'pdf')
   assert.equal(getAttachmentKindMeta('md').previewMode, 'markdown')
   assert.equal(getAttachmentKindMeta('csv').previewMode, 'text')
-  assert.equal(getAttachmentKindMeta('xlsx').previewMode, 'none')
+  assert.equal(getAttachmentKindMeta('xlsx').previewMode, 'spreadsheet')
+  assert.equal(getAttachmentKindMeta('xls').previewMode, 'none')
+  assert.equal(
+    buildAttachmentPreviewDataUrl(base),
+    '/api/storage/obs/file-preview?cid=1&key=a.docx&name=a.docx&sig=1234567890abcdef12345678'
+  )
 })
 
 test('后端附件校验器正确校验白名单、文件头魔数、大小与防 XSS 响应头', () => {
@@ -234,4 +242,44 @@ test('加密凭据解密支持密钥派生链平滑兼容且能拦截畸形密�
     env.ASSET_SECRET_KEY = prevAssetKey
     env.YUNXIAO_TOKEN_SECRET = prevYunxiaoKey
   }
+})
+
+test('parseXlsxPreviewBuffer 正确解析多 Sheet、合并单元格、公式结果与表头配色', async () => {
+  const wb = new ExcelJS.Workbook()
+  const ws1 = wb.addWorksheet('需求清单')
+  ws1.columns = [
+    { width: 16 },
+    { width: 24 },
+    { width: 12 }
+  ]
+  ws1.mergeCells('A1:C1')
+  const titleCell = ws1.getCell('A1')
+  titleCell.value = '2026 需求总表'
+  titleCell.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+  titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } }
+  titleCell.alignment = { horizontal: 'center' }
+
+  ws1.addRow(['模块', '需求内容', '工时'])
+  ws1.addRow(['门诊', '支持附件预览', { formula: '1+2', result: 3 }])
+
+  const ws2 = wb.addWorksheet('空表')
+  ws2.getCell('A1').value = ''
+
+  const rawBuf = Buffer.from(await wb.xlsx.writeBuffer())
+  const preview = await parseXlsxPreviewBuffer(rawBuf)
+
+  assert.equal(preview.sheets.length, 2)
+  assert.equal(preview.sheets[0].name, '需求清单')
+  assert.equal(preview.sheets[0].colCount, 3)
+  assert.equal(preview.sheets[0].rows.length, 3)
+  assert.equal(preview.sheets[0].rows[0][0].v, '2026 需求总表')
+  assert.equal(preview.sheets[0].rows[0][0].cs, 3)
+  assert.equal(preview.sheets[0].rows[0][0].bold, true)
+  assert.equal(preview.sheets[0].rows[0][0].bg, '#1E293B')
+  assert.equal(preview.sheets[0].rows[0][0].fg, '#FFFFFF')
+  assert.equal(preview.sheets[0].rows[0][1].skip, true)
+  assert.equal(preview.sheets[0].rows[0][2].skip, true)
+  assert.equal(preview.sheets[0].rows[2][2].v, '3')
+  assert.equal(preview.sheets[1].name, '空表')
+  assert.equal(preview.sheets[1].rows.length, 0)
 })
