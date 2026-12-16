@@ -4,12 +4,14 @@ import { ensureDatabaseSchema } from './lib/db-bootstrap.js'
 import { prisma } from './lib/prisma.js'
 import { ensureRbacInitialized } from './lib/rbac.js'
 import { ensureDemoPortalInitialized } from './modules/demo-portal/bootstrap.js'
+import { ensureBacklogFeedbackItemsRepaired } from './modules/feedback/repair.js'
 
 async function start() {
   try {
     await ensureDatabaseSchema()
     await ensureRbacInitialized()
     await ensureDemoPortalInitialized()
+    await ensureBacklogFeedbackItemsRepaired()
   } catch (err) {
     console.error(err instanceof Error ? err.message : err)
     await prisma.$disconnect()

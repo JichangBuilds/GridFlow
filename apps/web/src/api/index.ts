@@ -13,6 +13,7 @@ import type {
   PermissionCode,
   ProjectCategory,
   ProjectDTO,
+  ReturnWorkItemsToFeedbackResult,
   RoleDTO,
   RoleMemberDTO,
   SliderCaptchaChallengeDTO,
@@ -499,6 +500,13 @@ export const workItemApi = {
     const { data } = await apiClient.post<{ deletedCount: number }>('/work-items/batch-delete', {
       ids
     })
+    return data
+  },
+  async returnToFeedback(ids: number[]) {
+    const { data } = await apiClient.post<ReturnWorkItemsToFeedbackResult>(
+      '/work-items/return-to-feedback',
+      { ids }
+    )
     return data
   },
   async logs(id: number) {

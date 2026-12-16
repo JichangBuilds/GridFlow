@@ -10,6 +10,7 @@ import { sprintRoutes } from '../src/modules/sprints/routes.ts'
 import { excelRoutes } from '../src/modules/excel/routes.ts'
 import { workItemRoutes } from '../src/modules/work-items/routes.ts'
 import { feedbackRoutes } from '../src/modules/feedback/routes.ts'
+import { ensureBacklogFeedbackItemsRepaired } from '../src/modules/feedback/repair.ts'
 import { registerDomainRoutes } from '../src/modules/assets/domains-routes.ts'
 
 const url = new URL(process.env.DATABASE_URL)
@@ -312,4 +313,61 @@ scenario('域名支持关联多个项目、按任意关联项目筛选、清空�
   assert.deepEqual(afterClear.items[0].projectIds, [])
   assert.equal(afterClear.items[0].projectId, null)
   assert.equal(afterClear.items[0].project, null)
+})
+
+scenario('客户反馈转入迭代后可退回客户反馈池，且启动修复脚本能安全清理待办池中的历史反馈需求', async ({ tx, key, projectId, sprint, item, board, feedback, request }) => {
+  const sp = await sprint('cur')
+  const b = await board('fb')
+  const fb1 = await feedback(b.id, 1, { status: 'CONFIRMED' })
+  const fb2 = await feedback(b.id, 2, { status: 'CONFIRMED' })
+  const fb3 = await feedback(b.id, 3, { status: 'CONFIRMED' })
+
+  // 1. 客户反馈转入当前迭代，然后通过退回接口退回客户反馈池
+  const converted = await request('POST', `feedback/items/${fb1.id}/convert`, {
+    tasks: [{ projectId, type: 'REQ', description: key + 'fb1', priority: 'P1', sprintId: sp.id }]
+  }, 201)
+  const wi1 = converted.workItems[0]
+  assert.equal(wi1.createdFromFeedback, true)
+  assert.equal(converted.feedback.status, 'SCHEDULED')
+
+  const returned1 = await request('POST', 'work-items/return-to-feedback', { ids: [wi1.id] })
+  assert.deepEqual(returned1.deletedWorkItemIds, [wi1.id])
+  assert.deepEqual(returned1.affectedFeedbackIds, [fb1.id])
+  assert.equal(await tx.workItem.findUnique({ where: { id: wi1.id } }), null)
+  assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: fb1.id } })).status, 'CONFIRMED')
+  assert.equal(await tx.feedbackWorkItemLink.count({ where: { feedbackId: fb1.id } }), 0)
+
+  // 2. 标准产品需求手动关联客户反馈，退回客户反馈池时保留原研发需求仅解除关联
+  const stdWork = await item('std', { sprintId: sp.id, status: 'NOT_STARTED' })
+  await request('POST', `feedback/items/${fb2.id}/links`, { workItemId: stdWork.id })
+  assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: fb2.id } })).status, 'SCHEDULED')
+  const returned2 = await request('POST', 'work-items/return-to-feedback', { ids: [stdWork.id] })
+  assert.deepEqual(returned2.deletedWorkItemIds, [])
+  assert.deepEqual(returned2.unlinkedWorkItemIds, [stdWork.id])
+  assert.notEqual(await tx.workItem.findUnique({ where: { id: stdWork.id } }), null)
+  assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: fb2.id } })).status, 'CONFIRMED')
+
+  // 3. 模拟生产环境历史脏数据：客户反馈转入迭代后又被退回产品待办池（sprintId=null, UNSCHEDULED）
+  const converted3 = await request('POST', `feedback/items/${fb3.id}/convert`, {
+    tasks: [{ projectId, type: 'REQ', description: key + 'fb3', priority: 'P1', sprintId: sp.id }]
+  }, 201)
+  const wi3 = converted3.workItems[0]
+  await request('PATCH', `work-items/${wi3.id}`, { sprintId: null })
+  assert.equal((await tx.workItem.findUnique({ where: { id: wi3.id } })).status, 'UNSCHEDULED')
+  assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: fb3.id } })).status, 'CONFIRMED')
+  // 纯产品待办不受影响
+  const pureBacklog = await item('pure', { sprintId: null, status: 'UNSCHEDULED' })
+
+  const scoped = new Proxy(tx, {
+    get(target, prop) {
+      if (prop !== '$transaction') return target[prop]
+      return fn => fn(tx)
+    }
+  })
+  const repairRes = await ensureBacklogFeedbackItemsRepaired(scoped, { force: true, silent: true })
+  assert.ok(repairRes.repairedWorkItemCodes.includes(wi3.code))
+  assert.equal(await tx.workItem.findUnique({ where: { id: wi3.id } }), null)
+  assert.notEqual(await tx.workItem.findUnique({ where: { id: pureBacklog.id } }), null)
+  assert.equal(await tx.feedbackWorkItemLink.count({ where: { feedbackId: fb3.id } }), 0)
+  assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: fb3.id } })).status, 'CONFIRMED')
 })

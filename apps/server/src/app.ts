@@ -27,6 +27,7 @@ import { systemRoutes } from './modules/system/routes.js'
 import { helpRoutes } from './modules/help/routes.js'
 import { demoPortalRoutes } from './modules/demo-portal/routes.js'
 import { registerDemoHealthScheduler } from './modules/demo-portal/health.js'
+import { appReleaseRoutes } from './modules/app-release/routes.js'
 import { registerOperationLogHook } from './plugins/operation-log.js'
 import { registerLogRetention } from './lib/log-retention.js'
 
@@ -102,6 +103,7 @@ export async function buildApp() {
   await helpRoutes(app)
   await demoPortalRoutes(app)
   registerDemoHealthScheduler(app)
+  await appReleaseRoutes(app)
 
   // Serve built Vue frontend in production if present
   const webDistDir = path.resolve(__dirname, '../../web/dist')

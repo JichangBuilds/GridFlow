@@ -620,7 +620,7 @@ export async function feedbackRoutes(
     let confirmedUnlinkedCount = 0
     for (const r of rows) {
       if (r.status === 'PENDING') pendingCount++
-      else if (r.status === 'CONFIRMED' && r._count.workItemLinks === 0) confirmedUnlinkedCount++
+      else if (r.status === 'CONFIRMED') confirmedUnlinkedCount++
     }
 
     return {

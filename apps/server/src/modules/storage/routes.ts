@@ -8,11 +8,13 @@ import {
   extractFileExt,
   IMAGE_UPLOAD_PERMISSIONS,
   isAllowedAttachmentExt,
+  type AppReleasePackageType,
   type HuaweiObsAccessMode,
   type HuaweiObsAcl,
   type HuaweiObsConfigDTO,
   type HuaweiObsTestResultDTO,
   type StorageObsConfigItemDTO,
+  type UploadedAppPackageDTO,
   type UploadedFileDTO,
   type UploadedImageDTO
 } from '@proj-manager/shared'
@@ -25,6 +27,7 @@ import {
   resolveSafeProxyMime,
   validateAndDetectAttachment
 } from './attachment-validator.js'
+import { extractWgtManifestMeta } from '../app-release/wgt-manifest.js'
 import { parseXlsxPreviewBuffer } from './excel-preview.js'
 import {
   buildObsPresignedPutUrl,
@@ -657,6 +660,109 @@ export async function uploadDemoAssetToPrimaryObs(
   }
 }
 
+const APP_PACKAGE_MAX_BYTES = 150 * 1024 * 1024
+const APP_PACKAGE_EXT_SET = new Set(['wgt', 'apk', 'ipa', 'hap', 'zip'])
+
+function isZipArchiveBuffer(buffer: Buffer): boolean {
+  return (
+    buffer.length >= 4 &&
+    buffer[0] === 0x50 && // P
+    buffer[1] === 0x4b && // K
+    (buffer[2] === 0x03 || buffer[2] === 0x05 || buffer[2] === 0x07) &&
+    (buffer[3] === 0x04 || buffer[3] === 0x06 || buffer[3] === 0x08)
+  )
+}
+
+function inferPackageTypeFromExt(ext: string): AppReleasePackageType {
+  if (ext === 'apk') return 'APK'
+  if (ext === 'ipa') return 'IPA'
+  if (ext === 'hap') return 'HAP'
+  return 'WGT'
+}
+
+function resolveAppPackageMime(ext: string): string {
+  if (ext === 'apk') return 'application/vnd.android.package-archive'
+  return 'application/octet-stream'
+}
+
+export async function uploadAppPackageToPrimaryObs(
+  buffer: Buffer,
+  filename: string,
+  appKey: string
+): Promise<UploadedAppPackageDTO> {
+  const primary = await getPrimaryObsRecord()
+  if (!primary || !primary.enabled || !isRecordComplete(primary)) {
+    throw new HuaweiObsError(
+      422,
+      '尚未设置并启用对象存储主配置，请前往「系统管理 → 对象存储」配置 OBS，或直接在表单中填写外部安装包地址',
+      'OBS_NOT_CONFIGURED'
+    )
+  }
+
+  if (buffer.length === 0) {
+    throw new HuaweiObsError(400, '安装包内容为空，请重新选择', 'EMPTY_FILE')
+  }
+  if (buffer.length > APP_PACKAGE_MAX_BYTES) {
+    throw new HuaweiObsError(400, '单个版本包大小不能超过 150MB', 'FILE_TOO_LARGE')
+  }
+
+  const ext = extractFileExt(filename || '')
+  if (!APP_PACKAGE_EXT_SET.has(ext)) {
+    throw new HuaweiObsError(
+      400,
+      '仅支持上传 .wgt / .apk / .ipa / .hap / .zip 格式的应用安装包',
+      'UNSUPPORTED_PACKAGE_TYPE'
+    )
+  }
+  if (!isZipArchiveBuffer(buffer)) {
+    throw new HuaweiObsError(
+      400,
+      '安装包格式校验失败（非有效 ZIP 归档头），请确认文件未损坏',
+      'INVALID_PACKAGE_ARCHIVE'
+    )
+  }
+
+  const checksumSha256 = crypto.createHash('sha256').update(buffer).digest('hex')
+  const checksumMd5 = crypto.createHash('md5').update(buffer).digest('hex')
+  const packageType = inferPackageTypeFromExt(ext)
+  const contentType = resolveAppPackageMime(ext)
+  const wgtMeta = packageType === 'WGT' ? extractWgtManifestMeta(buffer) : null
+
+  const runtimeCfg = resolveRuntimeConfig(primary)
+  const basePrefix = normalizeObsPrefix(runtimeCfg.pathPrefix) || DEFAULT_PATH_PREFIX
+  const safeAppKey = (appKey || 'app').replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase().slice(0, 48) || 'app'
+  const safeName = (filename || `${safeAppKey}.${ext}`).replace(/[\\/]/g, '_').slice(0, 160)
+  const now = dayjs()
+  const storedName = `${now.format('YYYYMMDD-HHmmss')}-${checksumSha256.slice(0, 8)}.${ext}`
+  const key = `${basePrefix}/app-releases/${safeAppKey}/${now.format('YYYYMM')}/${storedName}`
+
+  await putObsObject(runtimeCfg, {
+    key,
+    body: buffer,
+    contentType,
+    timeoutMs: 120_000
+  })
+
+  const url =
+    primary.accessMode === 'proxy'
+      ? buildSignedFileProxyUrl(primary.id, key, safeName)
+      : buildObsPublicUrl(runtimeCfg, key)
+
+  return {
+    url,
+    key,
+    fileName: safeName,
+    fileSize: buffer.length,
+    packageType,
+    checksumSha256,
+    checksumMd5,
+    detectedVersionName: wgtMeta?.versionName ?? null,
+    detectedVersionCode: wgtMeta?.versionCode ?? null,
+    detectedUniAppId: wgtMeta?.uniAppId ?? null,
+    detectedAppName: wgtMeta?.appName ?? null
+  }
+}
+
 export async function storageRoutes(app: FastifyInstance) {
   // ================= Multi-Config Management (Admin) =================
 
@@ -1159,7 +1265,9 @@ export async function storageRoutes(app: FastifyInstance) {
 
     const { cid, key, name, sig, download } = parsed.data
     const keyExt = extractFileExt(key)
-    if (key.includes('..') || !isAllowedAttachmentExt(keyExt)) {
+    const isAppPkg = APP_PACKAGE_EXT_SET.has(keyExt)
+    const isAttachment = isAllowedAttachmentExt(keyExt)
+    if (key.includes('..') || (!isAttachment && !isAppPkg)) {
       return reply.code(400).send({ message: '非法的附件路径或格式' })
     }
     if (!verifyFileProxySignature(key, name, sig, cid)) {
@@ -1179,8 +1287,12 @@ export async function storageRoutes(app: FastifyInstance) {
       return reply.code(404).send({ message: '对应的 OBS 存储配置不存在或未配置密钥' })
     }
 
-    const inline = download !== '1' && canInlinePreviewExt(keyExt)
-    const contentType = resolveSafeProxyMime(keyExt)
+    const inline = !isAppPkg && isAttachment && download !== '1' && canInlinePreviewExt(keyExt)
+    const contentType = isAppPkg
+      ? resolveAppPackageMime(keyExt)
+      : isAttachment
+        ? resolveSafeProxyMime(keyExt)
+        : 'application/octet-stream'
     const disposition = buildContentDisposition(name, inline)
 
     const sendFile = (obj: { buffer: Buffer; etag: string | null }) => {

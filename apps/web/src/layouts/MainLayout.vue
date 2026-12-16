@@ -19,6 +19,7 @@ import {
   FolderOpened,
   Guide,
   HomeFilled,
+  Iphone,
   Key,
   Link,
   List,
@@ -36,6 +37,7 @@ import {
   Tickets,
   Tools,
   TopRight,
+  UploadFilled,
   User
 } from '@element-plus/icons-vue'
 import { ASSET_READ_PERMISSIONS, type PermissionCode } from '@proj-manager/shared'
@@ -57,7 +59,7 @@ interface NavChild {
 }
 
 interface NavGroup {
-  key: 'project' | 'devops' | 'assets' | 'help' | 'demo' | 'system'
+  key: 'project' | 'devops' | 'release' | 'assets' | 'help' | 'demo' | 'system'
   label: string
   icon: Component
   showYunxiaoStatus?: boolean
@@ -76,6 +78,7 @@ function readSavedGroups(): Record<NavGroup['key'], boolean> {
   const defaults: Record<NavGroup['key'], boolean> = {
     project: true,
     devops: true,
+    release: true,
     assets: true,
     help: true,
     demo: true,
@@ -88,6 +91,7 @@ function readSavedGroups(): Record<NavGroup['key'], boolean> {
     return {
       project: typeof parsed.project === 'boolean' ? parsed.project : true,
       devops: typeof parsed.devops === 'boolean' ? parsed.devops : true,
+      release: typeof parsed.release === 'boolean' ? parsed.release : true,
       assets: typeof parsed.assets === 'boolean' ? parsed.assets : true,
       help: typeof parsed.help === 'boolean' ? parsed.help : true,
       demo: typeof parsed.demo === 'boolean' ? parsed.demo : true,
@@ -135,6 +139,20 @@ const navGroups = computed<NavGroup[]>(() => {
       children: [
         { name: 'code-repos', path: '/code-repos', label: '代码管理', icon: FolderOpened, permission: 'devops:repo:view' },
         { name: 'deployments', path: '/deployments', label: '服务部署', icon: Promotion, permission: 'devops:deploy:view' }
+      ]
+    },
+    {
+      key: 'release',
+      label: '版本发布',
+      icon: UploadFilled,
+      children: [
+        {
+          name: 'release-app-updates',
+          path: '/release/app-updates',
+          label: '应用热更新',
+          icon: Iphone,
+          permission: 'release:app:view'
+        }
       ]
     },
     {

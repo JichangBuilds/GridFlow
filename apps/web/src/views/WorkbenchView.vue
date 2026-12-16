@@ -305,7 +305,7 @@ const kpiCards = computed<KpiCardItem[]>(() => {
         label: primaryLabel,
         value: String(primaryVal),
         unit: '条',
-        note: `待确认 ${fb.pendingCount} · 待转研发 ${fb.confirmedUnlinkedCount} · 产线 ${fb.totalBoards}`,
+        note: `待确认 ${fb.pendingCount} · 待排期 ${fb.confirmedUnlinkedCount} · 产线 ${fb.totalBoards}`,
         accent: fb.pendingCount > 0 ? 'warning' : fb.confirmedUnlinkedCount > 0 ? 'indigo' : 'success',
         clickable: true,
         onClick: () =>
@@ -686,6 +686,12 @@ function handleItemUpdated(updated: WorkItemDTO) {
   }
   void loadOverview(true)
   void workspace.refreshSprints()
+}
+
+function handleItemReturnedToFeedback() {
+  void loadOverview(true)
+  void workspace.refreshSprints()
+  if (auth.can('feedback:view')) void feedbackStore.refreshSummary()
 }
 
 async function handleYunxiaoSaved() {
@@ -1129,6 +1135,7 @@ onMounted(async () => {
       v-model="drawerVisible"
       :item="activeItem"
       @updated="handleItemUpdated"
+      @returned-to-feedback="handleItemReturnedToFeedback"
     />
 
     <ReportExportModal

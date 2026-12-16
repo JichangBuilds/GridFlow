@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, CopyDocument, Delete, Link, Plus } from '@element-plus/icons-vue'
+import { Check, CopyDocument, Delete, Link, Plus, RefreshLeft } from '@element-plus/icons-vue'
 import {
   FEEDBACK_PRIORITY_LIST,
   FEEDBACK_SOURCE_LABELS,
@@ -20,6 +20,7 @@ import {
   type FeedbackType,
   type WorkItemPriority
 } from '@proj-manager/shared'
+import { workItemApi } from '@/api'
 import { feedbackApi, type UpdateFeedbackItemPayload } from '@/api/feedback'
 import { useAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/clipboard'
@@ -40,6 +41,7 @@ const emit = defineEmits<{
   (e: 'deleted', itemId: number): void
   (e: 'open-convert', item: CustomerFeedbackItemDTO, tab: 'create' | 'link'): void
   (e: 'open-work-item', workItemId: number): void
+  (e: 'work-item-returned'): void
 }>()
 
 const auth = useAuthStore()
@@ -48,6 +50,11 @@ const canReview = computed(() => auth.can('feedback:review'))
 const canSubmit = computed(() => auth.canAny(['feedback:submit', 'feedback:review']))
 const canSelfSubmit = computed(() => auth.can('feedback:submit'))
 const canConvert = computed(() => auth.can('feedback:convert'))
+const canReturnLinkedWorkItem = computed(
+  () =>
+    auth.can('work_item:manage_all') ||
+    (canConvert.value && auth.can('work_item:write'))
+)
 const canDeleteAny = computed(() => auth.can('feedback:delete'))
 const canEditDraftFields = computed(() => {
   if (!props.item) return false
@@ -72,6 +79,7 @@ const patchingMeta = ref(false)
 const savingText = ref(false)
 const deletingItem = ref(false)
 const unlinkingId = ref<number | null>(null)
+const returningWorkItemId = ref<number | null>(null)
 const copiedCode = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -197,6 +205,36 @@ async function saveTexts() {
     await refreshLogs(updated.id)
   } finally {
     savingText.value = false
+  }
+}
+
+async function handleReturnWorkItem(workItemId: number, code: string) {
+  if (!props.item || !canReturnLinkedWorkItem.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确定将研发需求 ${code} 退回客户反馈池吗？若该需求由客户反馈转入生成，将一并移出当前迭代/待办池并使本条反馈回到「待排期」。`,
+      '退回客户反馈池',
+      {
+        type: 'warning',
+        confirmButtonText: '确认退回',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+  returningWorkItemId.value = workItemId
+  try {
+    const res = await workItemApi.returnToFeedback([workItemId])
+    ElMessage.success(
+      res.deletedWorkItemIds.includes(workItemId)
+        ? `已将 ${code} 移出研发排期并退回客户反馈池`
+        : `已解除与标准需求 ${code} 的关联并退回待排期`
+    )
+    emit('work-item-returned')
+    await refreshLogs(props.item.id)
+  } finally {
+    returningWorkItemId.value = null
   }
 }
 
@@ -584,16 +622,30 @@ function formatTime(iso: string) {
               </div>
               <div class="text-xs text-slate-600 truncate mt-1">{{ formatRichTextSummary(wi.description, 140) }}</div>
             </div>
-            <el-button
-              v-if="canConvert"
-              size="small"
-              link
-              type="danger"
-              :icon="Delete"
-              :loading="unlinkingId === wi.workItemId"
-              title="取消关联"
-              @click.stop="handleUnlink(wi.workItemId, wi.code)"
-            />
+            <div class="flex items-center gap-1 shrink-0">
+              <el-button
+                v-if="canReturnLinkedWorkItem && wi.status !== 'RELEASED'"
+                size="small"
+                link
+                type="warning"
+                :icon="RefreshLeft"
+                :loading="returningWorkItemId === wi.workItemId"
+                title="退回客户反馈池（移出迭代/待办池）"
+                @click.stop="handleReturnWorkItem(wi.workItemId, wi.code)"
+              >
+                退回反馈池
+              </el-button>
+              <el-button
+                v-if="canConvert"
+                size="small"
+                link
+                type="danger"
+                :icon="Delete"
+                :loading="unlinkingId === wi.workItemId"
+                title="仅取消关联（保留研发需求）"
+                @click.stop="handleUnlink(wi.workItemId, wi.code)"
+              />
+            </div>
           </div>
         </div>
       </div>

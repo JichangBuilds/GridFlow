@@ -11,12 +11,14 @@ import {
   Loading,
   Paperclip,
   Picture,
-  Plus
+  Plus,
+  RefreshLeft
 } from '@element-plus/icons-vue'
 import {
   ATTACHMENT_ACCEPT_ATTR,
   canDeleteWorkItem,
   canEditWorkItem,
+  canReturnWorkItemToFeedback,
   composeRichContent,
   extractFileExt,
   getAttachmentKindMeta,
@@ -41,6 +43,7 @@ import { storageApi, workItemApi, type CreateWorkItemPayload } from '@/api'
 import { openAttachmentPreview } from '@/composables/useAttachmentPreview'
 import { useDragSelect } from '@/composables/useDragSelect'
 import { useAuthStore } from '@/stores/auth'
+import { useFeedbackStore } from '@/stores/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
 import WorkItemDraftRow, { type DraftModel } from './WorkItemDraftRow.vue'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
@@ -78,6 +81,7 @@ const emit = defineEmits<{
 }>()
 
 const auth = useAuthStore()
+const feedbackStore = useFeedbackStore()
 const workspace = useWorkspaceStore()
 const gridScrollRef = ref<HTMLDivElement | null>(null)
 
@@ -117,6 +121,10 @@ function canDeleteItem(item: WorkItemDTO) {
   return !props.readonly && canDeleteWorkItem(item, auth.user)
 }
 
+function canReturnItemToFeedback(item: WorkItemDTO) {
+  return !props.readonly && canReturnWorkItemToFeedback(item, auth.user)
+}
+
 const assignableSprints = computed(() =>
   canManageAll.value ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
 )
@@ -140,6 +148,13 @@ const canBatchDelete = computed(() => {
     const it = byId.get(id)
     return it ? canDeleteItem(it) : false
   })
+})
+const selectedReturnableFeedbackItems = computed(() => {
+  if (!selectedIds.value.length) return []
+  const byId = new Map(props.items.map((i) => [i.id, i]))
+  return selectedIds.value
+    .map((id) => byId.get(id))
+    .filter((it): it is WorkItemDTO => Boolean(it && canReturnItemToFeedback(it)))
 })
 
 watch(
@@ -424,6 +439,16 @@ const pickerOptions = computed<PickerOption[]>(() => {
       break
     case 'sprint':
       list = [
+        ...(canReturnItemToFeedback(item)
+          ? [
+              {
+                value: '__return_feedback__',
+                label: '退回客户反馈池（取消本次排期）',
+                dotColor: '#2563eb',
+                active: false
+              }
+            ]
+          : []),
         { value: null, label: '未排期（退回产品待办）', active: item.sprintId === null },
         ...assignableSprints.value.map((s) => ({
           value: s.id,
@@ -527,8 +552,12 @@ async function selectPickerOption(opt: PickerOption) {
     await patchField(item, { priority: opt.value as WorkItemPriority })
   } else if (kind === 'owner' && opt.value !== item.ownerId) {
     await patchField(item, { ownerId: opt.value as number | null })
-  } else if (kind === 'sprint' && opt.value !== item.sprintId) {
-    await patchField(item, { sprintId: opt.value as number | null })
+  } else if (kind === 'sprint') {
+    if (opt.value === '__return_feedback__') {
+      await handleReturnToFeedback([item])
+    } else if (opt.value !== item.sprintId) {
+      await patchField(item, { sprintId: opt.value as number | null })
+    }
   } else if (kind === 'status' && typeof opt.value === 'string' && opt.value !== item.status) {
     await patchField(item, { status: opt.value as WorkItemStatus })
   }
@@ -1020,6 +1049,82 @@ async function handleBatchDelete() {
   }
 }
 
+async function handleReturnToFeedback(targets: WorkItemDTO[], totalSelectedCount?: number) {
+  if (!targets.length) return
+  const fromFeedbackCount = targets.filter((t) => t.createdFromFeedback).length
+  const standardLinkedCount = targets.length - fromFeedbackCount
+  const inProgressCount = targets.filter((t) =>
+    ['IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE'].includes(t.status)
+  ).length
+
+  const notes: string[] = []
+  if (targets.length === 1) {
+    const item = targets[0]
+    if (item.createdFromFeedback) {
+      notes.push(`确定将「${item.code}」退回客户反馈池吗？将移除本次排期生成的研发需求单，关联客户反馈自动回到「客户反馈 → 待排期」，不再停留在产品待办池。`)
+    } else {
+      notes.push(`「${item.code}」为产品标准需求（手动关联客户反馈）。确认解除关联并将客户反馈退回「待排期」吗？原研发需求将保留。`)
+    }
+  } else {
+    const parts: string[] = []
+    if (fromFeedbackCount > 0) parts.push(`移出并清理 ${fromFeedbackCount} 条客户反馈转入的研发单`)
+    if (standardLinkedCount > 0) parts.push(`解除 ${standardLinkedCount} 条产品标准需求的反馈关联（保留原需求）`)
+    notes.push(`确定将 ${targets.length} 条关联客户反馈的需求退回客户反馈池吗？将${parts.join('，并')}，关联客户反馈自动回到「待排期」。`)
+  }
+  if (inProgressCount > 0) {
+    notes.push(`注意：其中包含 ${inProgressCount} 条已开始开发或待上线的需求，请确认是否退回。`)
+  }
+  if (totalSelectedCount && totalSelectedCount > targets.length) {
+    notes.push(`其余 ${totalSelectedCount - targets.length} 条未关联客户反馈或已上线的勾选需求将保持不变。`)
+  }
+
+  try {
+    await ElMessageBox.confirm(notes.join('\n'), '退回客户反馈池', {
+      type: 'warning',
+      confirmButtonText: '确认退回',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+
+  batchLoading.value = true
+  try {
+    const ids = targets.map((t) => t.id)
+    const res = await workItemApi.returnToFeedback(ids)
+    const processedSet = new Set([...res.deletedWorkItemIds, ...res.unlinkedWorkItemIds])
+    selectedIds.value = selectedIds.value.filter((id) => !processedSet.has(id))
+
+    if (res.deletedWorkItemIds.length > 0 && res.unlinkedWorkItemIds.length === 0) {
+      ElMessage.success(
+        res.deletedWorkItemIds.length === 1
+          ? '已退回客户反馈池，关联客户反馈已回到「待排期」'
+          : `已将 ${res.deletedWorkItemIds.length} 条需求退回客户反馈池，关联客户反馈已回到「待排期」`
+      )
+    } else if (res.deletedWorkItemIds.length === 0 && res.unlinkedWorkItemIds.length > 0) {
+      ElMessage.success(
+        `已解除 ${res.unlinkedWorkItemIds.length} 条标准研发需求的客户反馈关联，关联反馈已回到「待排期」`
+      )
+    } else {
+      ElMessage.success(
+        `已退回 ${res.deletedWorkItemIds.length} 条反馈需求并解除 ${res.unlinkedWorkItemIds.length} 条标准需求关联`
+      )
+    }
+
+    if (res.deletedWorkItemIds.length > 0) {
+      emit('item-deleted', res.deletedWorkItemIds)
+    }
+    if (res.unlinkedWorkItemIds.length > 0) {
+      emit('refresh')
+    }
+    if (auth.can('feedback:view')) {
+      void feedbackStore.refreshSummary()
+    }
+  } finally {
+    batchLoading.value = false
+  }
+}
+
 const colSpanCount = computed(() => (props.showSprintColumn ? 12 : 11))
 
 function moduleSuggestionsFor(projectId: number) {
@@ -1041,7 +1146,7 @@ defineExpose({
     <div v-else ref="gridScrollRef" class="grid-scroll" @scroll="closePicker">
       <table
         class="pm-grid-table"
-        :style="{ minWidth: showSprintColumn ? '1434px' : '1292px' }"
+        :style="{ minWidth: showSprintColumn ? '1454px' : '1312px' }"
       >
         <colgroup>
           <col style="width: 36px" />
@@ -1055,7 +1160,7 @@ defineExpose({
           <col v-if="showSprintColumn" style="width: 142px" />
           <col style="width: 108px" />
           <col style="width: 150px" />
-          <col style="width: 72px" />
+          <col style="width: 92px" />
         </colgroup>
 
         <thead>
@@ -1631,6 +1736,15 @@ defineExpose({
                     <el-icon :size="14"><Document /></el-icon>
                   </button>
                   <button
+                    v-if="canReturnItemToFeedback(row.item)"
+                    type="button"
+                    class="icon-action is-return"
+                    title="退回客户反馈池"
+                    @click="handleReturnToFeedback([row.item])"
+                  >
+                    <el-icon :size="14"><RefreshLeft /></el-icon>
+                  </button>
+                  <button
                     v-if="!readonly && canDeleteItem(row.item)"
                     type="button"
                     class="icon-action is-danger"
@@ -1761,17 +1875,54 @@ defineExpose({
           </template>
         </el-dropdown>
 
-        <el-dropdown @command="(sid: number | null) => applyBatchUpdate({ sprintId: sid }, '已批量更新排期')">
+        <el-dropdown
+          @command="(cmd: number | null | '__return_feedback__') =>
+            cmd === '__return_feedback__'
+              ? handleReturnToFeedback(selectedReturnableFeedbackItems, selectedIds.length)
+              : applyBatchUpdate({ sprintId: cmd }, '已批量更新排期')"
+        >
           <el-button size="small" type="primary" plain :loading="batchLoading">排入迭代</el-button>
           <template #dropdown>
             <el-dropdown-menu class="max-h-72 overflow-y-auto">
-              <el-dropdown-item :command="null">退回产品待办</el-dropdown-item>
+              <el-dropdown-item
+                v-if="selectedReturnableFeedbackItems.length > 0"
+                command="__return_feedback__"
+              >
+                <span class="text-blue-600 font-medium">
+                  退回客户反馈池{{
+                    selectedReturnableFeedbackItems.length < selectedIds.length
+                      ? `（${selectedReturnableFeedbackItems.length} 条）`
+                      : ''
+                  }}
+                </span>
+              </el-dropdown-item>
+              <el-dropdown-item
+                :command="null"
+                :divided="selectedReturnableFeedbackItems.length > 0"
+              >
+                退回产品待办
+              </el-dropdown-item>
               <el-dropdown-item v-for="s in assignableSprints" :key="s.id" :command="s.id">
                 {{ s.name }}
               </el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+
+        <el-button
+          v-if="selectedReturnableFeedbackItems.length > 0"
+          size="small"
+          type="warning"
+          plain
+          :loading="batchLoading"
+          @click="handleReturnToFeedback(selectedReturnableFeedbackItems, selectedIds.length)"
+        >
+          退回客户反馈池{{
+            selectedReturnableFeedbackItems.length < selectedIds.length
+              ? ` (${selectedReturnableFeedbackItems.length})`
+              : ''
+          }}
+        </el-button>
 
         <el-button
           size="small"
@@ -2097,6 +2248,11 @@ defineExpose({
   color: var(--text-primary);
 }
 
+.icon-action.is-return:hover {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
 .icon-action.is-danger:hover {
   background: #fee2e2;
   color: #dc2626;
@@ -2255,6 +2411,18 @@ defineExpose({
 .batch-bar :deep(.el-button--primary.is-plain:hover:not(:disabled)) {
   background: oklch(0.44 0.17 258);
   border-color: oklch(0.56 0.19 258);
+  color: #ffffff;
+}
+
+.batch-bar :deep(.el-button--warning.is-plain) {
+  background: oklch(0.32 0.08 70);
+  border-color: oklch(0.52 0.13 70);
+  color: #fde68a;
+}
+
+.batch-bar :deep(.el-button--warning.is-plain:hover:not(:disabled)) {
+  background: oklch(0.48 0.14 68);
+  border-color: oklch(0.62 0.16 68);
   color: #ffffff;
 }
 

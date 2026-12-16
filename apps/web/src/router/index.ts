@@ -38,6 +38,7 @@ const routeLoaders = {
   'system-login-logs': () => import('@/views/system/LoginLogsView.vue'),
   'code-repos': () => import('@/views/CodeReposView.vue'),
   deployments: () => import('@/views/DeploymentsView.vue'),
+  'release-app-updates': () => import('@/views/release/AppReleaseView.vue'),
   'help-docs': () => import('@/views/help/HelpDocsView.vue'),
   'help-doc-editor': () => import('@/views/help/HelpDocEditorView.vue'),
   'help-releases': () => import('@/views/help/HelpReleasesView.vue'),
@@ -310,6 +311,12 @@ const router = createRouter({
           name: 'deployments',
           component: routeLoaders.deployments,
           meta: { title: '服务部署', permission: 'devops:deploy:view' }
+        },
+        {
+          path: 'release/app-updates',
+          name: 'release-app-updates',
+          component: routeLoaders['release-app-updates'],
+          meta: { title: '应用热更新', permission: 'release:app:view' }
         }
       ]
     },

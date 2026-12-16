@@ -49,6 +49,7 @@ const CATALOG: Record<string, OperationMeta> = {
   'POST /api/work-items/batch-create': { module: '需求', action: '批量新增需求' },
   'POST /api/work-items/batch-update': { module: '需求', action: '批量修改需求' },
   'POST /api/work-items/batch-delete': { module: '需求', action: '批量删除需求' },
+  'POST /api/work-items/return-to-feedback': { module: '需求', action: '退回客户反馈池' },
   'POST /api/work-items/reorder': { module: '需求', action: '调整需求排序' },
   'POST /api/storage/upload-image': { module: '需求', action: '上传图片' },
   'POST /api/storage/upload-file': { module: '需求', action: '上传附件' },
@@ -140,6 +141,18 @@ const CATALOG: Record<string, OperationMeta> = {
   'POST /api/demo-portal/upload': { module: '产品演示', action: '上传演示门户小程序码/画册' },
   'POST /api/demo-portal/health/run': { module: '产品演示', action: '手动执行演示环境探活' },
   'POST /api/demo-portal/webhook/test': { module: '产品演示', action: '测试演示告警 Webhook' },
+
+  // 版本发布（应用热更新）
+  'POST /api/app-release/apps': { module: '版本发布', action: '新增热更新应用' },
+  'PATCH /api/app-release/apps/:id': { module: '版本发布', action: '修改热更新应用' },
+  'DELETE /api/app-release/apps/:id': { module: '版本发布', action: '删除热更新应用' },
+  'POST /api/app-release/packages': { module: '版本发布', action: '新建应用版本包' },
+  'PATCH /api/app-release/packages/:id': { module: '版本发布', action: '修改应用版本包与灰度策略' },
+  'POST /api/app-release/packages/:id/publish': { module: '版本发布', action: '发布应用版本包' },
+  'POST /api/app-release/packages/:id/rollback': { module: '版本发布', action: '回滚应用版本包' },
+  'POST /api/app-release/packages/:id/archive': { module: '版本发布', action: '归档应用版本包' },
+  'DELETE /api/app-release/packages/:id': { module: '版本发布', action: '删除应用版本包' },
+  'POST /api/app-release/upload-package': { module: '版本发布', action: '上传应用安装包至 OBS' },
 
   // 云效
   'POST /api/yunxiao/flow/pipelines/:pipelineId/runs': { module: '云效', action: '触发部署' },

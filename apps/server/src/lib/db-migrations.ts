@@ -1926,5 +1926,181 @@ CREATE TABLE IF NOT EXISTS \`demo_portal_audit_logs\` (
         ]
       }
     ]
+  },
+  {
+    id: '20261216_016_app_release_tables',
+    description: '新增应用版本热更新两张业务表（app_release_applications / app_release_packages）',
+    tables: [
+      {
+        name: 'app_release_applications',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`app_release_applications\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`app_key\` VARCHAR(64) NOT NULL,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`description\` VARCHAR(500) NOT NULL DEFAULT '',
+  \`project_id\` INTEGER NULL,
+  \`status\` ENUM('ACTIVE', 'DISABLED') NOT NULL DEFAULT 'ACTIVE',
+  \`remark\` TEXT NULL,
+  \`created_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`app_release_applications_app_key_key\`(\`app_key\`),
+  INDEX \`app_release_applications_status_idx\`(\`status\`),
+  INDEX \`app_release_applications_project_id_idx\`(\`project_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'app_key', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'description', definitionSql: "VARCHAR(500) NOT NULL DEFAULT ''" },
+          { name: 'project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'status', definitionSql: "ENUM('ACTIVE', 'DISABLED') NOT NULL DEFAULT 'ACTIVE'" },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'app_release_packages',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`app_release_packages\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`app_id\` INTEGER NOT NULL,
+  \`platform\` ENUM('ALL', 'ANDROID', 'IOS', 'HARMONY') NOT NULL DEFAULT 'ALL',
+  \`package_type\` ENUM('WGT', 'APK', 'IPA', 'HAP') NOT NULL DEFAULT 'WGT',
+  \`channel\` VARCHAR(32) NOT NULL DEFAULT 'prod',
+  \`version_name\` VARCHAR(64) NOT NULL,
+  \`version_code\` INTEGER NOT NULL,
+  \`min_native_version_code\` INTEGER NULL,
+  \`download_url\` VARCHAR(1024) NOT NULL,
+  \`file_key\` VARCHAR(512) NULL,
+  \`file_name\` VARCHAR(255) NULL,
+  \`file_size\` INTEGER NOT NULL DEFAULT 0,
+  \`checksum_sha256\` VARCHAR(64) NULL,
+  \`checksum_md5\` VARCHAR(32) NULL,
+  \`force_update\` BOOLEAN NOT NULL DEFAULT false,
+  \`silent_update\` BOOLEAN NOT NULL DEFAULT false,
+  \`rollout_percent\` INTEGER NOT NULL DEFAULT 100,
+  \`whitelist_devices_json\` TEXT NOT NULL,
+  \`release_notes\` TEXT NOT NULL,
+  \`status\` ENUM('DRAFT', 'PUBLISHED', 'ROLLED_BACK', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT',
+  \`download_count\` INTEGER NOT NULL DEFAULT 0,
+  \`published_at\` DATETIME(3) NULL,
+  \`published_by_id\` INTEGER NULL,
+  \`created_by_id\` INTEGER NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`app_release_packages_app_id_platform_package_type_channel_ve_key\`(\`app_id\`, \`platform\`, \`package_type\`, \`channel\`, \`version_code\`),
+  INDEX \`app_release_packages_app_id_status_platform_channel_idx\`(\`app_id\`, \`status\`, \`platform\`, \`channel\`),
+  INDEX \`app_release_packages_app_id_version_code_idx\`(\`app_id\`, \`version_code\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'app_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'platform', definitionSql: "ENUM('ALL', 'ANDROID', 'IOS', 'HARMONY') NOT NULL DEFAULT 'ALL'" },
+          { name: 'package_type', definitionSql: "ENUM('WGT', 'APK', 'IPA', 'HAP') NOT NULL DEFAULT 'WGT'" },
+          { name: 'channel', definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'prod'" },
+          { name: 'version_name', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'version_code', definitionSql: 'INTEGER NOT NULL DEFAULT 1' },
+          { name: 'min_native_version_code', definitionSql: 'INTEGER NULL' },
+          { name: 'download_url', definitionSql: "VARCHAR(1024) NOT NULL DEFAULT ''" },
+          { name: 'file_key', definitionSql: 'VARCHAR(512) NULL' },
+          { name: 'file_name', definitionSql: 'VARCHAR(255) NULL' },
+          { name: 'file_size', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'checksum_sha256', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'checksum_md5', definitionSql: 'VARCHAR(32) NULL' },
+          { name: 'force_update', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'silent_update', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'rollout_percent', definitionSql: 'INTEGER NOT NULL DEFAULT 100' },
+          { name: 'whitelist_devices_json', definitionSql: 'TEXT NOT NULL' },
+          { name: 'release_notes', definitionSql: 'TEXT NOT NULL' },
+          { name: 'status', definitionSql: "ENUM('DRAFT', 'PUBLISHED', 'ROLLED_BACK', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT'" },
+          { name: 'download_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'published_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'published_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'app_release_applications',
+        referencedTable: 'projects',
+        constraintName: 'app_release_applications_project_id_fkey',
+        addSql:
+          'ALTER TABLE `app_release_applications` ADD CONSTRAINT `app_release_applications_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'app_release_applications',
+        referencedTable: 'users',
+        constraintName: 'app_release_applications_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `app_release_applications` ADD CONSTRAINT `app_release_applications_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'app_release_packages',
+        referencedTable: 'app_release_applications',
+        constraintName: 'app_release_packages_app_id_fkey',
+        addSql:
+          'ALTER TABLE `app_release_packages` ADD CONSTRAINT `app_release_packages_app_id_fkey` FOREIGN KEY (`app_id`) REFERENCES `app_release_applications`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'app_release_packages',
+        referencedTable: 'users',
+        constraintName: 'app_release_packages_published_by_id_fkey',
+        addSql:
+          'ALTER TABLE `app_release_packages` ADD CONSTRAINT `app_release_packages_published_by_id_fkey` FOREIGN KEY (`published_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'app_release_packages',
+        referencedTable: 'users',
+        constraintName: 'app_release_packages_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `app_release_packages` ADD CONSTRAINT `app_release_packages_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261216_017_app_release_legacy_compat',
+    description: '扩展应用版本热更新表以兼容旧版 UniApp AppID、应用包名及应用市场（STORE）更新类型',
+    columns: [
+      {
+        table: 'app_release_applications',
+        column: 'uni_app_id',
+        definitionSql: 'VARCHAR(64) NULL AFTER `app_key`'
+      },
+      {
+        table: 'app_release_applications',
+        column: 'package_name',
+        definitionSql: 'VARCHAR(128) NULL AFTER `uni_app_id`'
+      }
+    ],
+    columnModifications: [
+      {
+        table: 'app_release_packages',
+        column: 'package_type',
+        requiredTypeToken: "'STORE'",
+        modifySql:
+          "ALTER TABLE `app_release_packages` MODIFY COLUMN `package_type` ENUM('WGT', 'APK', 'IPA', 'HAP', 'STORE') NOT NULL DEFAULT 'WGT'"
+      }
+    ],
+    indexes: [
+      {
+        table: 'app_release_applications',
+        indexName: 'app_release_applications_uni_app_id_key',
+        createSql:
+          'CREATE UNIQUE INDEX `app_release_applications_uni_app_id_key` ON `app_release_applications`(`uni_app_id`)'
+      }
+    ]
   }
 ]

@@ -121,7 +121,7 @@ function goToTab(tab: 'pending' | 'unlinked_confirmed') {
                 borderColor: getFeedbackStatusMeta(item.status).borderColor
               }"
             >
-              {{ item.status === 'CONFIRMED' ? '待转研发' : getFeedbackStatusMeta(item.status).label }}
+              {{ item.status === 'CONFIRMED' ? '待排期' : getFeedbackStatusMeta(item.status).label }}
             </span>
             <span class="wb-fb-date font-mono-code">
               {{ item.reporterName ? `${item.reporterName} · ` : '' }}{{ item.reportedAt.slice(5) }}

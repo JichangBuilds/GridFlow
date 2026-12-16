@@ -303,6 +303,24 @@ export function canDeleteWorkItem(
   return item.createdById === actor.id && (item.ownerId === null || item.ownerId === actor.id)
 }
 
+export function canReturnWorkItemToFeedback(
+  item: WorkItemPermissionTarget & {
+    status?: WorkItemStatus
+    feedbackRefs?: readonly unknown[]
+    feedbackLinkCount?: number
+  },
+  actor: PermissionActor | null | undefined
+): boolean {
+  if (!actor) return false
+  const linkCount = item.feedbackLinkCount ?? item.feedbackRefs?.length ?? 0
+  if (linkCount === 0) return false
+  if (item.status === 'RELEASED') return false
+  if (canManageAllWorkItems(actor)) return true
+  if (isWorkItemInClosedSprint(item)) return false
+  if (hasPermission(actor, 'feedback:convert') && canWriteWorkItems(actor)) return true
+  return canDeleteWorkItem(item, actor)
+}
+
 export function canAssignWorkItemOwner(
   item: WorkItemPermissionTarget,
   actor: PermissionActor | null | undefined,
@@ -722,6 +740,16 @@ export interface WorkItemDTO {
   createdAt: string
   updatedAt: string
   feedbackRefs?: WorkItemFeedbackRefDTO[]
+  /** 是否由客户反馈直接转化生成（区别于产品标准需求后置关联客户反馈） */
+  createdFromFeedback?: boolean
+}
+
+export interface ReturnWorkItemsToFeedbackResult {
+  returnedCount: number
+  deletedWorkItemIds: number[]
+  unlinkedWorkItemIds: number[]
+  affectedFeedbackIds: number[]
+  skippedCount: number
 }
 
 export interface WorkItemLogDTO {
@@ -757,5 +785,6 @@ export * from './system-logs.js'
 export * from './feedback.js'
 export * from './help.js'
 export * from './demo-portal.js'
+export * from './app-release.js'
 export * from './permissions.js'
 export * from './workbench.js'

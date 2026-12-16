@@ -774,6 +774,56 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       detail: '操作摘要信息（禁止记录明文密码或口令）',
       created_at: '事件发生时间'
     }
+  },
+  app_release_applications: {
+    group: '应用版本与热更新',
+    tableComment: '应用版本发布-客户端应用注册表（管理多端 APP 与关联研发项目）',
+    columns: {
+      id: '主键ID',
+      app_key: '应用唯一标识（客户端检查更新接口入参，如 gridflow-app）',
+      uni_app_id: 'UniApp 应用标识（兼容旧版客户端检查更新入参 appId，如 __UNI__DEMO001）',
+      package_name: '客户端应用包名 / Bundle ID（如 com.example.app，用于应用市场跳转）',
+      name: '应用展示名称（如 示例APP）',
+      description: '应用简介与使用场景说明',
+      project_id: '关联研发项目ID（projects.id，用于引入需求发版要点）',
+      status: '应用状态（ACTIVE=启用, DISABLED=停用）',
+      remark: '内部备注信息',
+      created_by_id: '创建人用户ID（users.id）',
+      created_at: '创建时间',
+      updated_at: '更新时间'
+    }
+  },
+  app_release_packages: {
+    group: '应用版本与热更新',
+    tableComment: '应用版本发布-热更新与整包版本台账表（支持 WGT/APK/IPA/HAP/STORE、灰度放量与回滚）',
+    columns: {
+      id: '主键ID',
+      app_id: '所属应用ID（app_release_applications.id）',
+      platform: '适用平台（ALL=全端通用WGT, ANDROID, IOS, HARMONY）',
+      package_type: '包体类型（WGT=热更新包, APK=安卓整包, IPA=iOS整包/商店, HAP=鸿蒙整包, STORE=应用市场跳转）',
+      channel: '发布渠道标识（如 prod、beta、staging）',
+      version_name: '展示版本号（如 1.2.3）',
+      version_code: '递增数字版本码（用于客户端精准比对升级）',
+      min_native_version_code: '最低兼容宿主原生版本码（低于该值时热更新不生效）',
+      download_url: '版本包下载地址（OBS 直链/签名代理地址或应用商店链接）',
+      file_key: '对象存储文件键（OBS Object Key）',
+      file_name: '原始安装包文件名',
+      file_size: '安装包文件大小（字节）',
+      checksum_sha256: '安装包 SHA-256 校验摘要（防篡改校验）',
+      checksum_md5: '安装包 MD5 校验摘要（兼容老客户端校验）',
+      force_update: '是否强制更新（1=强制更新, 0=可选更新）',
+      silent_update: '是否静默后台热更新（1=静默更新, 0=弹窗提示）',
+      rollout_percent: '灰度放量百分比（0-100，按设备ID确定性哈希分桶）',
+      whitelist_devices_json: '灰度测试白名单设备ID列表（JSON字符串数组）',
+      release_notes: '本次版本更新说明（面向客户端更新弹窗展示）',
+      status: '版本发布状态（DRAFT=草稿, PUBLISHED=已发布, ROLLED_BACK=已回滚, ARCHIVED=已归档）',
+      download_count: '命中下载/上报统计次数',
+      published_at: '正式发布时间',
+      published_by_id: '发布人用户ID（users.id）',
+      created_by_id: '创建人用户ID（users.id）',
+      created_at: '创建时间',
+      updated_at: '更新时间'
+    }
   }
 }
 

@@ -39,6 +39,10 @@ export const ALL_PERMISSION_CODES = [
   'devops:deploy:view',
   'devops:deploy:trigger',
 
+  // 3.5 版本发布（应用热更新）
+  'release:app:view',
+  'release:app:manage',
+
   // 4. 资源台账
   'asset:server:view',
   'asset:server:manage',
@@ -83,7 +87,15 @@ export const ALL_PERMISSION_CODES = [
 
 export type PermissionCode = (typeof ALL_PERMISSION_CODES)[number]
 
-export type PermissionDomainKey = 'project' | 'feedback' | 'devops' | 'assets' | 'help' | 'demo' | 'system'
+export type PermissionDomainKey =
+  | 'project'
+  | 'feedback'
+  | 'devops'
+  | 'release'
+  | 'assets'
+  | 'help'
+  | 'demo'
+  | 'system'
 
 export type PermissionKind = 'page' | 'action' | 'sensitive'
 
@@ -362,6 +374,34 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             kind: 'sensitive',
             risk: 'high',
             dependsOn: ['devops:deploy:view']
+          }
+        ]
+      }
+    ]
+  },
+  {
+    key: 'release',
+    label: '版本发布',
+    description: '控制客户端应用台账、WGT 热更新包与整包上传、灰度放量策略与一键回滚',
+    modules: [
+      {
+        key: 'release-app',
+        label: '应用热更新',
+        items: [
+          {
+            code: 'release:app:view',
+            label: '访问应用热更新',
+            description: '访问「版本发布 → 应用热更新」页，查看应用与版本包台账及客户端接入文档',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'release:app:manage',
+            label: '管理应用与发布版本',
+            description: '新建/编辑/停用应用、上传 WGT/APK/IPA/HAP 版本包、发布、调整灰度与一键回滚',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['release:app:view']
           }
         ]
       }
@@ -796,6 +836,7 @@ export const MEMBER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'devops:repo:view',
   'devops:deploy:view',
   'devops:deploy:trigger',
+  'release:app:view',
   'asset:server:view',
   'asset:server:logs',
   'asset:service:view',
@@ -836,6 +877,8 @@ export const PM_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'feedback:export_internal',
   'devops:repo:view',
   'devops:deploy:view',
+  'release:app:view',
+  'release:app:manage',
   'asset:server:view',
   'asset:service:view',
   'asset:miniprogram:view',
@@ -861,6 +904,8 @@ export const OPS_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'devops:repo:view',
   'devops:deploy:view',
   'devops:deploy:trigger',
+  'release:app:view',
+  'release:app:manage',
   'asset:server:view',
   'asset:server:manage',
   'asset:server:logs',

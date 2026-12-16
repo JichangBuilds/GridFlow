@@ -22,6 +22,7 @@ import {
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
   type CarryOverRecordDTO,
+  type ReturnWorkItemsToFeedbackResult,
   type SprintDTO,
   type WorkItemDTO,
   type WorkItemPriority,
@@ -402,6 +403,20 @@ function handleItemDeleted(ids: number[]) {
   const idSet = new Set(ids)
   items.value = items.value.filter((i) => !idSet.has(i.id))
   workspace.refreshSprints()
+}
+
+function handleItemReturnedToFeedback(result: ReturnWorkItemsToFeedbackResult) {
+  if (result.deletedWorkItemIds.length > 0) {
+    const idSet = new Set(result.deletedWorkItemIds)
+    items.value = items.value.filter((i) => !idSet.has(i.id))
+    if (activeItem.value && idSet.has(activeItem.value.id)) {
+      activeItem.value = null
+    }
+  }
+  workspace.refreshSprints()
+  if (result.unlinkedWorkItemIds.length > 0) {
+    void loadItems()
+  }
 }
 
 function openCreateSprint() {
@@ -852,6 +867,7 @@ function clearFilters() {
       :item="activeItem"
       :readonly="isSprintReadonly"
       @updated="handleItemUpdated"
+      @returned-to-feedback="handleItemReturnedToFeedback"
     />
     <SprintModal
       v-model="sprintModalVisible"

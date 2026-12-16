@@ -146,11 +146,15 @@ export async function feedbackIdsForWorkItems(tx: DbClient, workItemIds: number[
 }
 
 export async function syncFeedbackByIds(
-  tx: DbClient, feedbackIds: number[], operatorId: number | null, operatorLabel: string
+  tx: DbClient,
+  feedbackIds: number[],
+  operatorId: number | null,
+  operatorLabel: string,
+  reason?: string
 ) {
   let updatedCount = 0
   for (const id of feedbackIds) {
-    const changed = await syncFeedbackStatusById(tx, id, operatorId, operatorLabel)
+    const changed = await syncFeedbackStatusById(tx, id, operatorId, operatorLabel, reason)
     if (changed) updatedCount++
   }
   return updatedCount

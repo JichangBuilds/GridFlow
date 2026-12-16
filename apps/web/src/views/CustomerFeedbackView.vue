@@ -438,7 +438,7 @@ const statusTabOptions = computed<StatusTabOption[]>(() => {
   const s = activeBoardStats.value
   return [
     { key: 'pending', label: '待确认', count: s.pending, dotColor: '#f59e0b', warn: true },
-    { key: 'unlinked_confirmed', label: '待排期', count: s.confirmedUnlinked, dotColor: '#2563eb' },
+    { key: 'unlinked_confirmed', label: '待排期', count: s.confirmed, dotColor: '#2563eb' },
     { key: 'active', label: '处理中', count: s.scheduled + s.inProgress, dotColor: '#0284c7' },
     { key: 'completed', label: '待发版', count: s.completed, dotColor: '#0d9488' },
     { key: 'released', label: '已上线', count: s.released, dotColor: '#16a34a' },
@@ -460,7 +460,7 @@ function resolveStatusTabFilter(tab: StatusTab): {
     case 'pending':
       return { statuses: ['PENDING'], onlyUnlinked: false }
     case 'unlinked_confirmed':
-      return { statuses: ['CONFIRMED'], onlyUnlinked: true }
+      return { statuses: ['CONFIRMED'], onlyUnlinked: false }
     case 'active':
       return { statuses: ['SCHEDULED', 'IN_PROGRESS'], onlyUnlinked: false }
     case 'completed':
@@ -480,6 +480,7 @@ function resolveStatusTabFilter(tab: StatusTab): {
 function matchStatusesToTab(statuses: FeedbackStatus[]): StatusTab | null {
   if (statuses.length === 1) {
     if (statuses[0] === 'PENDING') return 'pending'
+    if (statuses[0] === 'CONFIRMED') return 'unlinked_confirmed'
     if (statuses[0] === 'COMPLETED') return 'completed'
     if (statuses[0] === 'RELEASED') return 'released'
     if (statuses[0] === 'DEFERRED') return 'deferred'
@@ -1554,6 +1555,10 @@ async function handleWorkItemUpdated(updated: WorkItemDTO) {
   await Promise.all([loadItems(), loadBoards()])
 }
 
+async function handleWorkItemReturnedToFeedback() {
+  await Promise.all([loadItems(), loadBoards()])
+}
+
 // Export & Release actions
 async function handleExport(mode: 'customer' | 'internal') {
   if (!selectedBoardId.value) return
@@ -2086,8 +2091,8 @@ async function handleImportedOrPasted() {
                   <div class="hc-lbl">待确认</div>
                 </div>
                 <div class="hc-metric">
-                  <div class="hc-val font-mono-code" :class="b.stats.confirmedUnlinked > 0 ? 'text-blue-600' : 'text-slate-400'">
-                    {{ b.stats.confirmedUnlinked }}
+                  <div class="hc-val font-mono-code" :class="b.stats.confirmed > 0 ? 'text-blue-600' : 'text-slate-400'">
+                    {{ b.stats.confirmed }}
                   </div>
                   <div class="hc-lbl">待排期</div>
                 </div>
@@ -3031,7 +3036,7 @@ async function handleImportedOrPasted() {
                           @click="openLinkedWorkItem(wi.workItemId)"
                         >
                           <span class="pm-pill-dot shrink-0" :style="{ background: getStatusMeta(wi.status).dotColor }" />
-                          <span class="truncate flex-1">{{ wi.sprintName || wi.projectName }}</span>
+                          <span class="truncate flex-1">{{ wi.sprintName || '产品待办' }}</span>
                           <span class="wi-state shrink-0">{{ getStatusMeta(wi.status).label }}</span>
                         </button>
                         <button
@@ -3458,6 +3463,7 @@ async function handleImportedOrPasted() {
       @deleted="handleFeedbackDeleted"
       @open-convert="openConvertModal"
       @open-work-item="openLinkedWorkItem"
+      @work-item-returned="handleWorkItemReturnedToFeedback"
     />
 
     <FeedbackConvertModal
@@ -3515,6 +3521,7 @@ async function handleImportedOrPasted() {
       v-model="workItemDrawerVisible"
       :item="activeWorkItem"
       @updated="handleWorkItemUpdated"
+      @returned-to-feedback="handleWorkItemReturnedToFeedback"
     />
 
     <!-- Single Shared Floating Menu (Replaces ~300 per-row Popper instances!) -->

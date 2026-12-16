@@ -156,6 +156,8 @@ function describeWorkItemLog(log: {
       return { actionLabel: '新建了需求', detail: null }
     case 'CREATE_FROM_FEEDBACK':
       return { actionLabel: '将客户反馈转为研发需求', detail: log.newValue ? formatRichTextSummary(log.newValue, 60) : null }
+    case 'UNLINK_FEEDBACK':
+      return { actionLabel: '解除了客户反馈关联', detail: log.oldValue ? formatRichTextSummary(log.oldValue, 60) : null }
     case 'CARRY_OVER':
       return {
         actionLabel: '结转了需求',
@@ -212,6 +214,8 @@ function describeFeedbackLog(log: {
       return { actionLabel: '将反馈转入了研发排期', detail: log.newValue ? formatRichTextSummary(log.newValue, 60) : null }
     case 'LINK_WORK_ITEM':
       return { actionLabel: '关联了研发需求', detail: log.newValue ? formatRichTextSummary(log.newValue, 60) : null }
+    case 'RETURN_TO_FEEDBACK_POOL':
+      return { actionLabel: '将需求退回了客户反馈池', detail: log.oldValue ? formatRichTextSummary(log.oldValue, 60) : null }
     case 'AUTO_SYNC_STATUS':
       return {
         actionLabel: '自动同步了反馈状态',
@@ -576,8 +580,7 @@ async function loadFeedbackSection(): Promise<WorkbenchFeedbackSectionDTO> {
       prisma.customerFeedbackItem.count({
         where: {
           status: 'CONFIRMED',
-          board: { isArchived: false },
-          workItemLinks: { none: {} }
+          board: { isArchived: false }
         }
       }),
       prisma.customerFeedbackItem.count({
@@ -596,10 +599,7 @@ async function loadFeedbackSection(): Promise<WorkbenchFeedbackSectionDTO> {
       prisma.customerFeedbackItem.findMany({
         where: {
           board: { isArchived: false },
-          OR: [
-            { status: 'PENDING' },
-            { status: 'CONFIRMED', workItemLinks: { none: {} } }
-          ]
+          status: { in: ['PENDING', 'CONFIRMED'] }
         },
         include: {
           board: { select: { id: true, name: true, code: true, color: true } },

@@ -18,7 +18,7 @@ import {
 } from '@proj-manager/shared'
 import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { HttpError } from '../../lib/errors.js'
-import { createWorkItems, deleteWorkItems } from './service.js'
+import { createWorkItems, deleteWorkItems, returnWorkItemsToFeedback } from './service.js'
 import { formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 import { lockSprints } from '../sprints/locks.js'
@@ -78,6 +78,10 @@ const batchUpdateSchema = z.object({
 
 const batchDeleteSchema = z.object({
   ids: z.array(z.number().int().positive()).min(1, '请选择要删除的需求')
+})
+
+const returnToFeedbackSchema = z.object({
+  ids: z.array(z.number().int().positive()).min(1, '请选择要退回客户反馈池的需求')
 })
 
 const reorderSchema = z.object({
@@ -971,6 +975,22 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         return deleteWorkItems(tx, items.map(item => item.id), request.user)
       })
       return { deletedCount: res.count }
+    }
+  )
+
+  app.post(
+    '/api/work-items/return-to-feedback',
+    canWriteWorkItems,
+    async (request, reply) => {
+      const parsed = returnToFeedbackSchema.safeParse(request.body)
+      if (!parsed.success) {
+        return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
+      }
+
+      const result = await prisma.$transaction((tx) =>
+        returnWorkItemsToFeedback(tx, parsed.data.ids, request.user)
+      )
+      return result
     }
   )
 

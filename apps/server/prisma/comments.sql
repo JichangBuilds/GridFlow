@@ -618,3 +618,53 @@ ALTER TABLE `demo_portal_audit_logs`
   MODIFY COLUMN `detail` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '操作摘要信息（禁止记录明文密码或口令）',
   MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '事件发生时间',
   COMMENT = '产品演示门户-公开门户口令解锁安全审计日志表';
+
+-- ----------------------------------------------------------------------------
+-- 应用版本与热更新
+-- ----------------------------------------------------------------------------
+
+-- 表：app_release_applications（应用版本发布-客户端应用注册表（管理多端 APP 与关联研发项目））
+ALTER TABLE `app_release_applications`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `app_key` VARCHAR(64) NOT NULL COMMENT '应用唯一标识（客户端检查更新接口入参，如 gridflow-app）',
+  MODIFY COLUMN `name` VARCHAR(100) NOT NULL COMMENT '应用展示名称（如 示例APP）',
+  MODIFY COLUMN `description` VARCHAR(500) NOT NULL DEFAULT '' COMMENT '应用简介与使用场景说明',
+  MODIFY COLUMN `project_id` INTEGER NULL COMMENT '关联研发项目ID（projects.id，用于引入需求发版要点）',
+  MODIFY COLUMN `status` ENUM('ACTIVE', 'DISABLED') NOT NULL DEFAULT 'ACTIVE' COMMENT '应用状态（ACTIVE=启用, DISABLED=停用）',
+  MODIFY COLUMN `remark` TEXT NULL COMMENT '内部备注信息',
+  MODIFY COLUMN `created_by_id` INTEGER NULL COMMENT '创建人用户ID（users.id）',
+  MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  MODIFY COLUMN `uni_app_id` VARCHAR(64) NULL AFTER `app_key` COMMENT 'UniApp 应用标识（兼容旧版客户端检查更新入参 appId，如 __UNI__DEMO001）',
+  MODIFY COLUMN `package_name` VARCHAR(128) NULL AFTER `uni_app_id` COMMENT '客户端应用包名 / Bundle ID（如 com.example.app，用于应用市场跳转）',
+  COMMENT = '应用版本发布-客户端应用注册表（管理多端 APP 与关联研发项目）';
+
+-- 表：app_release_packages（应用版本发布-热更新与整包版本台账表（支持 WGT/APK/IPA/HAP/STORE、灰度放量与回滚））
+ALTER TABLE `app_release_packages`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `app_id` INTEGER NOT NULL COMMENT '所属应用ID（app_release_applications.id）',
+  MODIFY COLUMN `platform` ENUM('ALL', 'ANDROID', 'IOS', 'HARMONY') NOT NULL DEFAULT 'ALL' COMMENT '适用平台（ALL=全端通用WGT, ANDROID, IOS, HARMONY）',
+  MODIFY COLUMN `package_type` ENUM('WGT', 'APK', 'IPA', 'HAP', 'STORE') NOT NULL DEFAULT 'WGT' COMMENT '包体类型（WGT=热更新包, APK=安卓整包, IPA=iOS整包/商店, HAP=鸿蒙整包, STORE=应用市场跳转）',
+  MODIFY COLUMN `channel` VARCHAR(32) NOT NULL DEFAULT 'prod' COMMENT '发布渠道标识（如 prod、beta、staging）',
+  MODIFY COLUMN `version_name` VARCHAR(64) NOT NULL COMMENT '展示版本号（如 1.2.3）',
+  MODIFY COLUMN `version_code` INTEGER NOT NULL COMMENT '递增数字版本码（用于客户端精准比对升级）',
+  MODIFY COLUMN `min_native_version_code` INTEGER NULL COMMENT '最低兼容宿主原生版本码（低于该值时热更新不生效）',
+  MODIFY COLUMN `download_url` VARCHAR(1024) NOT NULL COMMENT '版本包下载地址（OBS 直链/签名代理地址或应用商店链接）',
+  MODIFY COLUMN `file_key` VARCHAR(512) NULL COMMENT '对象存储文件键（OBS Object Key）',
+  MODIFY COLUMN `file_name` VARCHAR(255) NULL COMMENT '原始安装包文件名',
+  MODIFY COLUMN `file_size` INTEGER NOT NULL DEFAULT 0 COMMENT '安装包文件大小（字节）',
+  MODIFY COLUMN `checksum_sha256` VARCHAR(64) NULL COMMENT '安装包 SHA-256 校验摘要（防篡改校验）',
+  MODIFY COLUMN `checksum_md5` VARCHAR(32) NULL COMMENT '安装包 MD5 校验摘要（兼容老客户端校验）',
+  MODIFY COLUMN `force_update` BOOLEAN NOT NULL DEFAULT false COMMENT '是否强制更新（1=强制更新, 0=可选更新）',
+  MODIFY COLUMN `silent_update` BOOLEAN NOT NULL DEFAULT false COMMENT '是否静默后台热更新（1=静默更新, 0=弹窗提示）',
+  MODIFY COLUMN `rollout_percent` INTEGER NOT NULL DEFAULT 100 COMMENT '灰度放量百分比（0-100，按设备ID确定性哈希分桶）',
+  MODIFY COLUMN `whitelist_devices_json` TEXT NOT NULL COMMENT '灰度测试白名单设备ID列表（JSON字符串数组）',
+  MODIFY COLUMN `release_notes` TEXT NOT NULL COMMENT '本次版本更新说明（面向客户端更新弹窗展示）',
+  MODIFY COLUMN `status` ENUM('DRAFT', 'PUBLISHED', 'ROLLED_BACK', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT' COMMENT '版本发布状态（DRAFT=草稿, PUBLISHED=已发布, ROLLED_BACK=已回滚, ARCHIVED=已归档）',
+  MODIFY COLUMN `download_count` INTEGER NOT NULL DEFAULT 0 COMMENT '命中下载/上报统计次数',
+  MODIFY COLUMN `published_at` DATETIME(3) NULL COMMENT '正式发布时间',
+  MODIFY COLUMN `published_by_id` INTEGER NULL COMMENT '发布人用户ID（users.id）',
+  MODIFY COLUMN `created_by_id` INTEGER NULL COMMENT '创建人用户ID（users.id）',
+  MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  COMMENT = '应用版本发布-热更新与整包版本台账表（支持 WGT/APK/IPA/HAP/STORE、灰度放量与回滚）';
