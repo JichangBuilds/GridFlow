@@ -67,7 +67,11 @@ export const ALL_PERMISSION_CODES = [
   'help:site:view',
   'help:site:manage',
 
-  // 6. 系统管理
+  // 6. 产品演示
+  'demo:portal:view',
+  'demo:portal:manage',
+
+  // 7. 系统管理
   'system:project:manage',
   'system:user:view',
   'system:user:manage',
@@ -79,7 +83,7 @@ export const ALL_PERMISSION_CODES = [
 
 export type PermissionCode = (typeof ALL_PERMISSION_CODES)[number]
 
-export type PermissionDomainKey = 'project' | 'feedback' | 'devops' | 'assets' | 'help' | 'system'
+export type PermissionDomainKey = 'project' | 'feedback' | 'devops' | 'assets' | 'help' | 'demo' | 'system'
 
 export type PermissionKind = 'page' | 'action' | 'sensitive'
 
@@ -606,6 +610,34 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
     ]
   },
   {
+    key: 'demo',
+    label: '产品演示',
+    description: '控制产品演示门户的产品线展示、加密演示凭据、公司宣传资料、访问口令与探活监控',
+    modules: [
+      {
+        key: 'demo-portal',
+        label: '演示门户配置',
+        items: [
+          {
+            code: 'demo:portal:view',
+            label: '访问产品演示配置',
+            description: '访问「产品演示」页，查看产品演示入口、环境探活状态与口令解锁审计日志',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'demo:portal:manage',
+            label: '维护演示门户与凭据',
+            description: '新增/编辑/启停演示产品线、维护加密演示账号密码、上传小程序码与画册、修改内部访问口令与探活告警',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['demo:portal:view']
+          }
+        ]
+      }
+    ]
+  },
+  {
     key: 'system',
     label: '系统管理',
     description: '控制项目字典、成员账号、角色权限、云效企业接入、对象存储与安全日志',
@@ -776,7 +808,8 @@ export const MEMBER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'help:doc:manage',
   'help:release:view',
   'help:release:manage',
-  'help:site:view'
+  'help:site:view',
+  'demo:portal:view'
 ]
 
 export const PM_DEFAULT_PERMISSIONS: PermissionCode[] = [
@@ -814,6 +847,8 @@ export const PM_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'help:release:manage',
   'help:site:view',
   'help:site:manage',
+  'demo:portal:view',
+  'demo:portal:manage',
   'system:project:manage'
 ]
 
@@ -844,6 +879,7 @@ export const OPS_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'asset:export',
   'asset:export_full',
   'asset:audit:view',
+  'demo:portal:view',
   'system:storage:manage',
   'system:log:view'
 ]
@@ -859,7 +895,8 @@ export const VIEWER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'feedback:export',
   'help:doc:view',
   'help:release:view',
-  'help:site:view'
+  'help:site:view',
+  'demo:portal:view'
 ]
 
 export const PRESET_ROLE_TEMPLATES: PresetRoleTemplate[] = [

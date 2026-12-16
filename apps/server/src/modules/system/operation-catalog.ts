@@ -131,6 +131,16 @@ const CATALOG: Record<string, OperationMeta> = {
   'DELETE /api/help/releases/:id': { module: '帮助中心', action: '删除版本发布日志' },
   'POST /api/help/releases/batch': { module: '帮助中心', action: '批量操作版本发布日志' },
 
+  // 产品演示
+  'POST /api/demo-portal/products': { module: '产品演示', action: '新增演示产品线' },
+  'PUT /api/demo-portal/products/:code': { module: '产品演示', action: '修改演示产品线配置' },
+  'DELETE /api/demo-portal/products/:code': { module: '产品演示', action: '删除演示产品线' },
+  'PUT /api/demo-portal/company': { module: '产品演示', action: '更新公司简介与联系信息' },
+  'PUT /api/demo-portal/security': { module: '产品演示', action: '更新演示门户安全与告警配置' },
+  'POST /api/demo-portal/upload': { module: '产品演示', action: '上传演示门户小程序码/画册' },
+  'POST /api/demo-portal/health/run': { module: '产品演示', action: '手动执行演示环境探活' },
+  'POST /api/demo-portal/webhook/test': { module: '产品演示', action: '测试演示告警 Webhook' },
+
   // 云效
   'POST /api/yunxiao/flow/pipelines/:pipelineId/runs': { module: '云效', action: '触发部署' },
   'POST /api/yunxiao/flow/pipelines/:pipelineId/runs/:runId/stop': { module: '云效', action: '终止流水线运行' },

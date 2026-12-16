@@ -88,5 +88,15 @@ export const env = {
   HELP_EXPORT_DIR: (process.env.HELP_EXPORT_DIR || '').trim(),
   /** 帮助中心公开访问域名默认兜底（可被系统设置项 help_public_base_url 覆盖） */
   HELP_PUBLIC_BASE_URL: (process.env.HELP_PUBLIC_BASE_URL || '').trim(),
+  /** 产品演示门户定时探活开关（默认开启，设为 false/0 可在单测或离线环境关闭） */
+  DEMO_HEALTH_CHECK_ENABLED:
+    process.env.DEMO_HEALTH_CHECK_ENABLED !== 'false' && process.env.DEMO_HEALTH_CHECK_ENABLED !== '0',
+  /** 产品演示门户定时探活间隔（毫秒，默认 5 分钟） */
+  DEMO_HEALTH_CHECK_INTERVAL_MS: Math.max(
+    30_000,
+    Number(process.env.DEMO_HEALTH_CHECK_INTERVAL_MS) || 5 * 60 * 1000
+  ),
+  /** 产品演示门户初始内部访问口令（仅在数据库未设置口令时用于首次初始化） */
+  DEMO_INIT_ACCESS_CODE: (process.env.DEMO_INIT_ACCESS_CODE || '').trim(),
   NODE_ENV: nodeEnv
 }

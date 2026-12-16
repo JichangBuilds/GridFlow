@@ -921,3 +921,58 @@ model HelpExportJob {
   @@index([siteId, accessToken, owner, createdAt])
   @@map("help_export_jobs")
 }
+
+model DemoPortalProduct {
+  id              Int      @id @default(autoincrement())
+  code            String   @unique @db.VarChar(32)
+  theme           String   @default("light") @db.VarChar(16)
+  indexLabel      String   @default("") @map("index_label") @db.VarChar(64)
+  audience        String   @default("") @db.VarChar(128)
+  productName     String   @map("product_name") @db.VarChar(100)
+  thesis          String   @default("") @db.VarChar(255)
+  valuePointsJson String   @map("value_points_json") @db.Text
+  pcUrl           String   @map("pc_url") @db.VarChar(512)
+  pcEntryUrl      String   @map("pc_entry_url") @db.VarChar(512)
+  subLinksJson    String   @map("sub_links_json") @db.Text
+  tenantName      String   @default("") @map("tenant_name") @db.VarChar(64)
+  demoUsername    String   @default("") @map("demo_username") @db.VarChar(64)
+  demoPasswordEnc String   @default("") @map("demo_password_enc") @db.VarChar(512)
+  miniappName     String   @default("") @map("miniapp_name") @db.VarChar(100)
+  miniappDesc     String   @default("") @map("miniapp_desc") @db.VarChar(255)
+  miniappQrUrl    String   @default("") @map("miniapp_qr_url") @db.VarChar(512)
+  sortOrder       Int      @default(0) @map("sort_order")
+  isEnabled       Boolean  @default(true) @map("is_enabled")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([isEnabled, sortOrder])
+  @@map("demo_portal_products")
+}
+
+model DemoPortalHealthLog {
+  id          Int      @id @default(autoincrement())
+  productCode String   @map("product_code") @db.VarChar(32)
+  targetUrl   String   @map("target_url") @db.VarChar(512)
+  httpStatus  Int      @default(0) @map("http_status")
+  latencyMs   Int      @default(0) @map("latency_ms")
+  isHealthy   Boolean  @default(true) @map("is_healthy")
+  errorMsg    String   @default("") @map("error_msg") @db.VarChar(255)
+  checkedAt   DateTime @default(now()) @map("checked_at")
+
+  @@index([productCode, checkedAt])
+  @@index([checkedAt])
+  @@map("demo_portal_health_logs")
+}
+
+model DemoPortalAuditLog {
+  id        Int      @id @default(autoincrement())
+  action    String   @db.VarChar(32)
+  clientIp  String   @default("") @map("client_ip") @db.VarChar(64)
+  userAgent String   @default("") @map("user_agent") @db.VarChar(255)
+  detail    String   @default("") @db.VarChar(255)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("demo_portal_audit_logs")
+}

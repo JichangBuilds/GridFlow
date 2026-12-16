@@ -567,3 +567,54 @@ ALTER TABLE `help_export_jobs`
   MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '任务创建时间',
   MODIFY COLUMN `finished_at` DATETIME(3) NULL COMMENT '任务完成或失败结束时间',
   COMMENT = '帮助中心-整站文档异步导出任务表（支持客户门户导出 PDF / Markdown 手册）';
+
+-- ----------------------------------------------------------------------------
+-- 产品演示门户
+-- ----------------------------------------------------------------------------
+
+-- 表：demo_portal_products（产品演示门户-产品线与演示环境配置表（存储PC入口、价值点、AES加密演示凭据与小程序体验码））
+ALTER TABLE `demo_portal_products`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `code` VARCHAR(32) NOT NULL COMMENT '产品唯一编码（如 hospital / erp）',
+  MODIFY COLUMN `theme` VARCHAR(16) NOT NULL DEFAULT 'light' COMMENT '门户卡片视觉主题（light=纯瓷白, tint=浅云灰）',
+  MODIFY COLUMN `index_label` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '卡片角标序号（如 01 · HOSPITAL LINE）',
+  MODIFY COLUMN `audience` VARCHAR(128) NOT NULL DEFAULT '' COMMENT '目标客户与受众群体说明',
+  MODIFY COLUMN `product_name` VARCHAR(100) NOT NULL COMMENT '产品全称',
+  MODIFY COLUMN `thesis` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '一句话核心定位阐述',
+  MODIFY COLUMN `value_points_json` TEXT NOT NULL COMMENT '核心价值点数组 JSON（[{head, sub}]）',
+  MODIFY COLUMN `pc_url` VARCHAR(512) NOT NULL COMMENT 'PC 演示展示地址（兼作定时探活目标 URL）',
+  MODIFY COLUMN `pc_entry_url` VARCHAR(512) NOT NULL COMMENT 'PC 一键打开跳转入口地址',
+  MODIFY COLUMN `sub_links_json` TEXT NOT NULL COMMENT '亮点子入口数组 JSON（[{label, url}]）',
+  MODIFY COLUMN `tenant_name` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '默认演示租户名称',
+  MODIFY COLUMN `demo_username` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '默认演示登录账号',
+  MODIFY COLUMN `demo_password_enc` VARCHAR(512) NOT NULL DEFAULT '' COMMENT 'AES-256-GCM 加密后的演示登录密码（iv:tag:cipher）',
+  MODIFY COLUMN `miniapp_name` VARCHAR(100) NOT NULL DEFAULT '' COMMENT '配套微信小程序名称',
+  MODIFY COLUMN `miniapp_desc` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '微信小程序一句话功能简介',
+  MODIFY COLUMN `miniapp_qr_url` VARCHAR(512) NOT NULL DEFAULT '' COMMENT '微信小程序码图片访问地址（华为云 OBS）',
+  MODIFY COLUMN `sort_order` INTEGER NOT NULL DEFAULT 0 COMMENT '门户展示排序号（升序排列）',
+  MODIFY COLUMN `is_enabled` BOOLEAN NOT NULL DEFAULT true COMMENT '是否启用并在公开门户展示（1=启用, 0=停用）',
+  MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '最后更新时间',
+  COMMENT = '产品演示门户-产品线与演示环境配置表（存储PC入口、价值点、AES加密演示凭据与小程序体验码）';
+
+-- 表：demo_portal_health_logs（产品演示门户-演示环境定时探活日志表（保留近30天））
+ALTER TABLE `demo_portal_health_logs`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `product_code` VARCHAR(32) NOT NULL COMMENT '关联演示产品编码（demo_portal_products.code）',
+  MODIFY COLUMN `target_url` VARCHAR(512) NOT NULL COMMENT '本次探活检测的目标 URL',
+  MODIFY COLUMN `http_status` INTEGER NOT NULL DEFAULT 0 COMMENT 'HTTP 响应状态码（0表示超时或网络不可达）',
+  MODIFY COLUMN `latency_ms` INTEGER NOT NULL DEFAULT 0 COMMENT '响应耗时（毫秒）',
+  MODIFY COLUMN `is_healthy` BOOLEAN NOT NULL DEFAULT true COMMENT '探测是否健康（1=正常, 0=异常）',
+  MODIFY COLUMN `error_msg` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '探测异常原因摘要',
+  MODIFY COLUMN `checked_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '探测执行时间',
+  COMMENT = '产品演示门户-演示环境定时探活日志表（保留近30天）';
+
+-- 表：demo_portal_audit_logs（产品演示门户-公开门户口令解锁安全审计日志表）
+ALTER TABLE `demo_portal_audit_logs`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `action` VARCHAR(32) NOT NULL COMMENT '安全事件动作（UNLOCK / UNLOCK_FAIL / LOCK 等）',
+  MODIFY COLUMN `client_ip` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '客户端来源 IP 地址',
+  MODIFY COLUMN `user_agent` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '客户端浏览器 User-Agent',
+  MODIFY COLUMN `detail` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '操作摘要信息（禁止记录明文密码或口令）',
+  MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '事件发生时间',
+  COMMENT = '产品演示门户-公开门户口令解锁安全审计日志表';

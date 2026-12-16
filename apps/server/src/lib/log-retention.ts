@@ -19,7 +19,8 @@ export async function purgeExpiredLogs(
 ) {
   const cutoff = dayjs().subtract(retentionDays, 'day').startOf('day').toDate()
   const receiptCutoff = dayjs().subtract(receiptRetentionDays, 'day').startOf('day').toDate()
-  const [login, operation, importReceipts] = await Promise.all([
+  const demoHealthCutoff = dayjs().subtract(30, 'day').startOf('day').toDate()
+  const [login, operation, importReceipts, demoHealthLogs] = await Promise.all([
     db.loginLog.deleteMany({ where: { createdAt: { lt: cutoff } } }),
     db.operationLog.deleteMany({ where: { createdAt: { lt: cutoff } } }),
     db.systemSetting.deleteMany({
@@ -30,12 +31,16 @@ export async function purgeExpiredLogs(
           { key: { startsWith: LEGACY_EXCEL_IMPORT_PREFIX } }
         ]
       }
-    })
+    }),
+    db.demoPortalHealthLog
+      ? db.demoPortalHealthLog.deleteMany({ where: { checkedAt: { lt: demoHealthCutoff } } })
+      : Promise.resolve({ count: 0 })
   ])
   return {
     login: login.count,
     operation: operation.count,
     importReceipts: importReceipts.count,
+    demoHealthLogs: demoHealthLogs.count,
     cutoff,
     receiptCutoff
   }

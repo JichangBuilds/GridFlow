@@ -25,6 +25,8 @@ import { yunxiaoRoutes } from './modules/yunxiao/routes.js'
 import { storageRoutes } from './modules/storage/routes.js'
 import { systemRoutes } from './modules/system/routes.js'
 import { helpRoutes } from './modules/help/routes.js'
+import { demoPortalRoutes } from './modules/demo-portal/routes.js'
+import { registerDemoHealthScheduler } from './modules/demo-portal/health.js'
 import { registerOperationLogHook } from './plugins/operation-log.js'
 import { registerLogRetention } from './lib/log-retention.js'
 
@@ -98,6 +100,8 @@ export async function buildApp() {
   await storageRoutes(app)
   await systemRoutes(app)
   await helpRoutes(app)
+  await demoPortalRoutes(app)
+  registerDemoHealthScheduler(app)
 
   // Serve built Vue frontend in production if present
   const webDistDir = path.resolve(__dirname, '../../web/dist')
@@ -118,6 +122,9 @@ export async function buildApp() {
     app.setNotFoundHandler((request, reply) => {
       if (request.url.startsWith('/api')) {
         return reply.code(404).send({ message: '接口不存在' })
+      }
+      if (request.url === '/demo' || request.url.startsWith('/demo/') || request.url.startsWith('/demo?')) {
+        reply.header('X-Robots-Tag', 'noindex, nofollow')
       }
       reply.header('Cache-Control', 'no-cache')
       return reply.sendFile('index.html')

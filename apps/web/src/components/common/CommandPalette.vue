@@ -8,6 +8,7 @@ import {
   Collection,
   Connection,
   DataAnalysis,
+  DataBoard,
   Document,
   Files,
   FolderOpened,
@@ -26,6 +27,7 @@ import {
   Setting,
   Share,
   Tickets,
+  TopRight,
   User
 } from '@element-plus/icons-vue'
 import {
@@ -131,6 +133,28 @@ const navEntries = computed<CommandEntry[]>(() => {
       keywords: 'help sites links 客户站点 客户链接 帮助中心 专属链接',
       permission: 'help:site:view',
       action: () => void router.push('/help/sites')
+    },
+    {
+      id: 'nav-demo-portal',
+      group: '页面导航',
+      label: '演示门户配置',
+      sub: '产品演示 · 维护演示入口、加密演示凭据、小程序码与探活',
+      icon: DataBoard,
+      keywords: 'demo portal 产品演示 演示门户 账号 密码 二维码 探活',
+      permission: 'demo:portal:view',
+      action: () => void router.push('/demo-portal')
+    },
+    {
+      id: 'nav-demo-portal-open',
+      group: '页面导航',
+      label: '打开产品演示门户',
+      sub: '产品演示 · 在新标签页打开对外公开产品演示入口 (/demo)',
+      icon: TopRight,
+      keywords: 'demo open 打开 产品演示 公开门户 投屏',
+      permission: 'demo:portal:view',
+      action: () => {
+        window.open('/demo', '_blank', 'noopener')
+      }
     },
     {
       id: 'nav-system-projects',

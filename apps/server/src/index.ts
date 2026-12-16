@@ -3,11 +3,13 @@ import { env } from './config/env.js'
 import { ensureDatabaseSchema } from './lib/db-bootstrap.js'
 import { prisma } from './lib/prisma.js'
 import { ensureRbacInitialized } from './lib/rbac.js'
+import { ensureDemoPortalInitialized } from './modules/demo-portal/bootstrap.js'
 
 async function start() {
   try {
     await ensureDatabaseSchema()
     await ensureRbacInitialized()
+    await ensureDemoPortalInitialized()
   } catch (err) {
     console.error(err instanceof Error ? err.message : err)
     await prisma.$disconnect()

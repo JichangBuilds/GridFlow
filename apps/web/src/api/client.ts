@@ -77,7 +77,10 @@ apiClient.interceptors.response.use(
     if (
       status === 401 &&
       !window.location.pathname.startsWith('/login') &&
-      !window.location.pathname.startsWith('/share/')
+      !window.location.pathname.startsWith('/share/') &&
+      !window.location.pathname.startsWith('/r/') &&
+      window.location.pathname !== '/demo' &&
+      !window.location.pathname.startsWith('/demo/')
     ) {
       localStorage.removeItem('pm_token')
       localStorage.removeItem('pm_user')

@@ -1811,5 +1811,120 @@ CREATE TABLE IF NOT EXISTS \`help_export_jobs\` (
           'ALTER TABLE `help_export_jobs` ADD CONSTRAINT `help_export_jobs_site_id_fkey` FOREIGN KEY (`site_id`) REFERENCES `help_sites`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
       }
     ]
+  },
+  {
+    id: '20261216_015_demo_portal_tables',
+    description: '新增产品演示门户三张业务表（demo_portal_products / demo_portal_health_logs / demo_portal_audit_logs）',
+    tables: [
+      {
+        name: 'demo_portal_products',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`demo_portal_products\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`code\` VARCHAR(32) NOT NULL,
+  \`theme\` VARCHAR(16) NOT NULL DEFAULT 'light',
+  \`index_label\` VARCHAR(64) NOT NULL DEFAULT '',
+  \`audience\` VARCHAR(128) NOT NULL DEFAULT '',
+  \`product_name\` VARCHAR(100) NOT NULL,
+  \`thesis\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`value_points_json\` TEXT NOT NULL,
+  \`pc_url\` VARCHAR(512) NOT NULL,
+  \`pc_entry_url\` VARCHAR(512) NOT NULL,
+  \`sub_links_json\` TEXT NOT NULL,
+  \`tenant_name\` VARCHAR(64) NOT NULL DEFAULT '',
+  \`demo_username\` VARCHAR(64) NOT NULL DEFAULT '',
+  \`demo_password_enc\` VARCHAR(512) NOT NULL DEFAULT '',
+  \`miniapp_name\` VARCHAR(100) NOT NULL DEFAULT '',
+  \`miniapp_desc\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`miniapp_qr_url\` VARCHAR(512) NOT NULL DEFAULT '',
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`is_enabled\` BOOLEAN NOT NULL DEFAULT true,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`demo_portal_products_code_key\`(\`code\`),
+  INDEX \`demo_portal_products_is_enabled_sort_order_idx\`(\`is_enabled\`, \`sort_order\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'code', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'theme', definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'light'" },
+          { name: 'index_label', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'audience', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'product_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'thesis', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'value_points_json', definitionSql: 'TEXT NOT NULL' },
+          { name: 'pc_url', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'pc_entry_url', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'sub_links_json', definitionSql: 'TEXT NOT NULL' },
+          { name: 'tenant_name', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'demo_username', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'demo_password_enc', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'miniapp_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'miniapp_desc', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'miniapp_qr_url', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'is_enabled', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'demo_portal_health_logs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`demo_portal_health_logs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`product_code\` VARCHAR(32) NOT NULL,
+  \`target_url\` VARCHAR(512) NOT NULL,
+  \`http_status\` INTEGER NOT NULL DEFAULT 0,
+  \`latency_ms\` INTEGER NOT NULL DEFAULT 0,
+  \`is_healthy\` BOOLEAN NOT NULL DEFAULT true,
+  \`error_msg\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`checked_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`demo_portal_health_logs_product_code_checked_at_idx\`(\`product_code\`, \`checked_at\`),
+  INDEX \`demo_portal_health_logs_checked_at_idx\`(\`checked_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'product_code', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'target_url', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'http_status', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'latency_ms', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'is_healthy', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'error_msg', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'checked_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'demo_portal_audit_logs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`demo_portal_audit_logs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`action\` VARCHAR(32) NOT NULL,
+  \`client_ip\` VARCHAR(64) NOT NULL DEFAULT '',
+  \`user_agent\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`detail\` VARCHAR(255) NOT NULL DEFAULT '',
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`demo_portal_audit_logs_action_created_at_idx\`(\`action\`, \`created_at\`),
+  INDEX \`demo_portal_audit_logs_created_at_idx\`(\`created_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'action', definitionSql: "VARCHAR(32) NOT NULL DEFAULT ''" },
+          { name: 'client_ip', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'user_agent', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'detail', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ]
   }
 ]

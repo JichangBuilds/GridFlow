@@ -721,6 +721,59 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       created_at: '任务创建时间',
       finished_at: '任务完成或失败结束时间'
     }
+  },
+  demo_portal_products: {
+    group: '产品演示门户',
+    tableComment: '产品演示门户-产品线与演示环境配置表（存储PC入口、价值点、AES加密演示凭据与小程序体验码）',
+    columns: {
+      id: '主键ID',
+      code: '产品唯一编码（如 hospital / erp）',
+      theme: '门户卡片视觉主题（light=纯瓷白, tint=浅云灰）',
+      index_label: '卡片角标序号（如 01 · HOSPITAL LINE）',
+      audience: '目标客户与受众群体说明',
+      product_name: '产品全称',
+      thesis: '一句话核心定位阐述',
+      value_points_json: '核心价值点数组 JSON（[{head, sub}]）',
+      pc_url: 'PC 演示展示地址（兼作定时探活目标 URL）',
+      pc_entry_url: 'PC 一键打开跳转入口地址',
+      sub_links_json: '亮点子入口数组 JSON（[{label, url}]）',
+      tenant_name: '默认演示租户名称',
+      demo_username: '默认演示登录账号',
+      demo_password_enc: 'AES-256-GCM 加密后的演示登录密码（iv:tag:cipher）',
+      miniapp_name: '配套微信小程序名称',
+      miniapp_desc: '微信小程序一句话功能简介',
+      miniapp_qr_url: '微信小程序码图片访问地址（华为云 OBS）',
+      sort_order: '门户展示排序号（升序排列）',
+      is_enabled: '是否启用并在公开门户展示（1=启用, 0=停用）',
+      created_at: '创建时间',
+      updated_at: '最后更新时间'
+    }
+  },
+  demo_portal_health_logs: {
+    group: '产品演示门户',
+    tableComment: '产品演示门户-演示环境定时探活日志表（保留近30天）',
+    columns: {
+      id: '主键ID',
+      product_code: '关联演示产品编码（demo_portal_products.code）',
+      target_url: '本次探活检测的目标 URL',
+      http_status: 'HTTP 响应状态码（0表示超时或网络不可达）',
+      latency_ms: '响应耗时（毫秒）',
+      is_healthy: '探测是否健康（1=正常, 0=异常）',
+      error_msg: '探测异常原因摘要',
+      checked_at: '探测执行时间'
+    }
+  },
+  demo_portal_audit_logs: {
+    group: '产品演示门户',
+    tableComment: '产品演示门户-公开门户口令解锁安全审计日志表',
+    columns: {
+      id: '主键ID',
+      action: '安全事件动作（UNLOCK / UNLOCK_FAIL / LOCK 等）',
+      client_ip: '客户端来源 IP 地址',
+      user_agent: '客户端浏览器 User-Agent',
+      detail: '操作摘要信息（禁止记录明文密码或口令）',
+      created_at: '事件发生时间'
+    }
   }
 }
 

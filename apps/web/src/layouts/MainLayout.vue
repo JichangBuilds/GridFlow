@@ -11,6 +11,7 @@ import {
   Collection,
   Connection,
   DataAnalysis,
+  DataBoard,
   Document,
   Expand,
   Files,
@@ -34,6 +35,7 @@ import {
   SwitchButton,
   Tickets,
   Tools,
+  TopRight,
   User
 } from '@element-plus/icons-vue'
 import { ASSET_READ_PERMISSIONS, type PermissionCode } from '@proj-manager/shared'
@@ -51,10 +53,11 @@ interface NavChild {
   label: string
   icon: Component
   permission?: PermissionCode
+  external?: boolean
 }
 
 interface NavGroup {
-  key: 'project' | 'devops' | 'assets' | 'help' | 'system'
+  key: 'project' | 'devops' | 'assets' | 'help' | 'demo' | 'system'
   label: string
   icon: Component
   showYunxiaoStatus?: boolean
@@ -75,6 +78,7 @@ function readSavedGroups(): Record<NavGroup['key'], boolean> {
     devops: true,
     assets: true,
     help: true,
+    demo: true,
     system: true
   }
   try {
@@ -86,6 +90,7 @@ function readSavedGroups(): Record<NavGroup['key'], boolean> {
       devops: typeof parsed.devops === 'boolean' ? parsed.devops : true,
       assets: typeof parsed.assets === 'boolean' ? parsed.assets : true,
       help: typeof parsed.help === 'boolean' ? parsed.help : true,
+      demo: typeof parsed.demo === 'boolean' ? parsed.demo : true,
       system: typeof parsed.system === 'boolean' ? parsed.system : true
     }
   } catch {
@@ -152,6 +157,15 @@ const navGroups = computed<NavGroup[]>(() => {
         { name: 'help-docs', path: '/help/docs', label: '文档中心', icon: Document, permission: 'help:doc:view' },
         { name: 'help-releases', path: '/help/releases', label: '发布日志', icon: Tickets, permission: 'help:release:view' },
         { name: 'help-sites', path: '/help/sites', label: '客户站点', icon: Guide, permission: 'help:site:view' }
+      ]
+    },
+    {
+      key: 'demo',
+      label: '产品演示',
+      icon: DataBoard,
+      children: [
+        { name: 'demo-portal', path: '/demo-portal', label: '演示门户配置', icon: Setting, permission: 'demo:portal:view' },
+        { name: 'public-demo-portal', path: '/demo', label: '打开演示门户', icon: TopRight, permission: 'demo:portal:view', external: true }
       ]
     },
     {
@@ -407,27 +421,39 @@ function handleLogout() {
               :aria-hidden="!openGroups[group.key]"
             >
               <div class="nav-sublist">
-                <router-link
-                  v-for="item in group.children"
-                  :key="item.name"
-                  :to="item.path"
-                  class="nav-subitem"
-                  :class="{ 'is-active': activeRouteName === item.name }"
-                  :tabindex="openGroups[group.key] ? 0 : -1"
-                  @mouseenter="prefetchRoute(item.name)"
-                  @focus="prefetchRoute(item.name)"
-                >
-                  <el-icon :size="15" class="nav-icon"><component :is="item.icon" /></el-icon>
-                  <span class="nav-label">{{ item.label }}</span>
-                  <span
-                    v-if="warning(item.name)?.count"
-                    class="nav-warn-badge font-mono-code"
-                    :class="warning(item.name)?.danger ? 'is-danger' : 'is-warning'"
-                    :title="warning(item.name)?.title"
+                <template v-for="item in group.children" :key="item.name">
+                  <a
+                    v-if="item.external"
+                    :href="item.path"
+                    target="_blank"
+                    rel="noopener"
+                    class="nav-subitem"
+                    :tabindex="openGroups[group.key] ? 0 : -1"
                   >
-                    {{ warning(item.name)?.count }}
-                  </span>
-                </router-link>
+                    <el-icon :size="15" class="nav-icon"><component :is="item.icon" /></el-icon>
+                    <span class="nav-label">{{ item.label }}</span>
+                  </a>
+                  <router-link
+                    v-else
+                    :to="item.path"
+                    class="nav-subitem"
+                    :class="{ 'is-active': activeRouteName === item.name }"
+                    :tabindex="openGroups[group.key] ? 0 : -1"
+                    @mouseenter="prefetchRoute(item.name)"
+                    @focus="prefetchRoute(item.name)"
+                  >
+                    <el-icon :size="15" class="nav-icon"><component :is="item.icon" /></el-icon>
+                    <span class="nav-label">{{ item.label }}</span>
+                    <span
+                      v-if="warning(item.name)?.count"
+                      class="nav-warn-badge font-mono-code"
+                      :class="warning(item.name)?.danger ? 'is-danger' : 'is-warning'"
+                      :title="warning(item.name)?.title"
+                    >
+                      {{ warning(item.name)?.count }}
+                    </span>
+                  </router-link>
+                </template>
               </div>
             </div>
           </div>
@@ -444,7 +470,18 @@ function handleLogout() {
               placement="right"
               :show-after="100"
             >
+              <a
+                v-if="item.external"
+                :href="item.path"
+                target="_blank"
+                rel="noopener"
+                class="nav-item"
+                :aria-label="`${group.label} · ${item.label}`"
+              >
+                <el-icon :size="17" class="nav-icon"><component :is="item.icon" /></el-icon>
+              </a>
               <router-link
+                v-else
                 :to="item.path"
                 class="nav-item"
                 :class="{ 'is-active': activeRouteName === item.name }"

@@ -43,7 +43,9 @@ const routeLoaders = {
   'help-releases': () => import('@/views/help/HelpReleasesView.vue'),
   'help-sites': () => import('@/views/help/HelpSitesView.vue'),
   'help-preview': () => import('@/views/help/HelpDocPreviewView.vue'),
-  'public-help': () => import('@/views/help/PublicHelpCenterView.vue')
+  'public-help': () => import('@/views/help/PublicHelpCenterView.vue'),
+  'demo-portal': () => import('@/views/demo/DemoPortalManageView.vue'),
+  'public-demo-portal': () => import('@/views/demo/PublicDemoPortalView.vue')
 } as const
 
 type RouteLoaderKey = keyof typeof routeLoaders
@@ -100,6 +102,12 @@ const router = createRouter({
       name: 'public-help-exports',
       component: routeLoaders['public-help'],
       meta: { public: true, title: '文档导出任务' }
+    },
+    {
+      path: '/demo',
+      name: 'public-demo-portal',
+      component: routeLoaders['public-demo-portal'],
+      meta: { public: true, title: '产品演示门户' }
     },
     {
       path: '/help-preview',
@@ -186,6 +194,12 @@ const router = createRouter({
           name: 'help-sites',
           component: routeLoaders['help-sites'],
           meta: { title: '客户站点', permission: 'help:site:view' }
+        },
+        {
+          path: 'demo-portal',
+          name: 'demo-portal',
+          component: routeLoaders['demo-portal'],
+          meta: { title: '演示门户配置', permission: 'demo:portal:view' }
         },
         {
           path: 'sprints',

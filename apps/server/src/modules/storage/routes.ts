@@ -560,6 +560,103 @@ export async function createHelpVideoPresignedUpload(input: {
   }
 }
 
+const DEMO_PDF_MAX_BYTES = 20 * 1024 * 1024
+
+function isPdfBuffer(buffer: Buffer): boolean {
+  return (
+    buffer.length >= 5 &&
+    buffer[0] === 0x25 && // %
+    buffer[1] === 0x50 && // P
+    buffer[2] === 0x44 && // D
+    buffer[3] === 0x46 && // F
+    buffer[4] === 0x2d // -
+  )
+}
+
+export async function uploadDemoAssetToPrimaryObs(
+  buffer: Buffer,
+  filename: string
+): Promise<{ url: string; key: string; filename: string; size: number; contentType: string }> {
+  const primary = await getPrimaryObsRecord()
+  if (!primary || !primary.enabled || !isRecordComplete(primary)) {
+    throw new HuaweiObsError(
+      422,
+      '尚未设置并启用对象存储主配置，请联系管理员前往「系统管理 → 对象存储」配置后再上传',
+      'OBS_NOT_CONFIGURED'
+    )
+  }
+
+  if (buffer.length === 0) {
+    throw new HuaweiObsError(400, '上传文件内容为空，请重新选择', 'EMPTY_FILE')
+  }
+
+  const runtimeCfg = resolveRuntimeConfig(primary)
+  const basePrefix = normalizeObsPrefix(runtimeCfg.pathPrefix) || DEFAULT_PATH_PREFIX
+  const now = dayjs()
+
+  const ext = extractFileExt(filename || '')
+  if (ext === 'pdf' || isPdfBuffer(buffer)) {
+    if (!isPdfBuffer(buffer)) {
+      throw new HuaweiObsError(400, 'PDF 文件内容校验失败，请上传有效的 PDF 文档', 'INVALID_PDF')
+    }
+    if (buffer.length > DEMO_PDF_MAX_BYTES) {
+      throw new HuaweiObsError(400, 'PDF 画册大小不能超过 20MB', 'FILE_TOO_LARGE')
+    }
+    const safeName = (filename || 'brochure.pdf').replace(/[\\/]/g, '_').slice(0, 120)
+    const storedName = `doc-${now.format('YYYYMMDD-HHmmss')}-${crypto.randomBytes(4).toString('hex')}.pdf`
+    const key = `${basePrefix}/demo-portal/brochures/${now.format('YYYYMM')}/${storedName}`
+    await putObsObject(runtimeCfg, {
+      key,
+      body: buffer,
+      contentType: 'application/pdf',
+      timeoutMs: 60_000
+    })
+    const url =
+      primary.accessMode === 'proxy'
+        ? buildSignedFileProxyUrl(primary.id, key, safeName)
+        : buildObsPublicUrl(runtimeCfg, key)
+    return {
+      url,
+      key,
+      filename: safeName,
+      size: buffer.length,
+      contentType: 'application/pdf'
+    }
+  }
+
+  if (buffer.length > MAX_IMAGE_BYTES) {
+    throw new HuaweiObsError(400, '单张图片大小不能超过 10MB', 'IMAGE_TOO_LARGE')
+  }
+  const detected = detectImageType(buffer)
+  if (!detected || !['png', 'jpg', 'webp'].includes(detected.ext)) {
+    throw new HuaweiObsError(
+      400,
+      '仅支持上传 PNG / JPG / WEBP 小程序码图片或 PDF 产品画册',
+      'UNSUPPORTED_DEMO_ASSET'
+    )
+  }
+
+  const storedName = `qr-${now.format('YYYYMMDD-HHmmss')}-${crypto.randomBytes(4).toString('hex')}.${detected.ext}`
+  const key = `${basePrefix}/demo-portal/qr/${now.format('YYYYMM')}/${storedName}`
+  await putObsObject(runtimeCfg, {
+    key,
+    body: buffer,
+    contentType: detected.mime
+  })
+  const url =
+    primary.accessMode === 'proxy'
+      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeQueryParamRFC3986(key)}&sig=${signProxyKey(key, primary.id)}`
+      : buildObsPublicUrl(runtimeCfg, key)
+
+  return {
+    url,
+    key,
+    filename: storedName,
+    size: buffer.length,
+    contentType: detected.mime
+  }
+}
+
 export async function storageRoutes(app: FastifyInstance) {
   // ================= Multi-Config Management (Admin) =================
 
