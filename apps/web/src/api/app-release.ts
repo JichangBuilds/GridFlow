@@ -70,6 +70,11 @@ export const appReleaseApi = {
       .post<{ item: AppReleasePackageDTO }>(`/app-release/packages/${id}/publish`, {})
       .then((r) => r.data.item),
 
+  disablePackage: (id: number) =>
+    apiClient
+      .post<{ item: AppReleasePackageDTO }>(`/app-release/packages/${id}/disable`, {})
+      .then((r) => r.data.item),
+
   rollbackPackage: (id: number) =>
     apiClient
       .post<{

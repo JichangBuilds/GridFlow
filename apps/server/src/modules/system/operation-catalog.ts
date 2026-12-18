@@ -149,6 +149,7 @@ const CATALOG: Record<string, OperationMeta> = {
   'POST /api/app-release/packages': { module: '版本发布', action: '新建应用版本包' },
   'PATCH /api/app-release/packages/:id': { module: '版本发布', action: '修改应用版本包与灰度策略' },
   'POST /api/app-release/packages/:id/publish': { module: '版本发布', action: '发布应用版本包' },
+  'POST /api/app-release/packages/:id/disable': { module: '版本发布', action: '停用应用版本包' },
   'POST /api/app-release/packages/:id/rollback': { module: '版本发布', action: '回滚应用版本包' },
   'POST /api/app-release/packages/:id/archive': { module: '版本发布', action: '归档应用版本包' },
   'DELETE /api/app-release/packages/:id': { module: '版本发布', action: '删除应用版本包' },

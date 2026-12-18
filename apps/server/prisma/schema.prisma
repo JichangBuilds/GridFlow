@@ -1008,6 +1008,7 @@ enum AppReleasePackageType {
 enum AppReleasePackageStatus {
   DRAFT
   PUBLISHED
+  DISABLED
   ROLLED_BACK
   ARCHIVED
 }

@@ -2102,5 +2102,18 @@ CREATE TABLE IF NOT EXISTS \`app_release_packages\` (
           'CREATE UNIQUE INDEX `app_release_applications_uni_app_id_key` ON `app_release_applications`(`uni_app_id`)'
       }
     ]
+  },
+  {
+    id: '20261217_018_app_release_package_disabled_status',
+    description: '为应用版本包状态新增 DISABLED（已停用）枚举值',
+    columnModifications: [
+      {
+        table: 'app_release_packages',
+        column: 'status',
+        requiredTypeToken: "'DISABLED'",
+        modifySql:
+          "ALTER TABLE `app_release_packages` MODIFY COLUMN `status` ENUM('DRAFT', 'PUBLISHED', 'DISABLED', 'ROLLED_BACK', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT'"
+      }
+    ]
   }
 ]

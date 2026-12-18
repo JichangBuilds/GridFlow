@@ -660,7 +660,7 @@ ALTER TABLE `app_release_packages`
   MODIFY COLUMN `rollout_percent` INTEGER NOT NULL DEFAULT 100 COMMENT '灰度放量百分比（0-100，按设备ID确定性哈希分桶）',
   MODIFY COLUMN `whitelist_devices_json` TEXT NOT NULL COMMENT '灰度测试白名单设备ID列表（JSON字符串数组）',
   MODIFY COLUMN `release_notes` TEXT NOT NULL COMMENT '本次版本更新说明（面向客户端更新弹窗展示）',
-  MODIFY COLUMN `status` ENUM('DRAFT', 'PUBLISHED', 'ROLLED_BACK', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT' COMMENT '版本发布状态（DRAFT=草稿, PUBLISHED=已发布, ROLLED_BACK=已回滚, ARCHIVED=已归档）',
+  MODIFY COLUMN `status` ENUM('DRAFT', 'PUBLISHED', 'DISABLED', 'ROLLED_BACK', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT' COMMENT '版本发布状态（DRAFT=草稿, PUBLISHED=已发布, DISABLED=已停用, ROLLED_BACK=已回滚, ARCHIVED=已归档）',
   MODIFY COLUMN `download_count` INTEGER NOT NULL DEFAULT 0 COMMENT '命中下载/上报统计次数',
   MODIFY COLUMN `published_at` DATETIME(3) NULL COMMENT '正式发布时间',
   MODIFY COLUMN `published_by_id` INTEGER NULL COMMENT '发布人用户ID（users.id）',

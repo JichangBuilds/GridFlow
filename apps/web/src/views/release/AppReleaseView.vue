@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -9,6 +9,7 @@ import {
   Download,
   Edit,
   Iphone,
+  Loading,
   Plus,
   Promotion,
   Refresh,
@@ -22,6 +23,7 @@ import {
   APP_RELEASE_PACKAGE_STATUS_LIST,
   APP_RELEASE_PACKAGE_TYPE_LIST,
   APP_RELEASE_PLATFORM_LIST,
+  canOperateAppReleasePackageLifecycle,
   formatFileSize,
   getAppReleasePackageStatusMeta,
   getAppReleasePackageTypeMeta,
@@ -45,6 +47,9 @@ const auth = useAuthStore()
 const workspace = useWorkspaceStore()
 
 const canManage = computed(() => auth.can('release:app:manage'))
+const canOperatePackageLifecycle = computed(
+  () => canManage.value && canOperateAppReleasePackageLifecycle(auth.user?.username)
+)
 
 // ==================== Applications State ====================
 const appsLoading = ref(false)
@@ -138,7 +143,7 @@ const pkgForm = reactive<{
   checksumSha256: '',
   checksumMd5: '',
   forceUpdate: false,
-  silentUpdate: true,
+  silentUpdate: false,
   rolloutPercent: 100,
   whitelistText: '',
   releaseNotes: '',
@@ -275,18 +280,34 @@ watch(selectedAppId, () => {
   void loadPackages()
 })
 
+let hydratingPkgForm = false
+
 watch(
   () => pkgForm.packageType,
-  (val) => {
+  (val, oldVal) => {
     if (val !== 'WGT') {
       pkgForm.silentUpdate = false
     }
+    if (hydratingPkgForm) return
     if (val === 'STORE') {
       pkgForm.fileKey = null
       pkgForm.fileName = null
       pkgForm.fileSize = 0
       pkgForm.checksumSha256 = ''
       pkgForm.checksumMd5 = ''
+      pkgForm.minNativeVersionCode = pkgForm.versionCode > 0 ? pkgForm.versionCode : null
+    } else if (oldVal === 'STORE' && val === 'WGT' && pkgForm.minNativeVersionCode === pkgForm.versionCode) {
+      pkgForm.minNativeVersionCode = null
+    }
+  }
+)
+
+watch(
+  () => pkgForm.versionCode,
+  (val, oldVal) => {
+    if (hydratingPkgForm || pkgForm.packageType !== 'STORE') return
+    if (pkgForm.minNativeVersionCode == null || pkgForm.minNativeVersionCode === oldVal) {
+      pkgForm.minNativeVersionCode = val > 0 ? val : null
     }
   }
 )
@@ -372,9 +393,13 @@ async function submitAppForm() {
 }
 
 async function handleDeleteApp(app: AppReleaseAppDTO) {
+  if (app.packageCount > 0) {
+    ElMessage.warning(`应用「${app.name}」下仍有 ${app.packageCount} 个版本包记录，请先停用并清理全部版本包后再删除`)
+    return
+  }
   try {
     await ElMessageBox.confirm(
-      `确定删除应用「${app.name} (${app.appKey})」及其所有草稿/历史版本包吗？`,
+      `确定永久删除应用「${app.name} (${app.appKey})」吗？删除后无法恢复。`,
       '删除应用确认',
       { type: 'warning', confirmButtonText: '确定删除', cancelButtonText: '取消' }
     )
@@ -419,6 +444,7 @@ function openCreatePackage() {
     return
   }
   const suggested = suggestNextVersion()
+  hydratingPkgForm = true
   editingPkgId.value = null
   pkgForm.platform = 'ALL'
   pkgForm.packageType = 'WGT'
@@ -433,22 +459,36 @@ function openCreatePackage() {
   pkgForm.checksumSha256 = ''
   pkgForm.checksumMd5 = ''
   pkgForm.forceUpdate = false
-  pkgForm.silentUpdate = true
+  pkgForm.silentUpdate = false
   pkgForm.rolloutPercent = 100
   pkgForm.whitelistText = ''
   pkgForm.releaseNotes = ''
-  pkgForm.publishImmediately = true
+  pkgForm.publishImmediately = canOperatePackageLifecycle.value
   pkgDrawerVisible.value = true
+  void nextTick(() => {
+    hydratingPkgForm = false
+  })
+}
+
+function canEditPackage(pkg: AppReleasePackageDTO): boolean {
+  if (canOperatePackageLifecycle.value) return true
+  return pkg.status === 'DRAFT' && !pkg.publishedAt
 }
 
 function openEditPackage(pkg: AppReleasePackageDTO) {
+  if (!canEditPackage(pkg)) {
+    ElMessage.warning('仅发布专人可编辑非草稿或曾发布过的版本包')
+    return
+  }
+  hydratingPkgForm = true
   editingPkgId.value = pkg.id
   pkgForm.platform = pkg.platform
   pkgForm.packageType = pkg.packageType
   pkgForm.channel = pkg.channel
   pkgForm.versionName = pkg.versionName
   pkgForm.versionCode = pkg.versionCode
-  pkgForm.minNativeVersionCode = pkg.minNativeVersionCode
+  pkgForm.minNativeVersionCode =
+    pkg.packageType === 'STORE' ? (pkg.minNativeVersionCode ?? pkg.versionCode) : pkg.minNativeVersionCode
   pkgForm.downloadUrl = pkg.downloadUrl
   pkgForm.fileKey = pkg.fileKey
   pkgForm.fileName = pkg.fileName
@@ -462,9 +502,13 @@ function openEditPackage(pkg: AppReleasePackageDTO) {
   pkgForm.releaseNotes = pkg.releaseNotes
   pkgForm.publishImmediately = false
   pkgDrawerVisible.value = true
+  void nextTick(() => {
+    hydratingPkgForm = false
+  })
 }
 
 function triggerPackageUpload() {
+  if (pkgUploading.value) return
   pkgFileInputRef.value?.click()
 }
 
@@ -534,8 +578,19 @@ async function submitPackageForm() {
     ElMessage.warning('请输入有效的正整数版本码')
     return
   }
-  if (!pkgForm.downloadUrl.trim()) {
-    ElMessage.warning('请上传安装包或填写下载地址')
+  if (
+    pkgForm.packageType === 'STORE' &&
+    (!pkgForm.minNativeVersionCode || pkgForm.minNativeVersionCode <= 0)
+  ) {
+    ElMessage.warning('应用市场更新请填写有效的正整数最低宿主版本码')
+    return
+  }
+  if (!pkgForm.downloadUrl.trim() && (pkgForm.packageType !== 'STORE' || pkgForm.forceUpdate)) {
+    ElMessage.warning(
+      pkgForm.packageType === 'STORE'
+        ? '强制应用市场更新请填写应用市场链接（如 https://...）'
+        : '请上传安装包或填写下载地址'
+    )
     return
   }
 
@@ -548,7 +603,7 @@ async function submitPackageForm() {
       versionName: pkgForm.versionName.trim(),
       versionCode: Number(pkgForm.versionCode),
       minNativeVersionCode:
-        pkgForm.packageType === 'WGT' && pkgForm.minNativeVersionCode
+        (pkgForm.packageType === 'WGT' || pkgForm.packageType === 'STORE') && pkgForm.minNativeVersionCode
           ? Number(pkgForm.minNativeVersionCode)
           : null,
       downloadUrl: pkgForm.downloadUrl.trim(),
@@ -568,12 +623,13 @@ async function submitPackageForm() {
       await appReleaseApi.updatePackage(editingPkgId.value, common)
       ElMessage.success('版本包已更新')
     } else {
+      const shouldPublish = canOperatePackageLifecycle.value ? pkgForm.publishImmediately : false
       await appReleaseApi.createPackage({
         appId: activeApp.value.id,
         ...common,
-        publishImmediately: pkgForm.publishImmediately
+        publishImmediately: shouldPublish
       })
-      ElMessage.success(pkgForm.publishImmediately ? '新版本已发布上线' : '版本草稿已创建')
+      ElMessage.success(shouldPublish ? '新版本已发布上线' : '版本草稿已创建')
     }
     pkgDrawerVisible.value = false
     await refreshAll()
@@ -594,6 +650,21 @@ async function handlePublish(pkg: AppReleasePackageDTO) {
   }
   await appReleaseApi.publishPackage(pkg.id)
   ElMessage.success(`版本 ${pkg.versionName} 已发布生效`)
+  await refreshAll()
+}
+
+async function handleDisable(pkg: AppReleasePackageDTO) {
+  try {
+    await ElMessageBox.confirm(
+      `确定停用版本 ${pkg.versionName} (${pkg.versionCode}) 吗？停用后客户端将不再下发该版本，且停用状态下可执行删除操作。`,
+      '停用版本确认',
+      { type: 'warning', confirmButtonText: '确认停用', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  await appReleaseApi.disablePackage(pkg.id)
+  ElMessage.success(`版本 ${pkg.versionName} 已停用`)
   await refreshAll()
 }
 
@@ -625,11 +696,15 @@ async function handleArchive(pkg: AppReleasePackageDTO) {
 }
 
 async function handleDeletePackage(pkg: AppReleasePackageDTO) {
+  if (pkg.status !== 'DISABLED') {
+    ElMessage.warning('仅停用状态的版本支持删除，请先执行「停用」操作')
+    return
+  }
   try {
     await ElMessageBox.confirm(
-      `确定删除版本记录 ${pkg.versionName} (${pkg.versionCode}) 吗？`,
+      `确定永久删除已停用的版本 ${pkg.versionName} (${pkg.versionCode}) 吗？删除后无法恢复。`,
       '删除版本确认',
-      { type: 'warning', confirmButtonText: '确定删除', cancelButtonText: '取消' }
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     )
   } catch {
     return
@@ -726,9 +801,10 @@ function formatTime(iso: string | null) {
                 <el-icon :size="13"><Edit /></el-icon>
               </button>
               <button
+                v-if="canOperatePackageLifecycle"
                 type="button"
                 class="icon-mini is-danger"
-                title="删除应用"
+                :title="app.packageCount > 0 ? '请先清理该应用下的全部版本包后再删除' : '删除应用'"
                 @click="handleDeleteApp(app)"
               >
                 <el-icon :size="13"><Delete /></el-icon>
@@ -978,6 +1054,7 @@ function formatTime(iso: string | null) {
                 <div class="file-cell">
                   <div class="file-top">
                     <a
+                      v-if="row.downloadUrl"
                       :href="row.downloadUrl"
                       target="_blank"
                       rel="noopener noreferrer"
@@ -987,6 +1064,7 @@ function formatTime(iso: string | null) {
                       <el-icon :size="13"><Download /></el-icon>
                       <span>{{ row.fileName || row.downloadUrl }}</span>
                     </a>
+                    <span v-else class="file-size">默认应用市场跳转</span>
                     <span v-if="row.fileSize > 0" class="file-size font-mono-code">
                       {{ formatFileSize(row.fileSize) }}
                     </span>
@@ -1025,11 +1103,11 @@ function formatTime(iso: string | null) {
               </template>
             </el-table-column>
 
-            <el-table-column v-if="canManage" label="操作" width="230" fixed="right">
+            <el-table-column v-if="canManage" label="操作" width="270" fixed="right">
               <template #default="{ row }">
                 <div class="row-actions">
                   <el-button
-                    v-if="row.status !== 'PUBLISHED'"
+                    v-if="canOperatePackageLifecycle && row.status !== 'PUBLISHED'"
                     type="primary"
                     link
                     size="small"
@@ -1039,7 +1117,16 @@ function formatTime(iso: string | null) {
                     发布
                   </el-button>
                   <el-button
-                    v-if="row.status === 'PUBLISHED'"
+                    v-if="canOperatePackageLifecycle && row.status !== 'DISABLED'"
+                    type="warning"
+                    link
+                    size="small"
+                    @click="handleDisable(row)"
+                  >
+                    停用
+                  </el-button>
+                  <el-button
+                    v-if="canOperatePackageLifecycle && row.status === 'PUBLISHED'"
                     type="primary"
                     link
                     size="small"
@@ -1048,7 +1135,7 @@ function formatTime(iso: string | null) {
                     调灰度
                   </el-button>
                   <el-button
-                    v-if="row.status === 'PUBLISHED'"
+                    v-if="canOperatePackageLifecycle && row.status === 'PUBLISHED'"
                     type="warning"
                     link
                     size="small"
@@ -1057,24 +1144,40 @@ function formatTime(iso: string | null) {
                   >
                     回滚
                   </el-button>
-                  <el-button link size="small" @click="openEditPackage(row)">编辑</el-button>
                   <el-button
-                    v-if="row.status !== 'ARCHIVED'"
+                    v-if="canEditPackage(row)"
+                    link
+                    size="small"
+                    @click="openEditPackage(row)"
+                  >
+                    编辑
+                  </el-button>
+                  <el-button
+                    v-if="canOperatePackageLifecycle && row.status !== 'ARCHIVED'"
                     link
                     size="small"
                     @click="handleArchive(row)"
                   >
                     归档
                   </el-button>
-                  <el-button
-                    v-if="row.status !== 'PUBLISHED'"
-                    type="danger"
-                    link
-                    size="small"
-                    @click="handleDeletePackage(row)"
+                  <el-tooltip
+                    v-if="canOperatePackageLifecycle"
+                    content="仅停用状态下可删除"
+                    placement="top"
+                    :disabled="row.status === 'DISABLED'"
                   >
-                    删除
-                  </el-button>
+                    <span class="action-tooltip-wrap">
+                      <el-button
+                        type="danger"
+                        link
+                        size="small"
+                        :disabled="row.status !== 'DISABLED'"
+                        @click="handleDeletePackage(row)"
+                      >
+                        删除
+                      </el-button>
+                    </span>
+                  </el-tooltip>
                 </div>
               </template>
             </el-table-column>
@@ -1097,7 +1200,7 @@ function formatTime(iso: string | null) {
       <el-form label-position="top">
         <div class="form-grid-2">
           <el-form-item label="应用名称" required>
-            <el-input v-model="appForm.name" placeholder="如：示例APP" maxlength="100" />
+            <el-input v-model="appForm.name" placeholder="如：示例移动应用" maxlength="100" />
           </el-form-item>
           <el-form-item label="应用标识 (appKey)" required>
             <el-input
@@ -1170,40 +1273,53 @@ function formatTime(iso: string | null) {
       v-model="pkgDrawerVisible"
       :title="editingPkgId ? '编辑版本包' : `发布新版本 · ${activeApp?.name || ''}`"
       subtitle="支持上传 WGT/APK/IPA/HAP 到华为云 OBS（自动计算 SHA-256 & MD5）或填写外部链接"
-      size="md"
+      size="70%"
       mode="form"
     >
       <el-form label-position="top">
         <!-- OBS 上传区（应用市场跳转类型无需上传包体） -->
-        <div v-if="pkgForm.packageType !== 'STORE'" class="upload-zone">
+        <div
+          v-if="pkgForm.packageType !== 'STORE'"
+          class="upload-zone"
+          :class="{ 'is-uploading': pkgUploading }"
+          role="button"
+          :tabindex="pkgUploading ? -1 : 0"
+          :aria-disabled="pkgUploading"
+          @click="triggerPackageUpload"
+          @keydown.enter.prevent="triggerPackageUpload"
+          @keydown.space.prevent="triggerPackageUpload"
+        >
           <input
             ref="pkgFileInputRef"
             type="file"
             accept=".wgt,.apk,.ipa,.hap,.zip"
             style="display: none"
+            @click.stop
             @change="handlePackageFileSelected"
           />
           <div class="upload-zone-info">
-            <el-icon :size="20" class="upload-icon"><UploadFilled /></el-icon>
+            <el-icon :size="20" class="upload-icon" :class="{ 'is-loading': pkgUploading }">
+              <Loading v-if="pkgUploading" />
+              <UploadFilled v-else />
+            </el-icon>
             <div>
-              <div class="upload-title">上传安装包至华为云 OBS（最大 150MB）</div>
+              <div class="upload-title">
+                {{ pkgUploading ? '正在上传安装包至华为云 OBS...' : '点击上传安装包至华为云 OBS（最大 150MB）' }}
+              </div>
               <div class="upload-sub">
                 支持 .wgt / .apk / .ipa / .hap，上传后自动识别包类型、解析 WGT 版本号并生成 SHA-256 / MD5 校验值
               </div>
             </div>
           </div>
-          <el-button type="primary" plain :loading="pkgUploading" @click="triggerPackageUpload">
-            {{ pkgUploading ? '正在上传...' : '选择安装包上传' }}
-          </el-button>
         </div>
 
         <el-form-item
           :label="pkgForm.packageType === 'STORE' ? '应用市场跳转链接 (storeUrl)' : '下载地址 (OBS 链接或外链)'"
-          required
+          :required="pkgForm.packageType !== 'STORE' || pkgForm.forceUpdate"
         >
           <el-input
             v-model="pkgForm.downloadUrl"
-            :placeholder="pkgForm.packageType === 'STORE' ? '如：https://appgallery.huawei.com/... 或 market://details?id=...' : '上传后自动回填，或手工输入 https://...'"
+            :placeholder="pkgForm.packageType === 'STORE' ? '可选，如 https://appgallery.huawei.com/...（强制更新必填 HTTPS 链接）' : '上传后自动回填，或手工输入 https://...'"
             class="font-mono-code"
           />
           <div v-if="pkgForm.fileName || pkgForm.checksumSha256" class="uploaded-meta font-mono-code">
@@ -1260,13 +1376,17 @@ function formatTime(iso: string | null) {
               style="width: 100%"
             />
           </el-form-item>
-          <el-form-item v-if="pkgForm.packageType === 'WGT'" label="最低宿主版本码 (可选)">
+          <el-form-item
+            v-if="pkgForm.packageType === 'WGT' || pkgForm.packageType === 'STORE'"
+            :label="pkgForm.packageType === 'STORE' ? '最低宿主版本码' : '最低宿主版本码 (可选)'"
+            :required="pkgForm.packageType === 'STORE'"
+          >
             <el-input-number
               v-model="pkgForm.minNativeVersionCode"
               :min="1"
               :max="2147483647"
               controls-position="right"
-              placeholder="不限制"
+              :placeholder="pkgForm.packageType === 'STORE' ? '默认等于数字版本码' : '不限制'"
               style="width: 100%"
             />
           </el-form-item>
@@ -1365,8 +1485,12 @@ function formatTime(iso: string | null) {
         </el-form-item>
 
         <el-form-item v-if="!editingPkgId">
-          <el-checkbox v-model="pkgForm.publishImmediately">
-            创建后立即发布生效（取消勾选则保存为草稿，稍后再发布）
+          <el-checkbox v-model="pkgForm.publishImmediately" :disabled="!canOperatePackageLifecycle">
+            {{
+              canOperatePackageLifecycle
+                ? '创建后立即发布生效（取消勾选则保存为草稿，稍后再发布）'
+                : '创建后立即发布生效（仅发布专人可操作，当前将保存为草稿）'
+            }}
           </el-checkbox>
         </el-form-item>
       </el-form>
@@ -1374,7 +1498,13 @@ function formatTime(iso: string | null) {
       <template #footer>
         <el-button @click="pkgDrawerVisible = false">取消</el-button>
         <el-button type="primary" :loading="pkgSubmitting" @click="submitPackageForm">
-          {{ editingPkgId ? '保存修改' : pkgForm.publishImmediately ? '确认发布' : '保存草稿' }}
+          {{
+            editingPkgId
+              ? '保存修改'
+              : canOperatePackageLifecycle && pkgForm.publishImmediately
+                ? '确认发布'
+                : '保存草稿'
+          }}
         </el-button>
       </template>
     </AppDrawer>
@@ -1960,6 +2090,11 @@ function formatTime(iso: string | null) {
   gap: 4px;
 }
 
+.action-tooltip-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
 .empty-main {
   flex: 1;
   display: grid;
@@ -1989,6 +2124,24 @@ function formatTime(iso: string | null) {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.upload-zone:hover:not(.is-uploading) {
+  background: oklch(0.96 0.018 255);
+  box-shadow: 0 2px 8px oklch(0.55 0.16 255 / 0.1);
+}
+
+.upload-zone:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+.upload-zone.is-uploading {
+  cursor: not-allowed;
+  opacity: 0.72;
 }
 
 .upload-zone-info {

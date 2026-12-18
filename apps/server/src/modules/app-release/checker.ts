@@ -6,6 +6,7 @@ import type {
   AppReleaseRolloutReason,
   PublicAppUpdateCheckResultDTO
 } from '@proj-manager/shared'
+import { isValidPackageDownloadUrl } from './url-validation.js'
 
 export interface CheckableAppPackage {
   id: number
@@ -113,63 +114,125 @@ function isPlatformCompatible(
   return pkgPlatform === 'ALL' || pkgPlatform === clientPlatform
 }
 
-function packageTypePriority(pkgType: AppReleasePackageType): number {
-  // 同 versionCode 下：WGT 热更新最优先（体积小）；其次整包 APK/IPA/HAP；应用市场跳转 STORE 兜底
-  if (pkgType === 'WGT') return 0
-  if (pkgType === 'STORE') return 2
+function isNativePackageType(pkgType: AppReleasePackageType): boolean {
+  return pkgType !== 'WGT'
+}
+
+function nativePackageTypePriority(pkgType: AppReleasePackageType): number {
+  // 同 versionCode 下：应用市场跳转 STORE 最优先，其余整包（APK/IPA/HAP）次之
+  if (pkgType === 'STORE') return 0
   return 1
 }
 
+function isValidStoreForceUrl(raw: string): boolean {
+  return isValidPackageDownloadUrl(raw, 'STORE')
+}
+
 /**
- * 纯函数客户端检查更新匹配引擎：
- * 1) 过滤 status === 'PUBLISHED'、channel 匹配、platform 兼容、versionCode > currentVersionCode 的包
- * 2) 校验灰度放量与白名单设备资格
- * 3) 若客户端上报了 nativeVersionCode，跳过 minNativeVersionCode > nativeVersionCode 的 WGT 热更新包，
- *    自动降级匹配可用整包（APK/IPA/HAP），若无可用整包则标记 nativeUpgradeRequired=true
- * 4) 聚合中间版本强制更新标志：从 currentVersionCode 到目标版本间若存在任意命中资格的强制更新包，则强制更新生效
+ * 纯函数客户端检查更新匹配引擎（两阶段匹配）：
+ * 1) 过滤 status === 'PUBLISHED'、channel 匹配、platform 兼容及 packageTypeFilter 的包，并校验灰度放量与白名单设备资格
+ * 2) 第一阶段（更高原生包优先）：优先检查是否存在高于客户端 nativeVersionCode 的原生包（STORE/APK/IPA/HAP 等非 WGT），
+ *    同版本号下 STORE 优先于整包；若命中则直接返回最高版本原生包并标记 nativeUpgradeRequired=true，不再下发 WGT
+ * 3) 第二阶段（兼容 WGT）：仅当无更高原生包时，再从 versionCode > currentVersionCode 的 WGT 中选取最高版本，
+ *    并跳过 minNativeVersionCode > nativeVersionCode 的不兼容 WGT（此时标记 nativeUpgradeRequired=true）
+ * 4) 聚合中间版本强制更新标志：在同阶段（原生或兼容 WGT）内，若从客户端当前版本到目标版本之间存在任意命中资格的 forceUpdate=true 包，则强制更新生效
  */
 export function evaluateAppUpdateCheck(input: EvaluateAppUpdateInput): PublicAppUpdateCheckResultDTO {
   const normalizedChannel = input.channel.trim() || 'prod'
   const effectiveNative = input.nativeVersionCode
+  const nativeThreshold = effectiveNative ?? input.currentVersionCode
 
-  const higherPublished = input.packages
-    .filter((pkg) => {
-      if (pkg.status !== 'PUBLISHED') return false
-      if (pkg.channel !== normalizedChannel) return false
-      if (!isPlatformCompatible(pkg.platform, input.platform)) return false
-      if (input.packageTypeFilter && pkg.packageType !== input.packageTypeFilter) return false
-      if (pkg.versionCode <= input.currentVersionCode) return false
-      return true
-    })
+  const basePublished = input.packages.filter((pkg) => {
+    if (pkg.status !== 'PUBLISHED') return false
+    if (pkg.channel !== normalizedChannel) return false
+    if (!isPlatformCompatible(pkg.platform, input.platform)) return false
+    if (input.packageTypeFilter && pkg.packageType !== input.packageTypeFilter) return false
+    // 直接标记为强制更新却缺少有效跳转链接的 STORE 包不可执行，提前过滤避免卡死客户端或污染强制聚合
+    if (pkg.packageType === 'STORE' && pkg.forceUpdate && !isValidStoreForceUrl(pkg.downloadUrl)) {
+      return false
+    }
+    return true
+  })
+
+  const collectEligible = (list: CheckableAppPackage[]) => {
+    const result: Array<{ pkg: CheckableAppPackage; reason: AppReleaseRolloutReason }> = []
+    for (const pkg of list) {
+      const reason = resolveRolloutEligibility(input.appKey, pkg, input.deviceId)
+      if (reason) {
+        result.push({ pkg, reason })
+      }
+    }
+    return result
+  }
+
+  // 第一阶段：优先检查高于客户端原生基座版本的原生包（STORE / APK / IPA / HAP）
+  const higherNative = basePublished
+    .filter((pkg) => isNativePackageType(pkg.packageType) && pkg.versionCode > nativeThreshold)
     .sort((a, b) => {
       if (b.versionCode !== a.versionCode) return b.versionCode - a.versionCode
-      return packageTypePriority(a.packageType) - packageTypePriority(b.packageType) || b.id - a.id
+      return nativePackageTypePriority(a.packageType) - nativePackageTypePriority(b.packageType) || b.id - a.id
     })
 
-  const eligible: Array<{ pkg: CheckableAppPackage; reason: AppReleaseRolloutReason }> = []
-  for (const pkg of higherPublished) {
-    const reason = resolveRolloutEligibility(input.appKey, pkg, input.deviceId)
-    if (reason) {
-      eligible.push({ pkg, reason })
-    }
-  }
+  const eligibleNative = collectEligible(higherNative)
 
   let nativeUpgradeRequired = false
   let chosen: { pkg: CheckableAppPackage; reason: AppReleaseRolloutReason } | null = null
+  let aggregatedForceUpdate = false
 
-  for (const entry of eligible) {
-    const { pkg } = entry
-    if (
-      pkg.packageType === 'WGT' &&
-      pkg.minNativeVersionCode !== null &&
-      effectiveNative !== null &&
-      effectiveNative < pkg.minNativeVersionCode
-    ) {
+  if (eligibleNative.length > 0) {
+    // 若因跨版本聚合导致无链接的可选 STORE 包升级为强制更新，跳过该不可执行的 STORE 并继续回退匹配
+    for (const candidate of eligibleNative) {
+      const candidateForce = eligibleNative.some(
+        ({ pkg }) => pkg.versionCode <= candidate.pkg.versionCode && pkg.forceUpdate
+      )
+      if (
+        candidate.pkg.packageType === 'STORE' &&
+        candidateForce &&
+        !isValidStoreForceUrl(candidate.pkg.downloadUrl)
+      ) {
+        continue
+      }
+      chosen = candidate
       nativeUpgradeRequired = true
-      continue
+      aggregatedForceUpdate = candidateForce
+      break
     }
-    chosen = entry
-    break
+  }
+
+  if (!chosen) {
+    // 第二阶段：当前基座已无更高可用原生版本，再检查兼容的 WGT 热更新包
+    const higherWgt = basePublished
+      .filter((pkg) => pkg.packageType === 'WGT' && pkg.versionCode > input.currentVersionCode)
+      .sort((a, b) => {
+        if (b.versionCode !== a.versionCode) return b.versionCode - a.versionCode
+        return b.id - a.id
+      })
+
+    const eligibleWgt = collectEligible(higherWgt)
+    const isCompatibleWgt = (pkg: CheckableAppPackage) =>
+      !(
+        pkg.minNativeVersionCode !== null &&
+        effectiveNative !== null &&
+        effectiveNative < pkg.minNativeVersionCode
+      )
+
+    for (const entry of eligibleWgt) {
+      if (!isCompatibleWgt(entry.pkg)) {
+        nativeUpgradeRequired = true
+        continue
+      }
+      chosen = entry
+      break
+    }
+
+    if (chosen) {
+      aggregatedForceUpdate = eligibleWgt.some(
+        ({ pkg }) =>
+          pkg.versionCode <= chosen!.pkg.versionCode &&
+          pkg.forceUpdate &&
+          isCompatibleWgt(pkg)
+      )
+    }
   }
 
   if (!chosen) {
@@ -189,19 +252,6 @@ export function evaluateAppUpdateCheck(input: EvaluateAppUpdateInput): PublicApp
     }
   }
 
-  // 若跨版本升级，中间任意一个同条件命中资格的版本声明了 forceUpdate，则最终仍要求强制更新
-  const aggregatedForceUpdate = eligible.some(
-    ({ pkg }) =>
-      pkg.versionCode <= chosen!.pkg.versionCode &&
-      pkg.forceUpdate &&
-      !(
-        pkg.packageType === 'WGT' &&
-        pkg.minNativeVersionCode !== null &&
-        effectiveNative !== null &&
-        effectiveNative < pkg.minNativeVersionCode
-      )
-  )
-
   const target = chosen.pkg
   return {
     hasUpdate: true,
@@ -214,7 +264,7 @@ export function evaluateAppUpdateCheck(input: EvaluateAppUpdateInput): PublicApp
     currentVersionCode: input.currentVersionCode,
     nativeVersionCode: effectiveNative,
     rolloutReason: chosen.reason,
-    nativeUpgradeRequired: target.packageType !== 'WGT' ? nativeUpgradeRequired : false,
+    nativeUpgradeRequired,
     latest: {
       id: target.id,
       versionName: target.versionName,

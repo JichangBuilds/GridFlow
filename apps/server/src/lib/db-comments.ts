@@ -816,7 +816,7 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       rollout_percent: '灰度放量百分比（0-100，按设备ID确定性哈希分桶）',
       whitelist_devices_json: '灰度测试白名单设备ID列表（JSON字符串数组）',
       release_notes: '本次版本更新说明（面向客户端更新弹窗展示）',
-      status: '版本发布状态（DRAFT=草稿, PUBLISHED=已发布, ROLLED_BACK=已回滚, ARCHIVED=已归档）',
+      status: '版本发布状态（DRAFT=草稿, PUBLISHED=已发布, DISABLED=已停用, ROLLED_BACK=已回滚, ARCHIVED=已归档）',
       download_count: '命中下载/上报统计次数',
       published_at: '正式发布时间',
       published_by_id: '发布人用户ID（users.id）',

@@ -6,7 +6,13 @@ export type AppReleasePlatform = 'ALL' | 'ANDROID' | 'IOS' | 'HARMONY'
 
 export type AppReleasePackageType = 'WGT' | 'APK' | 'IPA' | 'HAP' | 'STORE'
 
-export type AppReleasePackageStatus = 'DRAFT' | 'PUBLISHED' | 'ROLLED_BACK' | 'ARCHIVED'
+export type AppReleasePackageStatus = 'DRAFT' | 'PUBLISHED' | 'DISABLED' | 'ROLLED_BACK' | 'ARCHIVED'
+
+export const APP_RELEASE_PACKAGE_LIFECYCLE_OPERATOR = 'admin' as const
+
+export function canOperateAppReleasePackageLifecycle(username?: string | null): boolean {
+  return (username?.trim().toLowerCase() ?? '') === APP_RELEASE_PACKAGE_LIFECYCLE_OPERATOR
+}
 
 export type AppReleaseRolloutReason = 'WHITELIST' | 'FULL' | 'GRAY' | 'NONE'
 
@@ -113,6 +119,14 @@ export const APP_RELEASE_PACKAGE_STATUS_LIST: AppReleaseEnumMeta<AppReleasePacka
     color: '#15803d',
     bgColor: '#f0fdf4',
     borderColor: '#86efac'
+  },
+  {
+    value: 'DISABLED',
+    label: '已停用',
+    shortLabel: '已停用',
+    color: '#dc2626',
+    bgColor: '#fef2f2',
+    borderColor: '#fecaca'
   },
   {
     value: 'ROLLED_BACK',
