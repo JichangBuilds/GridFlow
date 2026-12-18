@@ -38,15 +38,37 @@ export function verifyDemoAccessCode(plain: string, stored: string): boolean {
 
 export interface DemoUnlockSessionPayload {
   scope: 'unlock'
+  /** 当前 ACCESS_CODE_HASH 派生的不可逆版本指纹，用于口令修改后立即作废旧解锁会话 */
+  cv: string
   iat: number
   exp: number
 }
 
-/** 签发 HMAC-SHA256 内部解锁会话 Token */
-export function signDemoUnlockToken(ttlSeconds = DEMO_UNLOCK_TTL_SEC): string {
+/**
+ * 基于当前 ACCESS_CODE_HASH 派生域分离的 HMAC-SHA256 指纹，不暴露明文或原始 scrypt 哈希。
+ */
+export function deriveDemoAccessCodeFingerprint(accessCodeHash: string | undefined): string {
+  const normalized = (accessCodeHash || '').trim()
+  if (!normalized) return ''
+  return crypto
+    .createHmac('sha256', getSigningKey())
+    .update(`demo-access-code-fp-v1:${normalized}`, 'utf8')
+    .digest('base64url')
+}
+
+/** 签发绑定当前访问口令指纹的 HMAC-SHA256 内部解锁会话 Token */
+export function signDemoUnlockToken(
+  accessCodeHash: string,
+  ttlSeconds = DEMO_UNLOCK_TTL_SEC
+): string {
+  const cv = deriveDemoAccessCodeFingerprint(accessCodeHash)
+  if (!cv) {
+    throw new Error('无法为未配置的访问口令签发解锁令牌')
+  }
   const now = Math.floor(Date.now() / 1000)
   const payload: DemoUnlockSessionPayload = {
     scope: 'unlock',
+    cv,
     iat: now,
     exp: now + ttlSeconds
   }
@@ -55,9 +77,15 @@ export function signDemoUnlockToken(ttlSeconds = DEMO_UNLOCK_TTL_SEC): string {
   return `${body}.${sig}`
 }
 
-/** 验签并解码内部解锁会话 Token */
-export function verifyDemoUnlockToken(token: string | undefined): DemoUnlockSessionPayload | null {
+/** 验签并校验内部解锁会话 Token（含当前访问口令指纹常量时间比对，缺失指纹的旧版 Token 一律失效） */
+export function verifyDemoUnlockToken(
+  token: string | undefined,
+  currentAccessCodeHash: string | undefined
+): DemoUnlockSessionPayload | null {
   if (!token) return null
+  const expectedCv = deriveDemoAccessCodeFingerprint(currentAccessCodeHash)
+  if (!expectedCv) return null
+
   const parts = token.split('.')
   if (parts.length !== 2) return null
   const [body, sig] = parts
@@ -75,12 +103,26 @@ export function verifyDemoUnlockToken(token: string | undefined): DemoUnlockSess
   try {
     const payload = JSON.parse(
       Buffer.from(body, 'base64url').toString('utf8')
-    ) as DemoUnlockSessionPayload
+    ) as Partial<DemoUnlockSessionPayload>
     const now = Math.floor(Date.now() / 1000)
-    if (payload.scope !== 'unlock' || payload.exp <= now) {
+    if (
+      payload.scope !== 'unlock' ||
+      typeof payload.exp !== 'number' ||
+      payload.exp <= now ||
+      typeof payload.cv !== 'string' ||
+      !payload.cv
+    ) {
       return null
     }
-    return payload
+    const tokenCvBuf = Buffer.from(payload.cv, 'utf8')
+    const expectedCvBuf = Buffer.from(expectedCv, 'utf8')
+    if (
+      tokenCvBuf.length !== expectedCvBuf.length ||
+      !crypto.timingSafeEqual(tokenCvBuf, expectedCvBuf)
+    ) {
+      return null
+    }
+    return payload as DemoUnlockSessionPayload
   } catch {
     return null
   }

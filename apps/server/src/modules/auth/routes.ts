@@ -18,6 +18,7 @@ import {
   LoginRateLimiter,
   loginRateLimiter
 } from '../../lib/login-rate-limit.js'
+import { OBS_INTERNAL_AUTH_COOKIE } from '../storage/routes.js'
 
 const loginSchema = z.object({
   username: z.string().trim().min(1, '请输入账号'),
@@ -248,6 +249,11 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
 
     await writeLoginLog(true, user.id, null)
     markUserLoggedInToday(user.id)
+    const isSecure = request.protocol === 'https' || request.headers['x-forwarded-proto'] === 'https'
+    reply.header(
+      'Set-Cookie',
+      `${OBS_INTERNAL_AUTH_COOKIE}=${encodeURIComponent(token)}; Path=/api/storage/obs; HttpOnly; SameSite=Lax${isSecure ? '; Secure' : ''}`
+    )
     return {
       token,
       user: formatUser(user, {
@@ -258,7 +264,27 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
     }
   })
 
-  app.get('/api/auth/me', { preHandler: [app.authenticate] }, async (request) => {
+  app.post('/api/auth/logout', async (request, reply) => {
+    const isSecure = request.protocol === 'https' || request.headers['x-forwarded-proto'] === 'https'
+    reply.header(
+      'Set-Cookie',
+      `${OBS_INTERNAL_AUTH_COOKIE}=; Path=/api/storage/obs; Max-Age=0; HttpOnly; SameSite=Lax${isSecure ? '; Secure' : ''}`
+    )
+    return { ok: true }
+  })
+
+  app.get('/api/auth/me', { preHandler: [app.authenticate] }, async (request, reply) => {
+    const rawAuth = request.headers.authorization || ''
+    if (rawAuth.startsWith('Bearer ')) {
+      const bearerToken = rawAuth.slice(7).trim()
+      if (bearerToken) {
+        const isSecure = request.protocol === 'https' || request.headers['x-forwarded-proto'] === 'https'
+        reply.header(
+          'Set-Cookie',
+          `${OBS_INTERNAL_AUTH_COOKIE}=${encodeURIComponent(bearerToken)}; Path=/api/storage/obs; HttpOnly; SameSite=Lax${isSecure ? '; Secure' : ''}`
+        )
+      }
+    }
     const [user, resolvedAuth] = await Promise.all([
       prisma.user.findUniqueOrThrow({
         where: { id: request.user.id },

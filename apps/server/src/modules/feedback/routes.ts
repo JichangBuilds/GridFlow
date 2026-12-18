@@ -54,6 +54,7 @@ import { runWithImportReceipt } from '../../lib/idempotency.js'
 import { lockSprints } from '../sprints/locks.js'
 import { projectSortAllocator } from '../work-items/service.js'
 import { assertFeedbackReferences, loadReleaseItems } from './ownership.js'
+import { findLeakedInternalAttachments, sanitizePublicCustomerReply } from './attachment-guard.js'
 import { syncFeedbackStatusById } from './sync.js'
 import {
   clearTencentDocsToken,
@@ -425,7 +426,7 @@ function toPublicFeedbackItem(item: FeedbackItemWithRel): PublicFeedbackItemDTO 
     priority: item.priority,
     status: item.status,
     plannedReleaseHint: item.plannedReleaseHint,
-    customerReply: item.customerReply,
+    customerReply: sanitizePublicCustomerReply(item.customerReply, item.internalNote),
     releaseId: item.release?.boardId === item.boardId ? item.release.id : null,
     releaseVersion: item.release?.boardId === item.boardId ? item.release.version : null,
     createdAt: item.createdAt.toISOString(),
@@ -1244,6 +1245,16 @@ export async function feedbackRoutes(
     const board = await prisma.customerFeedbackBoard.findUnique({ where: { id: d.boardId } })
     if (!board) return reply.code(404).send({ message: '客户反馈本不存在' })
 
+    if (canReview && d.customerReply) {
+      const leaked = findLeakedInternalAttachments(d.customerReply, [d.internalNote])
+      if (leaked.length > 0) {
+        return reply.code(400).send({
+          code: 'INTERNAL_ATTACHMENT_FORBIDDEN_IN_PUBLIC_REPLY',
+          message: '对外答复中不能包含内部备注附件或受限内部链接，请重新上传对外附件后再保存'
+        })
+      }
+    }
+
     const created = await prisma.$transaction(async (tx) => {
       await assertFeedbackReferences(tx, d.boardId, d)
       const maxAgg = await tx.customerFeedbackItem.aggregate({
@@ -1304,6 +1315,17 @@ export async function feedbackRoutes(
 
     const board = await prisma.customerFeedbackBoard.findUnique({ where: { id: boardId } })
     if (!board) return reply.code(404).send({ message: '客户反馈本不存在' })
+
+    if (canReview) {
+      for (const r of rows) {
+        if (r.customerReply && findLeakedInternalAttachments(r.customerReply, [r.internalNote]).length > 0) {
+          return reply.code(400).send({
+            code: 'INTERNAL_ATTACHMENT_FORBIDDEN_IN_PUBLIC_REPLY',
+            message: '批量创建的对外答复中不能包含内部备注附件或受限内部链接，请调整后重试'
+          })
+        }
+      }
+    }
 
     const created = await prisma.$transaction(async (tx) => {
       await assertFeedbackReferences(tx, boardId, { sectionId })
@@ -1406,6 +1428,21 @@ export async function feedbackRoutes(
       if (touchedDraftField && !isSelfPendingDraft) {
         return reply.code(403).send({
           message: '当前仅可修改「内部研发备注」，或修改本人登记且尚未确认的反馈原文'
+        })
+      }
+    }
+
+    const nextCustomerReply = d.customerReply !== undefined ? d.customerReply || null : existing.customerReply
+    const nextInternalNote = d.internalNote !== undefined ? d.internalNote || null : existing.internalNote
+    if (d.customerReply !== undefined && nextCustomerReply) {
+      const leaked = findLeakedInternalAttachments(nextCustomerReply, [
+        existing.internalNote,
+        nextInternalNote
+      ])
+      if (leaked.length > 0) {
+        return reply.code(400).send({
+          code: 'INTERNAL_ATTACHMENT_FORBIDDEN_IN_PUBLIC_REPLY',
+          message: '对外答复中不能包含内部备注附件或受限内部链接，请重新上传对外附件后再保存'
         })
       }
     }
@@ -1542,6 +1579,18 @@ export async function feedbackRoutes(
         const boards = new Set(existingList.map(item => item.boardId))
         if (boards.size !== 1) throw new HttpError(409, 'MIXED_BOARDS', '不同反馈本不能共用一个专题')
         await assertFeedbackReferences(tx, existingList[0].boardId, data)
+      }
+
+      if (data.customerReply !== undefined && data.customerReply) {
+        for (const item of existingList) {
+          if (findLeakedInternalAttachments(data.customerReply, [item.internalNote]).length > 0) {
+            throw new HttpError(
+              400,
+              'INTERNAL_ATTACHMENT_FORBIDDEN_IN_PUBLIC_REPLY',
+              '批量设置的对外答复中不能包含内部备注附件或受限内部链接，请调整后重试'
+            )
+          }
+        }
       }
 
       const items: FeedbackItemWithRel[] = []
@@ -1747,6 +1796,16 @@ export async function feedbackRoutes(
         const code = codes[index]
         const sprintId = task.sprintId ?? null
         const status: WorkItemStatus = sprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
+        // 仅当调用方省略 remark 字段（undefined）时继承默认来源备注与内部附件；
+        // 显式传入 null / 空字符串表示用户已手动清空，不再回退恢复内部附件。
+        const resolvedRemark =
+          task.remark === undefined
+            ? index === 0
+              ? defaultFeedbackRemark
+              : defaultFeedbackRemarkBase
+            : task.remark === null || task.remark === ''
+              ? null
+              : task.remark
 
         const workItem = await tx.workItem.create({
           data: {
@@ -1759,7 +1818,7 @@ export async function feedbackRoutes(
             ownerId: task.ownerId ?? null,
             sprintId,
             status,
-            remark: task.remark || defaultFeedbackRemark,
+            remark: resolvedRemark,
             sortOrder: nextSort(task.projectId),
             createdById: request.user.id
           },
@@ -2964,7 +3023,9 @@ export async function feedbackRoutes(
         priority: it.priority,
         status: it.status,
         plannedReleaseHint: it.plannedReleaseHint,
-        customerReply: it.customerReply,
+        customerReply: includeInternal
+          ? it.customerReply
+          : sanitizePublicCustomerReply(it.customerReply, it.internalNote),
         internalNote: it.internalNote,
         releaseVersion: it.release?.boardId === boardId ? it.release.version : null,
         linkedSummary: it.workItemLinks

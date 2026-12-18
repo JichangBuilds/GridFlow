@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Close, Loading, Paperclip, Picture, Plus } from '@element-plus/icons-vue'
 import {
@@ -24,8 +24,10 @@ import { storageApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { openAttachmentPreview } from '@/composables/useAttachmentPreview'
+import { DraftUploadSessionGuard } from '@/utils/upload-session'
 
 export interface DraftModel {
+  _draftId?: number
   projectId: number
   moduleName: string
   type: WorkItemType
@@ -39,6 +41,7 @@ export interface DraftModel {
 
 const props = defineProps<{
   draft: DraftModel
+  draftToken: number
   showSprintColumn: boolean
   saving: boolean
   colSpan: number
@@ -47,6 +50,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'submit', keepOpen: boolean): void
   (e: 'cancel'): void
+  (e: 'uploading-change', uploading: boolean): void
 }>()
 
 const auth = useAuthStore()
@@ -57,8 +61,52 @@ const descImageRef = ref<HTMLInputElement | null>(null)
 const descAttachRef = ref<HTMLInputElement | null>(null)
 const remarkImageRef = ref<HTMLInputElement | null>(null)
 const remarkAttachRef = ref<HTMLInputElement | null>(null)
-const uploadingField = ref<'description' | 'remark' | null>(null)
-const dragOverField = ref<'description' | 'remark' | null>(null)
+type DraftRichField = 'description' | 'remark'
+const uploadGuard = new DraftUploadSessionGuard<DraftRichField>(['description', 'remark'], props.draftToken)
+const uploadingCounts = reactive<Record<DraftRichField, number>>({
+  description: 0,
+  remark: 0
+})
+const dragOverField = ref<DraftRichField | null>(null)
+const isAnyUploading = computed(() => uploadingCounts.description > 0 || uploadingCounts.remark > 0)
+let isUnmounted = false
+
+function syncUploadingCounts() {
+  uploadingCounts.description = uploadGuard.isFieldUploading('description') ? 1 : 0
+  uploadingCounts.remark = uploadGuard.isFieldUploading('remark') ? 1 : 0
+  emit('uploading-change', uploadingCounts.description > 0 || uploadingCounts.remark > 0)
+}
+
+function invalidateUploadSession(nextToken?: number) {
+  if (typeof nextToken === 'number' && nextToken !== uploadGuard.getToken()) {
+    uploadGuard.syncToken(nextToken)
+  } else {
+    uploadGuard.advance()
+  }
+  uploadingCounts.description = 0
+  uploadingCounts.remark = 0
+  dragOverField.value = null
+  emit('uploading-change', false)
+}
+
+watch(
+  () => props.draftToken,
+  (nextToken) => {
+    invalidateUploadSession(nextToken)
+  }
+)
+
+watch(
+  () => props.draft,
+  () => {
+    invalidateUploadSession()
+  }
+)
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  invalidateUploadSession()
+})
 
 const canManageAll = computed(() => auth.can('work_item:manage_all'))
 const assignableUsers = computed(() =>
@@ -120,7 +168,7 @@ function removeFieldAttachment(field: 'description' | 'remark', idx: number) {
   )
 }
 
-async function uploadFieldMixedFiles(field: 'description' | 'remark', files: File[]) {
+async function uploadFieldMixedFiles(field: DraftRichField, files: File[]) {
   if (files.length === 0) return
 
   const imageFiles: File[] = []
@@ -150,20 +198,24 @@ async function uploadFieldMixedFiles(field: 'description' | 'remark', files: Fil
   }
   if (imageFiles.length === 0 && docFiles.length === 0) return
 
-  uploadingField.value = field
-  const cur = field === 'description' ? descParsed.value : remarkParsed.value
-  let nextImages = [...cur.images]
-  let nextAttachments = [...cur.attachments]
+  const draftRef = props.draft
+  const uploadCtx = uploadGuard.beginUpload(field)
+  const isSessionCurrent = () =>
+    !isUnmounted && uploadGuard.isCurrent(uploadCtx) && props.draft === draftRef
+
+  syncUploadingCounts()
   let imgOk = 0
   let fileOk = 0
 
   try {
     for (const file of imageFiles) {
+      if (!isSessionCurrent()) break
       try {
         const uploaded = await storageApi.uploadImage(file)
+        if (!isSessionCurrent()) break
+        const cur = field === 'description' ? descParsed.value : remarkParsed.value
         const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
-        nextImages = [...nextImages, { alt, url: uploaded.url }]
-        updateFieldMedia(field, nextImages, nextAttachments)
+        updateFieldMedia(field, [...cur.images, { alt, url: uploaded.url }], cur.attachments)
         imgOk++
       } catch {
         // interceptor shows error toast
@@ -171,33 +223,40 @@ async function uploadFieldMixedFiles(field: 'description' | 'remark', files: Fil
     }
 
     for (const file of docFiles) {
+      if (!isSessionCurrent()) break
       try {
         const uploaded = await storageApi.uploadFile(file)
-        nextAttachments = [
-          ...nextAttachments,
+        if (!isSessionCurrent()) break
+        const cur = field === 'description' ? descParsed.value : remarkParsed.value
+        updateFieldMedia(field, cur.images, [
+          ...cur.attachments,
           {
             name: uploaded.name || file.name,
             url: uploaded.url,
             ext: uploaded.ext || extractFileExt(uploaded.name || file.name),
             size: uploaded.size || file.size
           }
-        ]
-        updateFieldMedia(field, nextImages, nextAttachments)
+        ])
         fileOk++
       } catch {
         // interceptor shows error toast
       }
     }
 
-    if (imgOk > 0 && fileOk > 0) {
-      ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
-    } else if (imgOk > 0) {
-      ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
-    } else if (fileOk > 0) {
-      ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
+    if (isSessionCurrent()) {
+      if (imgOk > 0 && fileOk > 0) {
+        ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
+      } else if (imgOk > 0) {
+        ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
+      } else if (fileOk > 0) {
+        ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
+      }
     }
   } finally {
-    uploadingField.value = null
+    uploadGuard.endUpload(uploadCtx)
+    if (!isUnmounted && props.draft === draftRef) {
+      syncUploadingCounts()
+    }
   }
 }
 
@@ -236,6 +295,15 @@ function onFileChange(event: Event, field: 'description' | 'remark') {
   }
 }
 
+function requestSubmit(keepOpen: boolean) {
+  if (props.saving) return
+  if (!uploadGuard.canSubmit()) {
+    ElMessage.warning('附件仍在上传中，请稍候完成后再保存')
+    return
+  }
+  emit('submit', keepOpen)
+}
+
 function handleKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape') {
@@ -246,7 +314,7 @@ function handleKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter') {
     event.preventDefault()
     const keepOpen = event.metaKey || event.ctrlKey || event.shiftKey
-    emit('submit', keepOpen)
+    requestSubmit(keepOpen)
   }
 }
 
@@ -260,7 +328,10 @@ onMounted(() => {
   focusAndScroll()
 })
 
-defineExpose({ focusAndScroll })
+defineExpose({
+  focusAndScroll,
+  isUploading: () => uploadGuard.isUploading()
+})
 </script>
 
 <template>
@@ -334,17 +405,17 @@ defineExpose({ focusAndScroll })
             <button
               type="button"
               class="draft-img-btn"
-              :disabled="uploadingField === 'description'"
+              :disabled="uploadingCounts.description > 0"
               title="上传描述截图（支持直接粘贴）"
               @click="descImageRef?.click()"
             >
-              <el-icon v-if="uploadingField === 'description'" :size="13" class="is-loading"><Loading /></el-icon>
+              <el-icon v-if="uploadingCounts.description > 0" :size="13" class="is-loading"><Loading /></el-icon>
               <el-icon v-else :size="13"><Picture /></el-icon>
             </button>
             <button
               type="button"
               class="draft-img-btn"
-              :disabled="uploadingField === 'description'"
+              :disabled="uploadingCounts.description > 0"
               title="上传文档附件（Word / PDF / MD 等）"
               @click="descAttachRef?.click()"
             >
@@ -482,17 +553,17 @@ defineExpose({ focusAndScroll })
             <button
               type="button"
               class="draft-img-btn"
-              :disabled="uploadingField === 'remark'"
+              :disabled="uploadingCounts.remark > 0"
               title="上传备注截图（支持直接粘贴）"
               @click="remarkImageRef?.click()"
             >
-              <el-icon v-if="uploadingField === 'remark'" :size="13" class="is-loading"><Loading /></el-icon>
+              <el-icon v-if="uploadingCounts.remark > 0" :size="13" class="is-loading"><Loading /></el-icon>
               <el-icon v-else :size="13"><Picture /></el-icon>
             </button>
             <button
               type="button"
               class="draft-img-btn"
-              :disabled="uploadingField === 'remark'"
+              :disabled="uploadingCounts.remark > 0"
               title="上传文档附件（Word / PDF / MD 等）"
               @click="remarkAttachRef?.click()"
             >
@@ -587,8 +658,8 @@ defineExpose({ focusAndScroll })
             type="primary"
             :icon="Check"
             :loading="saving"
-            :disabled="uploadingField !== null"
-            @click="emit('submit', false)"
+            :disabled="isAnyUploading"
+            @click="requestSubmit(false)"
           >
             保存
           </el-button>
@@ -598,8 +669,8 @@ defineExpose({ focusAndScroll })
             plain
             :icon="Plus"
             :loading="saving"
-            :disabled="uploadingField !== null"
-            @click="emit('submit', true)"
+            :disabled="isAnyUploading"
+            @click="requestSubmit(true)"
           >
             保存并继续
           </el-button>

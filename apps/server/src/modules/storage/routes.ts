@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { StorageObsConfig } from '@prisma/client'
 import dayjs from 'dayjs'
 import { z } from 'zod'
@@ -20,7 +20,7 @@ import {
 } from '@proj-manager/shared'
 import { env } from '../../config/env.js'
 import { decryptAssetSecret, encryptAssetSecret, maskAssetSecret } from '../../lib/crypto.js'
-import { prisma } from '../../lib/prisma.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import {
   buildContentDisposition,
   canInlinePreviewExt,
@@ -32,11 +32,11 @@ import { parseXlsxPreviewBuffer } from './excel-preview.js'
 import {
   buildObsPresignedPutUrl,
   buildObsPublicUrl,
-  getObsObject,
+  getObsObject as defaultGetObsObject,
   HuaweiObsError,
   normalizeObsEndpoint,
   normalizeObsPrefix,
-  putObsObject,
+  putObsObject as defaultPutObsObject,
   testHuaweiObsConnection,
   type HuaweiObsRuntimeConfig
 } from './huawei-obs.js'
@@ -215,9 +215,54 @@ export function decryptObsSecret(cipherText: string): string {
   }
 }
 
+export const INTERNAL_STORAGE_SUBDIR = 'internal-notes'
+export const OBS_INTERNAL_AUTH_COOKIE = 'pm_obs_token'
+
+export function isInternalStorageKey(key: string | null | undefined): boolean {
+  if (!key) return false
+  return /(?:^|\/)internal-notes(?:\/|$)/i.test(key.trim())
+}
+
+export function isInternalAttachmentUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed, 'http://local.invalid')
+    if (
+      parsed.pathname === '/api/storage/obs/file' ||
+      parsed.pathname === '/api/storage/obs/file-preview' ||
+      parsed.pathname === '/api/storage/obs/image'
+    ) {
+      return isInternalStorageKey(parsed.searchParams.get('key'))
+    }
+    return isInternalStorageKey(parsed.pathname)
+  } catch {
+    return isInternalStorageKey(trimmed)
+  }
+}
+
+export function buildSignedImageProxyUrl(configId: number, key: string): string {
+  const sig = signProxyKey(key, configId)
+  return `/api/storage/obs/image?cid=${configId}&key=${encodeQueryParamRFC3986(key)}&sig=${sig}`
+}
+
 export function buildSignedFileProxyUrl(configId: number, key: string, safeName: string): string {
   const sig = signFileProxyKey(key, safeName, configId)
   return `/api/storage/obs/file?cid=${configId}&key=${encodeQueryParamRFC3986(key)}&name=${encodeQueryParamRFC3986(safeName)}&sig=${sig}`
+}
+
+function readCookieValue(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null
+  const prefix = `${name}=`
+  for (const part of cookieHeader.split(';')) {
+    const trimmed = part.trim()
+    if (trimmed.startsWith(prefix)) {
+      const val = trimmed.slice(prefix.length).trim()
+      return val ? decodeURIComponent(val) : null
+    }
+  }
+  return null
 }
 
 function resolveRuntimeConfig(row: StorageObsConfig): HuaweiObsRuntimeConfig {
@@ -241,13 +286,14 @@ function resolveRuntimeConfig(row: StorageObsConfig): HuaweiObsRuntimeConfig {
 
 let obsMigratePromise: Promise<void> | null = null
 
-async function ensureMigratedObsConfigs(): Promise<void> {
+async function ensureMigratedObsConfigs(prismaClient = defaultPrisma): Promise<void> {
+  if (prismaClient !== defaultPrisma) return
   if (!obsMigratePromise) {
     obsMigratePromise = (async () => {
-      const count = await prisma.storageObsConfig.count()
+      const count = await prismaClient.storageObsConfig.count()
       if (count > 0) return
 
-      const rows = await prisma.systemSetting.findMany({
+      const rows = await prismaClient.systemSetting.findMany({
         where: { key: { in: ALL_LEGACY_OBS_KEYS } }
       })
       if (rows.length === 0) return
@@ -260,7 +306,7 @@ async function ensureMigratedObsConfigs(): Promise<void> {
 
       if (!endpoint && !bucket && !akEnc) return
 
-      await prisma.storageObsConfig.create({
+      await prismaClient.storageObsConfig.create({
         data: {
           name: bucket ? `华为云 OBS · ${bucket}` : '默认 OBS 配置',
           provider: DEFAULT_PROVIDER,
@@ -287,9 +333,9 @@ async function ensureMigratedObsConfigs(): Promise<void> {
   await obsMigratePromise
 }
 
-async function getPrimaryObsRecord(): Promise<StorageObsConfig | null> {
-  await ensureMigratedObsConfigs()
-  return prisma.storageObsConfig.findFirst({
+async function getPrimaryObsRecord(prismaClient = defaultPrisma): Promise<StorageObsConfig | null> {
+  await ensureMigratedObsConfigs(prismaClient)
+  return prismaClient.storageObsConfig.findFirst({
     where: { isPrimary: true },
     orderBy: { id: 'asc' }
   })
@@ -355,9 +401,17 @@ export async function isPrimaryObsReady(): Promise<boolean> {
 export async function uploadImageBufferToPrimaryObs(
   buffer: Buffer,
   filename: string,
-  subDir?: string
+  subDir?: string,
+  options?: {
+    forceProxy?: boolean
+    isInternal?: boolean
+    prisma?: typeof defaultPrisma
+    putObsObject?: typeof defaultPutObsObject
+  }
 ): Promise<UploadedImageDTO> {
-  const primary = await getPrimaryObsRecord()
+  const prismaClient = options?.prisma ?? defaultPrisma
+  const putObs = options?.putObsObject ?? defaultPutObsObject
+  const primary = await getPrimaryObsRecord(prismaClient)
   if (!primary || !primary.enabled || !isRecordComplete(primary)) {
     throw new HuaweiObsError(
       422,
@@ -387,17 +441,19 @@ export async function uploadImageBufferToPrimaryObs(
   const prefix = subDir ? `${basePrefix}/${subDir.replace(/^\/+|\/+$/g, '')}` : basePrefix
   const now = dayjs()
   const key = `${prefix}/${now.format('YYYYMM')}/${now.format('YYYYMMDD-HHmmss')}-${crypto.randomBytes(4).toString('hex')}.${detected.ext}`
+  const isInternal = Boolean(options?.isInternal) || isInternalStorageKey(key)
 
-  await putObsObject(runtimeCfg, {
+  await putObs(runtimeCfg, {
     key,
     body: buffer,
-    contentType: detected.mime
+    contentType: detected.mime,
+    ...(isInternal ? { acl: 'private' as const } : {})
   })
 
-  const url =
-    primary.accessMode === 'proxy'
-      ? `/api/storage/obs/image?cid=${primary.id}&key=${encodeQueryParamRFC3986(key)}&sig=${signProxyKey(key, primary.id)}`
-      : buildObsPublicUrl(runtimeCfg, key)
+  const useProxy = Boolean(options?.forceProxy) || primary.accessMode === 'proxy' || isInternal
+  const url = useProxy
+    ? buildSignedImageProxyUrl(primary.id, key)
+    : buildObsPublicUrl(runtimeCfg, key)
 
   return {
     url,
@@ -411,9 +467,16 @@ export async function uploadImageBufferToPrimaryObs(
 export async function uploadAttachmentBufferToPrimaryObs(
   buffer: Buffer,
   filename: string,
-  subDir = 'attachments'
+  subDir = 'attachments',
+  options?: {
+    isInternal?: boolean
+    prisma?: typeof defaultPrisma
+    putObsObject?: typeof defaultPutObsObject
+  }
 ): Promise<UploadedFileDTO> {
-  const primary = await getPrimaryObsRecord()
+  const prismaClient = options?.prisma ?? defaultPrisma
+  const putObs = options?.putObsObject ?? defaultPutObsObject
+  const primary = await getPrimaryObsRecord(prismaClient)
   if (!primary || !primary.enabled || !isRecordComplete(primary)) {
     throw new HuaweiObsError(
       422,
@@ -429,12 +492,14 @@ export async function uploadAttachmentBufferToPrimaryObs(
   const prefix = cleanSubDir ? `${basePrefix}/${cleanSubDir}` : `${basePrefix}/attachments`
   const now = dayjs()
   const key = `${prefix}/${now.format('YYYYMM')}/${now.format('YYYYMMDD-HHmmss')}-${crypto.randomBytes(4).toString('hex')}.${validated.ext}`
+  const isInternal = Boolean(options?.isInternal) || isInternalStorageKey(key)
 
-  await putObsObject(runtimeCfg, {
+  await putObs(runtimeCfg, {
     key,
     body: buffer,
     contentType: validated.mime,
-    timeoutMs: 60_000
+    timeoutMs: 60_000,
+    ...(isInternal ? { acl: 'private' as const } : {})
   })
 
   // 统一走签名代理读取/下载：免除 OBS CORS 配置门槛（docx/md 在线预览同源拉取），并在下载时精准还原原始中文文件名
@@ -490,7 +555,7 @@ export async function uploadHelpMediaBufferToPrimaryObs(input: {
   const storedName = `${now.format('YYYYMMDDHHmmss')}-${crypto.randomBytes(6).toString('hex')}-${safeStem}.${input.ext}`
   const key = `${basePrefix}/help/${input.mediaType}/${now.format('YYYY/MM/DD')}/${storedName}`
 
-  await putObsObject(runtimeCfg, {
+  await defaultPutObsObject(runtimeCfg, {
     key,
     body: input.buffer,
     contentType: input.contentType,
@@ -608,7 +673,7 @@ export async function uploadDemoAssetToPrimaryObs(
     const safeName = (filename || 'brochure.pdf').replace(/[\\/]/g, '_').slice(0, 120)
     const storedName = `doc-${now.format('YYYYMMDD-HHmmss')}-${crypto.randomBytes(4).toString('hex')}.pdf`
     const key = `${basePrefix}/demo-portal/brochures/${now.format('YYYYMM')}/${storedName}`
-    await putObsObject(runtimeCfg, {
+    await defaultPutObsObject(runtimeCfg, {
       key,
       body: buffer,
       contentType: 'application/pdf',
@@ -641,7 +706,7 @@ export async function uploadDemoAssetToPrimaryObs(
 
   const storedName = `qr-${now.format('YYYYMMDD-HHmmss')}-${crypto.randomBytes(4).toString('hex')}.${detected.ext}`
   const key = `${basePrefix}/demo-portal/qr/${now.format('YYYYMM')}/${storedName}`
-  await putObsObject(runtimeCfg, {
+  await defaultPutObsObject(runtimeCfg, {
     key,
     body: buffer,
     contentType: detected.mime
@@ -736,7 +801,7 @@ export async function uploadAppPackageToPrimaryObs(
   const storedName = `${now.format('YYYYMMDD-HHmmss')}-${checksumSha256.slice(0, 8)}.${ext}`
   const key = `${basePrefix}/app-releases/${safeAppKey}/${now.format('YYYYMM')}/${storedName}`
 
-  await putObsObject(runtimeCfg, {
+  await defaultPutObsObject(runtimeCfg, {
     key,
     body: buffer,
     contentType,
@@ -763,7 +828,28 @@ export async function uploadAppPackageToPrimaryObs(
   }
 }
 
-export async function storageRoutes(app: FastifyInstance) {
+export interface StorageRoutesDeps {
+  prisma?: typeof defaultPrisma
+  getObsObject?: typeof defaultGetObsObject
+  putObsObject?: typeof defaultPutObsObject
+}
+
+export async function storageRoutes(app: FastifyInstance, deps: StorageRoutesDeps = {}) {
+  const prisma = deps.prisma ?? defaultPrisma
+  const getObsObject = deps.getObsObject ?? defaultGetObsObject
+  const putObsObject = deps.putObsObject ?? defaultPutObsObject
+
+  async function requireInternalObsAuth(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {
+    if (!request.headers.authorization) {
+      const cookieToken = readCookieValue(request.headers.cookie, OBS_INTERNAL_AUTH_COOKIE)
+      if (cookieToken) {
+        request.headers.authorization = `Bearer ${cookieToken}`
+      }
+    }
+    await app.authenticate(request, reply)
+    return !reply.sent
+  }
+
   // ================= Multi-Config Management (Admin) =================
 
   // 1) 获取全部 OBS 存储配置列表
@@ -1207,7 +1293,21 @@ export async function storageRoutes(app: FastifyInstance) {
       throw err
     }
     try {
-      const result = await uploadImageBufferToPrimaryObs(buffer, file.filename || '')
+      const scope = String((request.query as { scope?: string } | undefined)?.scope || '')
+        .trim()
+        .toLowerCase()
+      const isInternal = scope === 'internal'
+      const result = await uploadImageBufferToPrimaryObs(
+        buffer,
+        file.filename || '',
+        isInternal ? `${INTERNAL_STORAGE_SUBDIR}/images` : undefined,
+        {
+          forceProxy: isInternal,
+          isInternal,
+          prisma,
+          putObsObject
+        }
+      )
       return reply.code(201).send(result)
     } catch (err) {
       if (err instanceof HuaweiObsError) {
@@ -1236,7 +1336,16 @@ export async function storageRoutes(app: FastifyInstance) {
         throw err
       }
       try {
-        const result = await uploadAttachmentBufferToPrimaryObs(buffer, file.filename || '')
+        const scope = String((request.query as { scope?: string } | undefined)?.scope || '')
+          .trim()
+          .toLowerCase()
+        const isInternal = scope === 'internal'
+        const subDir = isInternal ? `${INTERNAL_STORAGE_SUBDIR}/attachments` : 'attachments'
+        const result = await uploadAttachmentBufferToPrimaryObs(buffer, file.filename || '', subDir, {
+          isInternal,
+          prisma,
+          putObsObject
+        })
         return reply.code(201).send(result)
       } catch (err) {
         if (err instanceof HuaweiObsError) {
@@ -1274,13 +1383,19 @@ export async function storageRoutes(app: FastifyInstance) {
       return reply.code(403).send({ message: '附件访问签名无效' })
     }
 
-    await ensureMigratedObsConfigs()
+    const isInternalKey = isInternalStorageKey(key)
+    if (isInternalKey) {
+      const authed = await requireInternalObsAuth(request, reply)
+      if (!authed) return
+    }
+
+    await ensureMigratedObsConfigs(prisma)
 
     let targetRecord: StorageObsConfig | null = null
     if (cid !== undefined) {
       targetRecord = await prisma.storageObsConfig.findUnique({ where: { id: cid } })
     } else {
-      targetRecord = await getPrimaryObsRecord()
+      targetRecord = await getPrimaryObsRecord(prisma)
     }
 
     if (!targetRecord || !isRecordComplete(targetRecord)) {
@@ -1299,7 +1414,10 @@ export async function storageRoutes(app: FastifyInstance) {
       reply.header('Content-Type', contentType)
       reply.header('Content-Disposition', disposition)
       reply.header('X-Content-Type-Options', 'nosniff')
-      reply.header('Cache-Control', 'public, max-age=86400, immutable')
+      reply.header(
+        'Cache-Control',
+        isInternalKey ? 'private, no-store' : 'public, max-age=86400, immutable'
+      )
       if (obj.etag) reply.header('ETag', obj.etag)
       return reply.send(obj.buffer)
     }
@@ -1354,12 +1472,18 @@ export async function storageRoutes(app: FastifyInstance) {
       return reply.code(403).send({ message: '附件访问签名无效' })
     }
 
-    await ensureMigratedObsConfigs()
+    const isInternalKey = isInternalStorageKey(key)
+    if (isInternalKey) {
+      const authed = await requireInternalObsAuth(request, reply)
+      if (!authed) return
+    }
+
+    await ensureMigratedObsConfigs(prisma)
 
     const targetRecord =
       cid !== undefined
         ? await prisma.storageObsConfig.findUnique({ where: { id: cid } })
-        : await getPrimaryObsRecord()
+        : await getPrimaryObsRecord(prisma)
 
     if (!targetRecord || !isRecordComplete(targetRecord)) {
       return reply.code(404).send({ message: '对应的 OBS 存储配置不存在或未配置密钥' })
@@ -1368,7 +1492,7 @@ export async function storageRoutes(app: FastifyInstance) {
     try {
       const obj = await getObsObject(resolveRuntimeConfig(targetRecord), key, { timeoutMs: 60_000 })
       const preview = await parseXlsxPreviewBuffer(obj.buffer)
-      reply.header('Cache-Control', 'public, max-age=3600')
+      reply.header('Cache-Control', isInternalKey ? 'private, no-store' : 'public, max-age=3600')
       return preview
     } catch (err) {
       if (err instanceof HuaweiObsError) {
@@ -1400,13 +1524,19 @@ export async function storageRoutes(app: FastifyInstance) {
       return reply.code(403).send({ message: '图片访问签名无效' })
     }
 
-    await ensureMigratedObsConfigs()
+    const isInternalKey = isInternalStorageKey(key)
+    if (isInternalKey) {
+      const authed = await requireInternalObsAuth(request, reply)
+      if (!authed) return
+    }
+
+    await ensureMigratedObsConfigs(prisma)
 
     let targetRecord: StorageObsConfig | null = null
     if (cid !== undefined) {
       targetRecord = await prisma.storageObsConfig.findUnique({ where: { id: cid } })
     } else {
-      targetRecord = await getPrimaryObsRecord()
+      targetRecord = await getPrimaryObsRecord(prisma)
     }
 
     if (!targetRecord || !isRecordComplete(targetRecord)) {
@@ -1416,7 +1546,10 @@ export async function storageRoutes(app: FastifyInstance) {
     try {
       const obj = await getObsObject(resolveRuntimeConfig(targetRecord), key)
       reply.header('Content-Type', obj.contentType)
-      reply.header('Cache-Control', 'public, max-age=86400, immutable')
+      reply.header(
+        'Cache-Control',
+        isInternalKey ? 'private, no-store' : 'public, max-age=86400, immutable'
+      )
       if (obj.etag) reply.header('ETag', obj.etag)
       return reply.send(obj.buffer)
     } catch (err) {
@@ -1431,7 +1564,10 @@ export async function storageRoutes(app: FastifyInstance) {
           try {
             const fallbackObj = await getObsObject(resolveRuntimeConfig(candidate), key)
             reply.header('Content-Type', fallbackObj.contentType)
-            reply.header('Cache-Control', 'public, max-age=86400, immutable')
+            reply.header(
+              'Cache-Control',
+              isInternalKey ? 'private, no-store' : 'public, max-age=86400, immutable'
+            )
             if (fallbackObj.etag) reply.header('ETag', fallbackObj.etag)
             return reply.send(fallbackObj.buffer)
           } catch {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { isNavigationFailure, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowLeft,
@@ -19,6 +19,14 @@ import { useMarkdownSplitSync } from '@/composables/useMarkdownSplitSync'
 import HelpMarkdownRenderer from '@/components/help/HelpMarkdownRenderer.vue'
 import AppDrawer from '@/components/common/AppDrawer.vue'
 import { HELP_PREVIEW_STORAGE_KEY, titleToSlug, type HelpPreviewPayload } from '@/utils/help'
+import {
+  clearPendingCreatedDocState,
+  consumePendingCreatedDocState,
+  HelpDocSaveTracker,
+  serializeHelpDocSnapshot,
+  stashPendingCreatedDocState,
+  type HelpDocSnapshotFields
+} from '@/utils/editor-save-guard'
 
 interface CatTreeSelectNode {
   value: number
@@ -75,8 +83,9 @@ const form = reactive({
 })
 
 const initialSnapshot = ref('')
-const currentSnapshot = computed(() =>
-  JSON.stringify({
+const saveTracker = new HelpDocSaveTracker()
+function getFormSnapshotFields(): HelpDocSnapshotFields {
+  return {
     siteId: form.siteId,
     categoryId: form.categoryId,
     title: form.title,
@@ -87,8 +96,9 @@ const currentSnapshot = computed(() =>
     sortOrder: form.sortOrder,
     isPinned: form.isPinned,
     internalNote: form.internalNote
-  })
-)
+  }
+}
+const currentSnapshot = computed(() => serializeHelpDocSnapshot(getFormSnapshotFields()))
 const isDirty = computed(() => Boolean(initialSnapshot.value) && currentSnapshot.value !== initialSnapshot.value)
 const skipLeaveGuard = ref(false)
 
@@ -197,26 +207,55 @@ async function loadSiteDocsForLink() {
   }
 }
 
+function applyFormSnapshotFields(fields: HelpDocSnapshotFields) {
+  form.siteId = fields.siteId
+  form.categoryId = fields.categoryId
+  form.title = fields.title
+  form.slug = fields.slug
+  form.summary = fields.summary
+  form.content = fields.content
+  form.status = fields.status as HelpDocStatus
+  form.sortOrder = fields.sortOrder
+  form.isPinned = fields.isPinned
+  form.internalNote = fields.internalNote
+}
+
 async function initPage() {
   loading.value = true
+  const currentDocId = docId.value
+  // 若来自「新建保存 -> 跳转编辑页」交接，优先立即消费并回填用户最新编辑态与已保存基线，
+  // 避免在等待站点/栏目列表异步加载期间丢失交接态或被服务端旧内容回盖。
+  const pendingCreated = currentDocId ? consumePendingCreatedDocState(currentDocId) : null
+  if (pendingCreated) {
+    applyFormSnapshotFields(pendingCreated.form)
+    propsDrawerOpen.value = false
+    saveTracker.setBaseline(pendingCreated.savedSnapshot)
+    initialSnapshot.value = pendingCreated.savedSnapshot
+  }
+
   try {
     const [siteRes, catRes] = await Promise.all([helpApi.listSites(), helpApi.listCategories()])
     sites.value = siteRes.items
     categories.value = catRes.items
 
-    if (docId.value) {
-      const detail = await helpApi.getDoc(docId.value)
-      form.siteId = detail.siteId
-      form.categoryId = detail.categoryId
-      form.title = detail.title
-      form.slug = detail.slug
-      form.summary = detail.summary
-      form.content = detail.content
-      form.status = detail.status
-      form.sortOrder = detail.sortOrder
-      form.isPinned = detail.isPinned
-      form.internalNote = detail.internalNote
-      propsDrawerOpen.value = false
+    if (currentDocId) {
+      if (!pendingCreated) {
+        const detail = await helpApi.getDoc(currentDocId)
+        if (docId.value !== currentDocId) return
+        form.siteId = detail.siteId
+        form.categoryId = detail.categoryId
+        form.title = detail.title
+        form.slug = detail.slug
+        form.summary = detail.summary
+        form.content = detail.content
+        form.status = detail.status
+        form.sortOrder = detail.sortOrder
+        form.isPinned = detail.isPinned
+        form.internalNote = detail.internalNote
+        propsDrawerOpen.value = false
+        saveTracker.setBaseline(currentSnapshot.value)
+        initialSnapshot.value = currentSnapshot.value
+      }
     } else {
       const qSiteId = route.query.siteId ? Number(route.query.siteId) : null
       const qCatId = route.query.categoryId ? Number(route.query.categoryId) : null
@@ -231,14 +270,30 @@ async function initPage() {
       form.isPinned = false
       form.internalNote = ''
       propsDrawerOpen.value = !form.categoryId
+      saveTracker.setBaseline(currentSnapshot.value)
+      initialSnapshot.value = currentSnapshot.value
     }
 
-    initialSnapshot.value = currentSnapshot.value
     await loadSiteDocsForLink()
   } finally {
     loading.value = false
   }
 }
+
+watch(docId, (nextId, prevId) => {
+  if (nextId === prevId) return
+  if (nextId && prevId === null) {
+    // 组件实例在新建页 -> 编辑页就地复用时，消费交接态并保留实时表单中的追加编辑，不触发服务端旧数据回盖
+    const pendingCreated = consumePendingCreatedDocState(nextId)
+    if (pendingCreated) {
+      saveTracker.setBaseline(pendingCreated.savedSnapshot)
+      initialSnapshot.value = pendingCreated.savedSnapshot
+      propsDrawerOpen.value = false
+      return
+    }
+  }
+  void initPage()
+})
 
 watch(() => form.siteId, () => {
   void loadSiteDocsForLink()
@@ -468,32 +523,61 @@ async function saveDocument(targetStatus?: HelpDocStatus) {
 
   saving.value = true
   try {
+    const fieldsAtSubmit = getFormSnapshotFields()
+    const saveToken = saveTracker.beginSave(fieldsAtSubmit, nextStatus)
     const payload = {
-      siteId: form.siteId,
-      categoryId: form.categoryId,
-      title: form.title.trim(),
-      slug: form.slug.trim(),
-      summary: form.summary.trim(),
-      content: form.content,
+      siteId: fieldsAtSubmit.siteId,
+      categoryId: fieldsAtSubmit.categoryId!,
+      title: fieldsAtSubmit.title.trim(),
+      slug: fieldsAtSubmit.slug.trim(),
+      summary: fieldsAtSubmit.summary.trim(),
+      content: fieldsAtSubmit.content,
       status: nextStatus,
-      sortOrder: Number(form.sortOrder) || 0,
-      isPinned: form.isPinned,
-      internalNote: form.internalNote.trim()
+      sortOrder: Number(fieldsAtSubmit.sortOrder) || 0,
+      isPinned: fieldsAtSubmit.isPinned,
+      internalNote: fieldsAtSubmit.internalNote.trim()
     }
 
     if (docId.value) {
       await helpApi.updateDoc(docId.value, payload)
-      form.status = nextStatus
-      initialSnapshot.value = currentSnapshot.value
+      const outcome = saveTracker.completeSave(saveToken, getFormSnapshotFields())
+      if (outcome.applied) {
+        if (outcome.shouldUpdateStatus) {
+          form.status = nextStatus
+        }
+        initialSnapshot.value = outcome.nextBaseline
+      }
       ElMessage.success(nextStatus === 'PUBLISHED' ? '文档已保存并发布' : '文档已保存')
     } else {
       const created = await helpApi.createDoc(payload)
-      form.status = nextStatus
-      initialSnapshot.value = currentSnapshot.value
+      const outcome = saveTracker.completeSave(saveToken, getFormSnapshotFields())
+      if (outcome.applied) {
+        if (outcome.shouldUpdateStatus) {
+          form.status = nextStatus
+        }
+        initialSnapshot.value = outcome.nextBaseline
+      }
+      stashPendingCreatedDocState(created.id, {
+        form: getFormSnapshotFields(),
+        savedSnapshot: initialSnapshot.value
+      })
       skipLeaveGuard.value = true
       ElMessage.success(nextStatus === 'PUBLISHED' ? '文档已创建并发布' : '草稿已创建')
-      await router.replace({ name: 'help-doc-edit', params: { id: String(created.id) } })
-      skipLeaveGuard.value = false
+      try {
+        const navResult = await router.replace({
+          name: 'help-doc-edit',
+          params: { id: String(created.id) }
+        })
+        // 仅在路由跳转被取消/失败时清理暂存，成功跳转时留待目标编辑页真正消费后再删除
+        if (isNavigationFailure(navResult)) {
+          clearPendingCreatedDocState(created.id)
+        }
+      } catch (err) {
+        clearPendingCreatedDocState(created.id)
+        throw err
+      } finally {
+        skipLeaveGuard.value = false
+      }
     }
   } finally {
     saving.value = false

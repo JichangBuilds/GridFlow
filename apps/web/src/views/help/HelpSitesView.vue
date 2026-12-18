@@ -279,8 +279,11 @@ async function handleRotateToken(site: HelpSiteDTO) {
 }
 
 async function handleDeleteSite(site: HelpSiteDTO) {
+  const extraHint = site.isGeneral
+    ? '（若其他客户专版文档或子栏目仍挂载在该通用站点的栏目下，系统将阻止删除，请先迁移相关内容）'
+    : ''
   await ElMessageBox.confirm(
-    `确定永久删除「${site.productLine} / ${site.customerName}」？该站点专属文档、发布日志及导出任务将一并清除，操作不可恢复。`,
+    `确定永久删除「${site.productLine} / ${site.customerName}」？该站点自身文档、栏目、发布日志及导出任务将一并清除，操作不可恢复。${extraHint}`,
     '删除客户站点',
     { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' }
   )
@@ -292,10 +295,19 @@ async function handleDeleteSite(site: HelpSiteDTO) {
 async function handleBatchAction(action: 'activate' | 'disable' | 'delete') {
   if (selectedIds.value.length === 0) return
   const label = action === 'activate' ? '启用' : action === 'disable' ? '停用' : '删除'
+  const detail =
+    action === 'delete'
+      ? `确定永久删除选中的 ${selectedIds.value.length} 个客户站点？操作不可恢复；若所选站点栏目树下仍挂载其他未选中站点的专属文档或子栏目，系统将拒绝删除。`
+      : `确定对选中的 ${selectedIds.value.length} 个客户站点执行「${label}」？`
   await ElMessageBox.confirm(
-    `确定对选中的 ${selectedIds.value.length} 个客户站点执行「${label}」？`,
+    detail,
     `批量${label}`,
-    { type: 'warning', confirmButtonText: `确认${label}`, cancelButtonText: '取消' }
+    {
+      type: 'warning',
+      confirmButtonText: `确认${label}`,
+      cancelButtonText: '取消',
+      ...(action === 'delete' ? { confirmButtonClass: 'el-button--danger' } : {})
+    }
   )
   const res = await helpApi.batchSites(selectedIds.value, action)
   ElMessage.success(`已批量${label} ${res.affected} 个站点`)

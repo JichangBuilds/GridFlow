@@ -53,6 +53,9 @@ const detailItem = ref<PublicFeedbackItemDTO | null>(null)
 // Submit modal
 const submitVisible = ref(false)
 const submitting = ref(false)
+const uploadingAttachmentCount = ref(0)
+const isAttachmentUploading = computed(() => uploadingAttachmentCount.value > 0)
+const submitRichFieldRef = ref<InstanceType<typeof RichImageField> | null>(null)
 const submitForm = reactive({
   sectionId: null as number | null,
   moduleName: '',
@@ -202,7 +205,13 @@ function openSubmitModal() {
   submitForm.type = 'REQ'
   submitForm.priority = 'P1'
   submitForm.content = ''
+  uploadingAttachmentCount.value = 0
+  submitRichFieldRef.value?.clearFailedUploads()
   submitVisible.value = true
+}
+
+function handleRichUploadingChange(_uploading: boolean, count: number) {
+  uploadingAttachmentCount.value = count
 }
 
 function uploadPublicImage(file: File) {
@@ -214,6 +223,10 @@ function uploadPublicFile(file: File) {
 }
 
 async function handlePublicSubmit() {
+  if (isAttachmentUploading.value || submitRichFieldRef.value?.isUploading) {
+    ElMessage.warning('附件仍在上传中，请稍候完成后再提交')
+    return
+  }
   if (!submitForm.reporterName.trim()) {
     ElMessage.warning('请填写您的姓名或科室')
     return
@@ -662,20 +675,27 @@ onMounted(() => {
 
         <el-form-item label="需求 / 问题描述" required>
           <RichImageField
+            ref="submitRichFieldRef"
             v-model="submitForm.content"
             :rows="5"
             :upload-enabled="Boolean(board?.imageUploadEnabled)"
             :custom-upload="uploadPublicImage"
             :custom-file-upload="uploadPublicFile"
             placeholder="请尽量写清操作路径、期望效果或报错现象；支持粘贴截图或上传 Word / PDF / MD 等附件..."
+            @uploading-change="handleRichUploadingChange"
           />
         </el-form-item>
       </el-form>
 
       <template #footer>
         <el-button @click="submitVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handlePublicSubmit">
-          提交反馈
+        <el-button
+          type="primary"
+          :loading="submitting"
+          :disabled="submitting || isAttachmentUploading"
+          @click="handlePublicSubmit"
+        >
+          {{ isAttachmentUploading ? '附件上传中...' : '提交反馈' }}
         </el-button>
       </template>
     </AppDrawer>

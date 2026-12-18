@@ -85,6 +85,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logout() {
+    void authApi.logout()
     token.value = ''
     user.value = null
     meLoaded.value = false

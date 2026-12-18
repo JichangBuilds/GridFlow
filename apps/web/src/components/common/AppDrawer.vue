@@ -16,7 +16,7 @@ const props = withDefaults(
     modelValue: boolean
     title?: string
     subtitle?: string
-    size?: AppDrawerSize
+    size?: AppDrawerSize | (string & {})
     direction?: 'rtl' | 'ltr' | 'ttb' | 'btt'
     mode?: AppDrawerMode
     closeOnClickModal?: boolean
@@ -56,7 +56,11 @@ const emit = defineEmits<{
 
 const slots = useSlots()
 
-const resolvedSize = computed(() => DRAWER_SIZE_MAP[props.size])
+const resolvedSize = computed(() =>
+  props.size in DRAWER_SIZE_MAP
+    ? DRAWER_SIZE_MAP[props.size as AppDrawerSize]
+    : props.size
+)
 
 const mergedDrawerClass = computed(() => {
   const classes = ['pm-app-drawer']

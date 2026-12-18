@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { Prisma } from '@prisma/client'
 import dayjs from 'dayjs'
 import { z } from 'zod'
 import {
@@ -28,7 +29,7 @@ import {
 } from '@proj-manager/shared'
 import { env } from '../../config/env.js'
 import { HttpError } from '../../lib/errors.js'
-import { prisma } from '../../lib/prisma.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import {
   createHelpVideoPresignedUpload,
   uploadHelpMediaBufferToPrimaryObs
@@ -45,6 +46,7 @@ import {
   stopHelpExportScheduler
 } from './export-worker.js'
 import {
+  analyzeSiteCascadeCategories,
   buildPublicDocTree,
   buildSearchSnippet,
   computeCategoryAllowedSiteIds,
@@ -307,14 +309,253 @@ const exportJobCreateSchema = z.object({
   format: z.enum(['pdf', 'md'])
 })
 
-export async function helpRoutes(app: FastifyInstance) {
-  app.addHook('onReady', async () => {
-    startHelpExportScheduler()
-    kickHelpExportWorker()
-  })
-  app.addHook('onClose', async () => {
-    stopHelpExportScheduler()
-  })
+export async function helpRoutes(
+  app: FastifyInstance,
+  prisma = defaultPrisma,
+  options?: { skipBackgroundWorkers?: boolean }
+) {
+  if (!options?.skipBackgroundWorkers) {
+    app.addHook('onReady', async () => {
+      startHelpExportScheduler()
+      kickHelpExportWorker()
+    })
+    app.addHook('onClose', async () => {
+      stopHelpExportScheduler()
+    })
+  }
+
+  type HelpDbClient = typeof prisma
+
+  async function runHelpTx<T>(fn: (tx: HelpDbClient) => Promise<T>): Promise<T> {
+    if (typeof prisma.$transaction === 'function') {
+      return prisma.$transaction((tx) => fn(tx as unknown as HelpDbClient))
+    }
+    return fn(prisma)
+  }
+
+  async function lockHelpSitesForUpdate(
+    tx: HelpDbClient,
+    siteIds: readonly number[]
+  ): Promise<Set<number>> {
+    const uniqueIds = [...new Set(siteIds.filter((n) => Number.isInteger(n) && n > 0))].sort(
+      (a, b) => a - b
+    )
+    if (uniqueIds.length === 0) return new Set()
+    if (typeof tx.$queryRaw === 'function') {
+      const rows = await tx.$queryRaw<Array<{ id: number }>>`
+        SELECT id
+        FROM help_sites
+        WHERE id IN (${Prisma.join(uniqueIds)})
+        ORDER BY id
+        FOR UPDATE
+      `
+      return new Set(rows.map((r) => Number(r.id)))
+    }
+    const rows = await tx.helpSite.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true }
+    })
+    return new Set(rows.map((r) => r.id))
+  }
+
+  async function lockAllHelpCategoriesForUpdate(tx: HelpDbClient) {
+    if (typeof tx.$queryRaw === 'function') {
+      const rows = await tx.$queryRaw<
+        Array<{
+          id: number
+          siteId: number | null
+          parentId: number | null
+          name: string
+          slug: string
+          sortOrder: number
+          status: 'ACTIVE' | 'DISABLED'
+          isDefaultOpen: number | boolean
+        }>
+      >`
+        SELECT
+          id,
+          site_id AS siteId,
+          parent_id AS parentId,
+          name,
+          slug,
+          sort_order AS sortOrder,
+          status,
+          is_default_open AS isDefaultOpen
+        FROM help_doc_categories
+        ORDER BY id
+        FOR UPDATE
+      `
+      return rows.map((r) => ({
+        id: Number(r.id),
+        siteId: r.siteId === null ? null : Number(r.siteId),
+        parentId: r.parentId === null ? null : Number(r.parentId),
+        name: r.name,
+        slug: r.slug,
+        sortOrder: Number(r.sortOrder),
+        status: r.status,
+        isDefaultOpen: Boolean(r.isDefaultOpen)
+      }))
+    }
+    return tx.helpDocCategory.findMany({
+      select: {
+        id: true,
+        siteId: true,
+        parentId: true,
+        name: true,
+        slug: true,
+        sortOrder: true,
+        status: true,
+        isDefaultOpen: true
+      }
+    })
+  }
+
+  function collectAncestorSiteIds(
+    categoryIds: ReadonlyArray<number | null | undefined>,
+    categories: ReadonlyArray<{ id: number; siteId: number | null; parentId: number | null }>
+  ): number[] {
+    const byId = new Map(categories.map((c) => [c.id, c]))
+    const result = new Set<number>()
+    for (const startId of categoryIds) {
+      let cur = startId ?? null
+      const visited = new Set<number>()
+      while (cur !== null && !visited.has(cur)) {
+        visited.add(cur)
+        const node = byId.get(cur)
+        if (!node) break
+        if (node.siteId !== null) result.add(node.siteId)
+        cur = node.parentId
+      }
+    }
+    return [...result]
+  }
+
+  /**
+   * 写入文档/栏目时严格按 `help_sites (ORDER BY id) -> help_doc_categories (ORDER BY id)` 顺序加排他锁，
+   * 与删站事务形成统一锁序，彻底消除删站检查与并发挂载文档/子栏目之间的级联误删窗口（兼容 MySQL 5.7 & 8.0）。
+   */
+  async function lockHelpScopeForWrite(
+    tx: HelpDbClient,
+    targetSiteIds: ReadonlyArray<number | null | undefined>,
+    targetCategoryIds: ReadonlyArray<number | null | undefined>
+  ) {
+    const initialCats =
+      targetCategoryIds.some((cid) => cid != null)
+        ? await tx.helpDocCategory.findMany({
+            select: { id: true, siteId: true, parentId: true }
+          })
+        : []
+    const candidateSiteIds = new Set<number>()
+    for (const sid of targetSiteIds) {
+      if (sid != null && Number.isInteger(sid) && sid > 0) candidateSiteIds.add(sid)
+    }
+    for (const sid of collectAncestorSiteIds(targetCategoryIds, initialCats)) {
+      candidateSiteIds.add(sid)
+    }
+
+    const lockedSiteIds = await lockHelpSitesForUpdate(tx, [...candidateSiteIds])
+    const lockedCategories = await lockAllHelpCategoriesForUpdate(tx)
+
+    // 校验锁定后栏目祖先链是否并发迁移到未锁定的新站点（绝不逆序回锁，防止死锁）
+    const postLockAncestorSites = collectAncestorSiteIds(targetCategoryIds, lockedCategories)
+    for (const sid of postLockAncestorSites) {
+      if (!candidateSiteIds.has(sid)) {
+        throw helpError(409, '目标栏目的站点归属已发生并发变更，请刷新后重试')
+      }
+    }
+
+    const allSites = await tx.helpSite.findMany()
+    return { lockedSiteIds, lockedCategories, allSites }
+  }
+
+  async function assertSitesSafeToDelete(tx: HelpDbClient, targetSiteIds: readonly number[]) {
+    if (targetSiteIds.length === 0) return
+    const deleteSiteIdSet = new Set(targetSiteIds)
+    const allCategories = await lockAllHelpCategoriesForUpdate(tx)
+    const { cascadeCategoryIds, externalCategories } = analyzeSiteCascadeCategories(
+      allCategories,
+      deleteSiteIdSet
+    )
+
+    if (cascadeCategoryIds.size > 0) {
+      const sortedCascadeCatIds = [...cascadeCategoryIds].sort((a, b) => a - b)
+      const sortedDeleteSiteIds = [...deleteSiteIdSet].sort((a, b) => a - b)
+      let externalDocCount = 0
+      let sampleDocs: Array<{
+        id: number
+        title: string
+        siteId: number | null
+        site: { name: string; customerName: string } | null
+      }> = []
+
+      if (typeof tx.$queryRaw === 'function') {
+        const lockedExternalDocs = await tx.$queryRaw<Array<{ id: number }>>`
+          SELECT id
+          FROM help_docs
+          WHERE category_id IN (${Prisma.join(sortedCascadeCatIds)})
+            AND (site_id IS NULL OR site_id NOT IN (${Prisma.join(sortedDeleteSiteIds)}))
+          ORDER BY id
+          FOR UPDATE
+        `
+        externalDocCount = lockedExternalDocs.length
+        if (externalDocCount > 0) {
+          sampleDocs = await tx.helpDoc.findMany({
+            where: { id: { in: lockedExternalDocs.slice(0, 3).map((d) => Number(d.id)) } },
+            select: {
+              id: true,
+              title: true,
+              siteId: true,
+              site: { select: { name: true, customerName: true } }
+            },
+            orderBy: { id: 'asc' }
+          })
+        }
+      } else {
+        const externalDocWhere = {
+          categoryId: { in: sortedCascadeCatIds },
+          OR: [{ siteId: null }, { siteId: { notIn: sortedDeleteSiteIds } }]
+        }
+        ;[externalDocCount, sampleDocs] = await Promise.all([
+          tx.helpDoc.count({ where: externalDocWhere }),
+          tx.helpDoc.findMany({
+            where: externalDocWhere,
+            select: {
+              id: true,
+              title: true,
+              siteId: true,
+              site: { select: { name: true, customerName: true } }
+            },
+            take: 3,
+            orderBy: { id: 'asc' }
+          })
+        ])
+      }
+
+      if (externalDocCount > 0) {
+        const sampleText = sampleDocs
+          .map((doc) => {
+            const ownerLabel = doc.site?.customerName || doc.site?.name || '全局'
+            return `「${doc.title}」(${ownerLabel})`
+          })
+          .join('、')
+        throw helpError(
+          409,
+          `无法删除所选站点：其栏目树下仍挂载着 ${externalDocCount} 篇其他站点/全局文档（如 ${sampleText}），直接删除会触发级联误删，请先迁移相关文档所属栏目后再删除`
+        )
+      }
+
+      if (externalCategories.length > 0) {
+        const sampleNames = externalCategories
+          .slice(0, 3)
+          .map((c) => `「${c.name}」`)
+          .join('、')
+        throw helpError(
+          409,
+          `无法删除所选站点：其栏目树下仍挂载着 ${externalCategories.length} 个其他站点/全局子栏目（如 ${sampleNames}），直接删除会触发级联误删，请先迁移相关子栏目后再删除`
+        )
+      }
+    }
+  }
 
   // ============================================================
   // 1. 基础设置（帮助中心独立公开域名）
@@ -572,9 +813,12 @@ export async function helpRoutes(app: FastifyInstance) {
     { preHandler: [app.requirePermission('help:site:manage')] },
     async (request) => {
       const id = parsePositiveIntId((request.params as { id: string }).id, '站点 ID')
-      const existing = await prisma.helpSite.findUnique({ where: { id } })
-      if (!existing) throw helpError(404, '客户站点不存在')
-      await prisma.helpSite.delete({ where: { id } })
+      await runHelpTx(async (tx) => {
+        const lockedIds = await lockHelpSitesForUpdate(tx, [id])
+        if (!lockedIds.has(id)) throw helpError(404, '客户站点不存在')
+        await assertSitesSafeToDelete(tx, [id])
+        await tx.helpSite.delete({ where: { id } })
+      })
       return { ok: true, id }
     }
   )
@@ -584,10 +828,17 @@ export async function helpRoutes(app: FastifyInstance) {
     { preHandler: [app.requirePermission('help:site:manage')] },
     async (request) => {
       const { ids, action } = siteBatchSchema.parse(request.body)
-      const uniqueIds = [...new Set(ids)]
+      const uniqueIds = [...new Set(ids)].sort((a, b) => a - b)
       if (action === 'delete') {
-        const res = await prisma.helpSite.deleteMany({ where: { id: { in: uniqueIds } } })
-        return { affected: res.count }
+        const affected = await runHelpTx(async (tx) => {
+          const lockedIds = await lockHelpSitesForUpdate(tx, uniqueIds)
+          const existingIds = uniqueIds.filter((id) => lockedIds.has(id))
+          if (existingIds.length === 0) return 0
+          await assertSitesSafeToDelete(tx, existingIds)
+          const res = await tx.helpSite.deleteMany({ where: { id: { in: existingIds } } })
+          return res.count
+        })
+        return { affected }
       }
       const nextStatus = action === 'activate' ? 'ACTIVE' : 'DISABLED'
       const res = await prisma.helpSite.updateMany({
@@ -650,24 +901,29 @@ export async function helpRoutes(app: FastifyInstance) {
     { preHandler: [app.requirePermission('help:doc:manage')] },
     async (request, reply) => {
       const data = categoryCreateSchema.parse(request.body)
-      if (data.parentId !== null) {
-        const parent = await prisma.helpDocCategory.findUnique({ where: { id: data.parentId } })
-        if (!parent) throw helpError(400, '指定的上级栏目不存在')
-      }
-      if (data.siteId !== null) {
-        const site = await prisma.helpSite.findUnique({ where: { id: data.siteId } })
-        if (!site) throw helpError(400, '指定的所属站点不存在')
-      }
-      const created = await prisma.helpDocCategory.create({
-        data: {
-          siteId: data.siteId,
-          parentId: data.parentId,
-          name: data.name,
-          slug: data.slug,
-          sortOrder: data.sortOrder,
-          status: data.status,
-          isDefaultOpen: data.isDefaultOpen
+      const created = await runHelpTx(async (tx) => {
+        const { lockedSiteIds, lockedCategories } = await lockHelpScopeForWrite(
+          tx,
+          [data.siteId],
+          [data.parentId]
+        )
+        if (data.parentId !== null && !lockedCategories.some((c) => c.id === data.parentId)) {
+          throw helpError(400, '指定的上级栏目不存在')
         }
+        if (data.siteId !== null && !lockedSiteIds.has(data.siteId)) {
+          throw helpError(400, '指定的所属站点不存在')
+        }
+        return tx.helpDocCategory.create({
+          data: {
+            siteId: data.siteId,
+            parentId: data.parentId,
+            name: data.name,
+            slug: data.slug,
+            sortOrder: data.sortOrder,
+            status: data.status,
+            isDefaultOpen: data.isDefaultOpen
+          }
+        })
       })
       return reply.code(201).send(created)
     }
@@ -679,32 +935,40 @@ export async function helpRoutes(app: FastifyInstance) {
     async (request) => {
       const id = parsePositiveIntId((request.params as { id: string }).id, '栏目 ID')
       const data = categoryPatchSchema.parse(request.body)
-      const allCats = await prisma.helpDocCategory.findMany({
-        select: { id: true, parentId: true }
-      })
-      if (!allCats.some((c) => c.id === id)) throw helpError(404, '栏目不存在')
+      return runHelpTx(async (tx) => {
+        const { lockedSiteIds, lockedCategories } = await lockHelpScopeForWrite(
+          tx,
+          [data.siteId],
+          [id, data.parentId]
+        )
+        const existing = lockedCategories.find((c) => c.id === id)
+        if (!existing) throw helpError(404, '栏目不存在')
 
-      if (data.parentId !== undefined && data.parentId !== null) {
-        if (!allCats.some((c) => c.id === data.parentId)) {
-          throw helpError(400, '指定的上级栏目不存在')
+        if (data.siteId !== undefined && data.siteId !== null && !lockedSiteIds.has(data.siteId)) {
+          throw helpError(400, '指定的所属站点不存在')
         }
-        const parentMap = new Map(allCats.map((c) => [c.id, c.parentId]))
-        if (wouldCreateCategoryCycle(id, data.parentId, parentMap)) {
-          throw helpError(400, '不能将栏目移动到自身或其子栏目下')
+        if (data.parentId !== undefined && data.parentId !== null) {
+          if (!lockedCategories.some((c) => c.id === data.parentId)) {
+            throw helpError(400, '指定的上级栏目不存在')
+          }
+          const parentMap = new Map(lockedCategories.map((c) => [c.id, c.parentId]))
+          if (wouldCreateCategoryCycle(id, data.parentId, parentMap)) {
+            throw helpError(400, '不能将栏目移动到自身或其子栏目下')
+          }
         }
-      }
 
-      return prisma.helpDocCategory.update({
-        where: { id },
-        data: {
-          ...(data.siteId !== undefined ? { siteId: data.siteId } : {}),
-          ...(data.parentId !== undefined ? { parentId: data.parentId } : {}),
-          ...(data.name !== undefined ? { name: data.name } : {}),
-          ...(data.slug !== undefined ? { slug: data.slug } : {}),
-          ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
-          ...(data.status !== undefined ? { status: data.status } : {}),
-          ...(data.isDefaultOpen !== undefined ? { isDefaultOpen: data.isDefaultOpen } : {})
-        }
+        return tx.helpDocCategory.update({
+          where: { id },
+          data: {
+            ...(data.siteId !== undefined ? { siteId: data.siteId } : {}),
+            ...(data.parentId !== undefined ? { parentId: data.parentId } : {}),
+            ...(data.name !== undefined ? { name: data.name } : {}),
+            ...(data.slug !== undefined ? { slug: data.slug } : {}),
+            ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
+            ...(data.status !== undefined ? { status: data.status } : {}),
+            ...(data.isDefaultOpen !== undefined ? { isDefaultOpen: data.isDefaultOpen } : {})
+          }
+        })
       })
     }
   )
@@ -714,30 +978,34 @@ export async function helpRoutes(app: FastifyInstance) {
     { preHandler: [app.requirePermission('help:doc:manage')] },
     async (request) => {
       const { items } = categoryReorderSchema.parse(request.body)
-      const allCats = await prisma.helpDocCategory.findMany({ select: { id: true, parentId: true } })
-      const parentMap = new Map(allCats.map((c) => [c.id, c.parentId]))
+      await runHelpTx(async (tx) => {
+        const { lockedCategories } = await lockHelpScopeForWrite(
+          tx,
+          [],
+          items.flatMap((it) => [it.id, it.parentId])
+        )
+        const parentMap = new Map(lockedCategories.map((c) => [c.id, c.parentId]))
 
-      for (const item of items) {
-        if (!parentMap.has(item.id)) throw helpError(400, `栏目 #${item.id} 不存在`)
-        if (item.parentId !== null && !parentMap.has(item.parentId)) {
-          throw helpError(400, `上级栏目 #${item.parentId} 不存在`)
+        for (const item of items) {
+          if (!parentMap.has(item.id)) throw helpError(400, `栏目 #${item.id} 不存在`)
+          if (item.parentId !== null && !parentMap.has(item.parentId)) {
+            throw helpError(400, `上级栏目 #${item.parentId} 不存在`)
+          }
+          parentMap.set(item.id, item.parentId)
         }
-        parentMap.set(item.id, item.parentId)
-      }
-      for (const item of items) {
-        if (wouldCreateCategoryCycle(item.id, item.parentId, parentMap)) {
-          throw helpError(400, '拖拽后的栏目层级存在循环引用，已取消保存')
+        for (const item of items) {
+          if (wouldCreateCategoryCycle(item.id, item.parentId, parentMap)) {
+            throw helpError(400, '拖拽后的栏目层级存在循环引用，已取消保存')
+          }
         }
-      }
 
-      await prisma.$transaction(
-        items.map((item) =>
-          prisma.helpDocCategory.update({
+        for (const item of items) {
+          await tx.helpDocCategory.update({
             where: { id: item.id },
             data: { parentId: item.parentId, sortOrder: item.sortOrder }
           })
-        )
-      )
+        }
+      })
       return { ok: true, updated: items.length }
     }
   )
@@ -1097,37 +1365,44 @@ export async function helpRoutes(app: FastifyInstance) {
     { preHandler: [app.requirePermission('help:doc:manage')] },
     async (request, reply) => {
       const data = docCreateSchema.parse(request.body)
-      const [allCategories, allSites] = await Promise.all([
-        prisma.helpDocCategory.findMany(),
-        prisma.helpSite.findMany()
-      ])
+      const created = await runHelpTx(async (tx) => {
+        const { lockedSiteIds, lockedCategories, allSites } = await lockHelpScopeForWrite(
+          tx,
+          [data.siteId],
+          [data.categoryId]
+        )
 
-      if (!docCategoryMatchesScope(data.categoryId, data.siteId, allCategories, allSites)) {
-        throw helpError(400, '当前所选栏目与文档发布范围不匹配（或栏目已停用），请重新选择栏目')
-      }
-
-      const dup = await prisma.helpDoc.findFirst({
-        where: { slug: data.slug, siteId: data.siteId }
-      })
-      if (dup) {
-        throw helpError(409, `当前发布范围下已存在标识为「${data.slug}」的文档`)
-      }
-
-      const created = await prisma.helpDoc.create({
-        data: {
-          siteId: data.siteId,
-          categoryId: data.categoryId,
-          title: data.title,
-          slug: data.slug,
-          summary: data.summary,
-          content: data.content,
-          status: data.status,
-          sortOrder: data.sortOrder,
-          isPinned: data.isPinned,
-          internalNote: data.internalNote,
-          createdById: request.user!.id,
-          updatedById: request.user!.id
+        if (data.siteId !== null && !lockedSiteIds.has(data.siteId)) {
+          throw helpError(404, '目标站点不存在或已被删除')
         }
+
+        if (!docCategoryMatchesScope(data.categoryId, data.siteId, lockedCategories, allSites)) {
+          throw helpError(400, '当前所选栏目与文档发布范围不匹配（或栏目已停用），请重新选择栏目')
+        }
+
+        const dup = await tx.helpDoc.findFirst({
+          where: { slug: data.slug, siteId: data.siteId }
+        })
+        if (dup) {
+          throw helpError(409, `当前发布范围下已存在标识为「${data.slug}」的文档`)
+        }
+
+        return tx.helpDoc.create({
+          data: {
+            siteId: data.siteId,
+            categoryId: data.categoryId,
+            title: data.title,
+            slug: data.slug,
+            summary: data.summary,
+            content: data.content,
+            status: data.status,
+            sortOrder: data.sortOrder,
+            isPinned: data.isPinned,
+            internalNote: data.internalNote,
+            createdById: request.user!.id,
+            updatedById: request.user!.id
+          }
+        })
       })
       return reply.code(201).send(created)
     }
@@ -1139,51 +1414,57 @@ export async function helpRoutes(app: FastifyInstance) {
     async (request) => {
       const id = parsePositiveIntId((request.params as { id: string }).id, '文档 ID')
       const data = docPatchSchema.parse(request.body)
-      const current = await prisma.helpDoc.findUnique({ where: { id } })
-      if (!current) throw helpError(404, '文档不存在')
+      return runHelpTx(async (tx) => {
+        const current = await tx.helpDoc.findUnique({ where: { id } })
+        if (!current) throw helpError(404, '文档不存在')
 
-      const nextSiteId = data.siteId !== undefined ? data.siteId : current.siteId
-      const nextCategoryId = data.categoryId !== undefined ? data.categoryId : current.categoryId
-      const nextSlug = data.slug !== undefined ? data.slug : current.slug
-      const nextStatus: HelpDocStatus = data.status ?? current.status
+        const nextSiteId = data.siteId !== undefined ? data.siteId : current.siteId
+        const nextCategoryId = data.categoryId !== undefined ? data.categoryId : current.categoryId
+        const nextSlug = data.slug !== undefined ? data.slug : current.slug
+        const nextStatus: HelpDocStatus = data.status ?? current.status
 
-      const unchangedScope = nextSiteId === current.siteId && nextCategoryId === current.categoryId
-      const newlyPublished = nextStatus === 'PUBLISHED' && current.status !== 'PUBLISHED'
+        const unchangedScope = nextSiteId === current.siteId && nextCategoryId === current.categoryId
+        const newlyPublished = nextStatus === 'PUBLISHED' && current.status !== 'PUBLISHED'
 
-      if (!unchangedScope || newlyPublished) {
-        const [allCategories, allSites] = await Promise.all([
-          prisma.helpDocCategory.findMany(),
-          prisma.helpSite.findMany()
-        ])
-        if (!docCategoryMatchesScope(nextCategoryId, nextSiteId, allCategories, allSites)) {
-          throw helpError(400, '当前所选栏目与文档发布范围不匹配（或栏目已停用），请重新选择栏目')
+        if (!unchangedScope || newlyPublished) {
+          const { lockedSiteIds, lockedCategories, allSites } = await lockHelpScopeForWrite(
+            tx,
+            [current.siteId, nextSiteId],
+            [current.categoryId, nextCategoryId]
+          )
+          if (nextSiteId !== null && !lockedSiteIds.has(nextSiteId)) {
+            throw helpError(404, '目标站点不存在或已被删除')
+          }
+          if (!docCategoryMatchesScope(nextCategoryId, nextSiteId, lockedCategories, allSites)) {
+            throw helpError(400, '当前所选栏目与文档发布范围不匹配（或栏目已停用），请重新选择栏目')
+          }
         }
-      }
 
-      if (nextSlug !== current.slug || nextSiteId !== current.siteId) {
-        const dup = await prisma.helpDoc.findFirst({
-          where: { slug: nextSlug, siteId: nextSiteId, id: { not: id } }
+        if (nextSlug !== current.slug || nextSiteId !== current.siteId) {
+          const dup = await tx.helpDoc.findFirst({
+            where: { slug: nextSlug, siteId: nextSiteId, id: { not: id } }
+          })
+          if (dup) {
+            throw helpError(409, `当前发布范围下已存在标识为「${nextSlug}」的文档`)
+          }
+        }
+
+        return tx.helpDoc.update({
+          where: { id },
+          data: {
+            ...(data.siteId !== undefined ? { siteId: data.siteId } : {}),
+            ...(data.categoryId !== undefined ? { categoryId: data.categoryId } : {}),
+            ...(data.title !== undefined ? { title: data.title } : {}),
+            ...(data.slug !== undefined ? { slug: data.slug } : {}),
+            ...(data.summary !== undefined ? { summary: data.summary } : {}),
+            ...(data.content !== undefined ? { content: data.content } : {}),
+            ...(data.status !== undefined ? { status: data.status } : {}),
+            ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
+            ...(data.isPinned !== undefined ? { isPinned: data.isPinned } : {}),
+            ...(data.internalNote !== undefined ? { internalNote: data.internalNote } : {}),
+            updatedById: request.user!.id
+          }
         })
-        if (dup) {
-          throw helpError(409, `当前发布范围下已存在标识为「${nextSlug}」的文档`)
-        }
-      }
-
-      return prisma.helpDoc.update({
-        where: { id },
-        data: {
-          ...(data.siteId !== undefined ? { siteId: data.siteId } : {}),
-          ...(data.categoryId !== undefined ? { categoryId: data.categoryId } : {}),
-          ...(data.title !== undefined ? { title: data.title } : {}),
-          ...(data.slug !== undefined ? { slug: data.slug } : {}),
-          ...(data.summary !== undefined ? { summary: data.summary } : {}),
-          ...(data.content !== undefined ? { content: data.content } : {}),
-          ...(data.status !== undefined ? { status: data.status } : {}),
-          ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
-          ...(data.isPinned !== undefined ? { isPinned: data.isPinned } : {}),
-          ...(data.internalNote !== undefined ? { internalNote: data.internalNote } : {}),
-          updatedById: request.user!.id
-        }
       })
     }
   )
@@ -1260,20 +1541,31 @@ export async function helpRoutes(app: FastifyInstance) {
 
       if (action === 'move_category') {
         if (!categoryId) throw helpError(400, '请选择目标栏目')
-        const [allCategories, allSites] = await Promise.all([
-          prisma.helpDocCategory.findMany(),
-          prisma.helpSite.findMany()
-        ])
-        for (const row of rows) {
-          if (!docCategoryMatchesScope(categoryId, row.siteId, allCategories, allSites)) {
-            throw helpError(400, '目标栏目不可用或与部分选中文档的发布范围不匹配，整批操作已取消')
+        const affected = await runHelpTx(async (tx) => {
+          const freshRows = await tx.helpDoc.findMany({
+            where: { id: { in: uniqueIds } },
+            select: { id: true, siteId: true, categoryId: true, status: true }
+          })
+          if (freshRows.length !== uniqueIds.length) {
+            throw helpError(409, '部分文档已不存在，请刷新列表后重试')
           }
-        }
-        const res = await prisma.helpDoc.updateMany({
-          where: { id: { in: uniqueIds } },
-          data: { categoryId, updatedById: request.user!.id }
+          const { lockedCategories, allSites } = await lockHelpScopeForWrite(
+            tx,
+            freshRows.map((r) => r.siteId),
+            [categoryId]
+          )
+          for (const row of freshRows) {
+            if (!docCategoryMatchesScope(categoryId, row.siteId, lockedCategories, allSites)) {
+              throw helpError(400, '目标栏目不可用或与部分选中文档的发布范围不匹配，整批操作已取消')
+            }
+          }
+          const res = await tx.helpDoc.updateMany({
+            where: { id: { in: uniqueIds } },
+            data: { categoryId, updatedById: request.user!.id }
+          })
+          return res.count
         })
-        return { affected: res.count }
+        return { affected }
       }
 
       if (action === 'publish') {

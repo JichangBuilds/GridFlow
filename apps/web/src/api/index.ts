@@ -88,6 +88,9 @@ export const authApi = {
     )
     return data
   },
+  async logout() {
+    await apiClient.post('/auth/logout').catch(() => {})
+  },
   async me() {
     const { data } = await apiClient.get<{ user: UserDTO }>('/auth/me')
     return data.user
@@ -996,19 +999,21 @@ export const storageApi = {
     })
     return data
   },
-  async uploadImage(file: File) {
+  async uploadImage(file: File, options?: { scope?: 'internal' }) {
     const form = new FormData()
     form.append('file', file)
     const { data } = await apiClient.post<UploadedImageDTO>('/storage/upload-image', form, {
+      params: options?.scope ? { scope: options.scope } : undefined,
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 30000
     })
     return data
   },
-  async uploadFile(file: File) {
+  async uploadFile(file: File, options?: { scope?: 'internal' }) {
     const form = new FormData()
     form.append('file', file)
     const { data } = await apiClient.post<UploadedFileDTO>('/storage/upload-file', form, {
+      params: options?.scope ? { scope: options.scope } : undefined,
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 60000
     })

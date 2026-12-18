@@ -63,6 +63,7 @@ import {
   type WorkItemPriority
 } from '@proj-manager/shared'
 import { storageApi, workItemApi } from '@/api'
+import { InlineUploadSessionGuard } from '@/utils/upload-session'
 import { feedbackApi, type UpdateFeedbackItemPayload } from '@/api/feedback'
 import { openAttachmentPreview } from '@/composables/useAttachmentPreview'
 import { useDragSelect } from '@/composables/useDragSelect'
@@ -739,6 +740,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  inlineUploadGuard.close()
   if (filterTimer) clearTimeout(filterTimer)
   window.removeEventListener('mousedown', handlePickerOutsideMousedown)
   window.removeEventListener('keydown', handlePickerKeydown)
@@ -1042,6 +1044,7 @@ const editingAttachments = ref<EmbeddedAttachment[]>([])
 const inlineUploading = ref(false)
 const inlineDragOver = ref(false)
 const suppressInlineBlur = ref(false)
+const inlineUploadGuard = new InlineUploadSessionGuard<InlineEditableField>()
 const inlineEditorRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null)
 const inlineFileInputRef = ref<HTMLInputElement | null>(null)
 const inlineAttachmentInputRef = ref<HTMLInputElement | null>(null)
@@ -1070,7 +1073,11 @@ async function startInlineEdit(item: CustomerFeedbackItemDTO, field: InlineEdita
   if (isEditingCell(item.id, field)) return
   closeRowPicker()
 
+  inlineUploadGuard.open(item.id, field)
   editingCell.value = { id: item.id, field }
+  inlineUploading.value = false
+  inlineDragOver.value = false
+  suppressInlineBlur.value = false
   const rawVal = (item[field] ?? '') as string
   if (isRichInlineField(field)) {
     const parsed = parseRichContent(rawVal)
@@ -1092,6 +1099,7 @@ async function startInlineEdit(item: CustomerFeedbackItemDTO, field: InlineEdita
 }
 
 function cancelInlineEdit() {
+  inlineUploadGuard.close()
   editingCell.value = null
   editingValue.value = ''
   editingImages.value = []
@@ -1107,12 +1115,14 @@ function handleInlineBlur(item: CustomerFeedbackItemDTO, field: InlineEditableFi
 }
 
 function triggerInlineInput(inputEl: HTMLInputElement | null) {
+  const sessionCtx = inlineUploadGuard.getActive()
+  if (!sessionCtx) return
   suppressInlineBlur.value = true
   inputEl?.click()
   const restore = () => {
     window.removeEventListener('focus', restore)
     setTimeout(() => {
-      if (!inlineUploading.value) {
+      if (inlineUploadGuard.isCurrent(sessionCtx) && !inlineUploadGuard.isUploading()) {
         suppressInlineBlur.value = false
         const el = Array.isArray(inlineEditorRef.value) ? inlineEditorRef.value[0] : inlineEditorRef.value
         el?.focus()
@@ -1163,14 +1173,23 @@ async function uploadInlineFiles(files: File[]) {
     return
   }
 
+  const uploadCtx = inlineUploadGuard.beginUpload()
+  if (!uploadCtx) {
+    suppressInlineBlur.value = false
+    return
+  }
+
   inlineUploading.value = true
   suppressInlineBlur.value = true
   let imgOk = 0
   let fileOk = 0
+  const uploadScope = uploadCtx.field === 'internalNote' ? { scope: 'internal' as const } : undefined
   try {
     for (const file of imageFiles) {
+      if (!inlineUploadGuard.isCurrent(uploadCtx)) break
       try {
-        const uploaded = await storageApi.uploadImage(file)
+        const uploaded = await storageApi.uploadImage(file, uploadScope)
+        if (!inlineUploadGuard.isCurrent(uploadCtx)) break
         const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
         editingImages.value = [...editingImages.value, { alt, url: uploaded.url }]
         imgOk++
@@ -1179,8 +1198,10 @@ async function uploadInlineFiles(files: File[]) {
       }
     }
     for (const file of docFiles) {
+      if (!inlineUploadGuard.isCurrent(uploadCtx)) break
       try {
-        const uploaded = await storageApi.uploadFile(file)
+        const uploaded = await storageApi.uploadFile(file, uploadScope)
+        if (!inlineUploadGuard.isCurrent(uploadCtx)) break
         editingAttachments.value = [
           ...editingAttachments.value,
           {
@@ -1195,19 +1216,26 @@ async function uploadInlineFiles(files: File[]) {
         // axios interceptor shows error toast
       }
     }
-    if (imgOk > 0 && fileOk > 0) {
-      ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
-    } else if (imgOk > 0) {
-      ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
-    } else if (fileOk > 0) {
-      ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
+    if (inlineUploadGuard.isCurrent(uploadCtx)) {
+      if (imgOk > 0 && fileOk > 0) {
+        ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
+      } else if (imgOk > 0) {
+        ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
+      } else if (fileOk > 0) {
+        ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
+      }
     }
   } finally {
-    inlineUploading.value = false
-    suppressInlineBlur.value = false
-    await nextTick()
-    const el = Array.isArray(inlineEditorRef.value) ? inlineEditorRef.value[0] : inlineEditorRef.value
-    el?.focus()
+    const { stillCurrent, remaining } = inlineUploadGuard.endUpload(uploadCtx)
+    if (stillCurrent && remaining === 0) {
+      inlineUploading.value = false
+      suppressInlineBlur.value = false
+      await nextTick()
+      if (inlineUploadGuard.isCurrent(uploadCtx)) {
+        const el = Array.isArray(inlineEditorRef.value) ? inlineEditorRef.value[0] : inlineEditorRef.value
+        el?.focus()
+      }
+    }
   }
 }
 
@@ -1268,6 +1296,10 @@ function onInlineSingleLineEnter(
 
 async function commitInlineEdit(item: CustomerFeedbackItemDTO, field: InlineEditableField) {
   if (!isEditingCell(item.id, field)) return
+  if (inlineUploading.value || inlineUploadGuard.isUploading()) {
+    ElMessage.warning('附件仍在上传中，请稍候完成后再保存')
+    return
+  }
   const nextVal = isRichInlineField(field)
     ? composeRichContent(editingValue.value, editingImages.value, editingAttachments.value)
     : editingValue.value.trim()

@@ -23,6 +23,7 @@ import {
 } from '@proj-manager/shared'
 import HelpMarkdownRenderer from '@/components/help/HelpMarkdownRenderer.vue'
 import { copyText } from '@/utils/clipboard'
+import { fetchValidatedPdfBlob, PdfBlobUrlManager } from '@/utils/pdf-preview'
 import { useAttachmentPreviewState } from '@/composables/useAttachmentPreview'
 
 const { previewVisible, activeAttachment, triggerAttachmentDownload } = useAttachmentPreviewState()
@@ -38,8 +39,15 @@ const docxHostRef = ref<HTMLDivElement | null>(null)
 const spreadsheetData = ref<SpreadsheetPreviewDTO | null>(null)
 const activeSheetIndex = ref(0)
 const sheetSearch = ref('')
+const pdfBlobUrl = ref('')
+const pdfUrlManager = new PdfBlobUrlManager()
 
 let abortController: AbortController | null = null
+
+function clearPdfBlobUrl() {
+  pdfUrlManager.revoke()
+  pdfBlobUrl.value = ''
+}
 
 const kindMeta = computed(() => getAttachmentKindMeta(activeAttachment.value?.ext))
 const previewMode = computed<AttachmentPreviewMode>(() => kindMeta.value.previewMode)
@@ -171,6 +179,7 @@ function abortPending() {
 
 async function loadPreviewContent() {
   abortPending()
+  clearPdfBlobUrl()
   errorMsg.value = ''
   textContent.value = ''
   spreadsheetData.value = null
@@ -184,7 +193,7 @@ async function loadPreviewContent() {
   if (!att || !previewVisible.value) return
 
   const mode = kindMeta.value.previewMode
-  if (mode === 'none' || mode === 'pdf') {
+  if (mode === 'none') {
     loading.value = false
     return
   }
@@ -194,9 +203,27 @@ async function loadPreviewContent() {
   abortController = controller
 
   try {
+    const authToken = typeof localStorage !== 'undefined' ? localStorage.getItem('pm_token') : null
+    const buildApiFetchHeaders = (targetUrl: string): Record<string, string> | undefined =>
+      targetUrl.startsWith('/api/') && authToken ? { Authorization: `Bearer ${authToken}` } : undefined
+
+    if (mode === 'pdf') {
+      const pdfBlob = await fetchValidatedPdfBlob(att.url, {
+        signal: controller.signal,
+        authToken
+      })
+      if (controller.signal.aborted) return
+      pdfBlobUrl.value = pdfUrlManager.replace(pdfBlob)
+      return
+    }
+
     if (mode === 'spreadsheet') {
       const previewUrl = buildAttachmentPreviewDataUrl(att.url)
-      const res = await fetch(previewUrl, { signal: controller.signal, credentials: 'same-origin' })
+      const res = await fetch(previewUrl, {
+        signal: controller.signal,
+        credentials: 'same-origin',
+        headers: buildApiFetchHeaders(previewUrl)
+      })
       if (!res.ok) {
         let detail = `表格预览加载失败（HTTP ${res.status}）`
         try {
@@ -214,7 +241,11 @@ async function loadPreviewContent() {
       return
     }
 
-    const res = await fetch(att.url, { signal: controller.signal, credentials: 'same-origin' })
+    const res = await fetch(att.url, {
+      signal: controller.signal,
+      credentials: 'same-origin',
+      headers: buildApiFetchHeaders(att.url)
+    })
     if (!res.ok) {
       let detail = `加载失败（HTTP ${res.status}）`
       try {
@@ -268,6 +299,7 @@ watch(
   ([open]) => {
     if (!open) {
       abortPending()
+      clearPdfBlobUrl()
       fullscreen.value = false
       return
     }
@@ -280,6 +312,7 @@ watch(
 
 onBeforeUnmount(() => {
   abortPending()
+  clearPdfBlobUrl()
 })
 
 function handleDownload() {
@@ -410,6 +443,15 @@ function adjustZoom(delta: number) {
           </el-button>
 
           <el-button
+            v-if="previewMode === 'pdf' && !loading"
+            size="small"
+            :icon="Refresh"
+            @click="loadPreviewContent"
+          >
+            重新加载
+          </el-button>
+
+          <el-button
             v-if="previewMode === 'pdf'"
             size="small"
             :icon="TopRight"
@@ -457,8 +499,8 @@ function adjustZoom(delta: number) {
 
       <!-- PDF Preview -->
       <iframe
-        v-else-if="previewMode === 'pdf'"
-        :src="activeAttachment.url"
+        v-else-if="previewMode === 'pdf' && pdfBlobUrl"
+        :src="pdfBlobUrl"
         :title="activeAttachment.name"
         class="pdf-frame"
       />

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Close, Download, Loading, Paperclip, Picture, Plus, View } from '@element-plus/icons-vue'
+import { Close, Download, Loading, Paperclip, Picture, Plus, Refresh, View, WarningFilled } from '@element-plus/icons-vue'
 import {
   ATTACHMENT_ACCEPT_ATTR,
   composeRichContent,
@@ -22,6 +22,7 @@ import {
   openAttachmentPreview,
   triggerAttachmentDownload
 } from '@/composables/useAttachmentPreview'
+import { resolveUploadErrorMessage } from '@/utils/upload-error'
 
 const props = withDefaults(
   defineProps<{
@@ -32,6 +33,7 @@ const props = withDefaults(
     emptyText?: string
     uploadEnabled?: boolean
     allowFiles?: boolean
+    uploadScope?: 'internal'
     customUpload?: (file: File) => Promise<UploadedImageDTO>
     customFileUpload?: (file: File) => Promise<UploadedFileDTO>
   }>(),
@@ -47,13 +49,37 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
+  (e: 'uploading-change', uploading: boolean, count: number): void
+  (e: 'upload-error', payload: { file: File; kind: 'image' | 'file'; message: string }): void
 }>()
 
+interface FailedUploadItem {
+  id: number
+  kind: 'image' | 'file'
+  file: File
+  name: string
+  reason: string
+  retrying: boolean
+}
+
+let failedUploadSeq = 1
 const imageInputRef = ref<HTMLInputElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const uploadingImagesCount = ref(0)
 const uploadingFilesCount = ref(0)
+const failedUploads = ref<FailedUploadItem[]>([])
 const dragOver = ref(false)
+
+const uploadingCount = computed(() => uploadingImagesCount.value + uploadingFilesCount.value)
+const isUploading = computed(() => uploadingCount.value > 0)
+
+watch(
+  uploadingCount,
+  (count) => {
+    emit('uploading-change', count > 0, count)
+  },
+  { flush: 'sync' }
+)
 
 const parsed = computed(() => parseRichContent(props.modelValue))
 const textValue = computed(() => parsed.value.text)
@@ -86,12 +112,98 @@ function removeAttachment(index: number) {
   updateCombined(textValue.value, images.value, next)
 }
 
+function recordUploadFailure(kind: 'image' | 'file', file: File, err: unknown) {
+  const reason = resolveUploadErrorMessage(err)
+  const name = file.name || (kind === 'image' ? '截图' : '附件')
+  failedUploads.value = [
+    ...failedUploads.value,
+    {
+      id: failedUploadSeq++,
+      kind,
+      file,
+      name,
+      reason,
+      retrying: false
+    }
+  ]
+  emit('upload-error', { file, kind, message: reason })
+  // 自定义上传通道（如公开反馈页独立 client）无全局拦截器，必须主动弹窗提示
+  const usedCustom = kind === 'image' ? Boolean(props.customUpload) : Boolean(props.customFileUpload)
+  if (usedCustom) {
+    ElMessage.error(`${name} 上传失败：${reason}`)
+  }
+}
+
+function dismissFailedUpload(id: number) {
+  failedUploads.value = failedUploads.value.filter((item) => item.id !== id)
+}
+
+function clearFailedUploads() {
+  failedUploads.value = []
+}
+
+async function retryFailedUpload(entry: FailedUploadItem) {
+  if (entry.retrying) return
+  entry.retrying = true
+  try {
+    if (entry.kind === 'image') {
+      uploadingImagesCount.value += 1
+      try {
+        const uploaded = props.customUpload
+          ? await props.customUpload(entry.file)
+          : await storageApi.uploadImage(entry.file, props.uploadScope ? { scope: props.uploadScope } : undefined)
+        const alt = entry.file.name ? entry.file.name.replace(/\.[^.]+$/, '') : '截图'
+        updateCombined(textValue.value, [...images.value, { alt, url: uploaded.url }], attachments.value)
+        dismissFailedUpload(entry.id)
+        ElMessage.success(`「${entry.name}」重试上传成功`)
+      } catch (err) {
+        const reason = resolveUploadErrorMessage(err)
+        entry.reason = reason
+        emit('upload-error', { file: entry.file, kind: 'image', message: reason })
+        if (props.customUpload) {
+          ElMessage.error(`${entry.name} 上传失败：${reason}`)
+        }
+      } finally {
+        uploadingImagesCount.value = Math.max(0, uploadingImagesCount.value - 1)
+      }
+    } else {
+      uploadingFilesCount.value += 1
+      try {
+        const uploaded = props.customFileUpload
+          ? await props.customFileUpload(entry.file)
+          : await storageApi.uploadFile(entry.file, props.uploadScope ? { scope: props.uploadScope } : undefined)
+        updateCombined(textValue.value, images.value, [
+          ...attachments.value,
+          {
+            name: uploaded.name || entry.file.name,
+            url: uploaded.url,
+            ext: uploaded.ext || extractFileExt(uploaded.name || entry.file.name),
+            size: uploaded.size || entry.file.size
+          }
+        ])
+        dismissFailedUpload(entry.id)
+        ElMessage.success(`「${entry.name}」重试上传成功`)
+      } catch (err) {
+        const reason = resolveUploadErrorMessage(err)
+        entry.reason = reason
+        emit('upload-error', { file: entry.file, kind: 'file', message: reason })
+        if (props.customFileUpload) {
+          ElMessage.error(`${entry.name} 上传失败：${reason}`)
+        }
+      } finally {
+        uploadingFilesCount.value = Math.max(0, uploadingFilesCount.value - 1)
+      }
+    }
+  } finally {
+    entry.retrying = false
+  }
+}
+
 async function uploadImageFiles(files: File[]) {
   if (!props.uploadEnabled) return
   const imageFiles = files.filter((f) => f.type.startsWith('image/'))
   if (imageFiles.length === 0) return
 
-  let nextImages = [...images.value]
   uploadingImagesCount.value += imageFiles.length
   let successCount = 0
 
@@ -99,13 +211,12 @@ async function uploadImageFiles(files: File[]) {
     try {
       const uploaded = props.customUpload
         ? await props.customUpload(file)
-        : await storageApi.uploadImage(file)
+        : await storageApi.uploadImage(file, props.uploadScope ? { scope: props.uploadScope } : undefined)
       const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
-      nextImages = [...nextImages, { alt, url: uploaded.url }]
-      updateCombined(textValue.value, nextImages, attachments.value)
+      updateCombined(textValue.value, [...images.value, { alt, url: uploaded.url }], attachments.value)
       successCount++
-    } catch {
-      // error toast handled by axios interceptor
+    } catch (err) {
+      recordUploadFailure('image', file, err)
     } finally {
       uploadingImagesCount.value = Math.max(0, uploadingImagesCount.value - 1)
     }
@@ -145,7 +256,6 @@ async function uploadDocumentFiles(files: File[]) {
   }
   if (validFiles.length === 0) return
 
-  let nextAttachments = [...attachments.value]
   uploadingFilesCount.value += validFiles.length
   let successCount = 0
 
@@ -153,20 +263,19 @@ async function uploadDocumentFiles(files: File[]) {
     try {
       const uploaded = props.customFileUpload
         ? await props.customFileUpload(file)
-        : await storageApi.uploadFile(file)
-      nextAttachments = [
-        ...nextAttachments,
+        : await storageApi.uploadFile(file, props.uploadScope ? { scope: props.uploadScope } : undefined)
+      updateCombined(textValue.value, images.value, [
+        ...attachments.value,
         {
           name: uploaded.name || file.name,
           url: uploaded.url,
           ext: uploaded.ext || extractFileExt(uploaded.name || file.name),
           size: uploaded.size || file.size
         }
-      ]
-      updateCombined(textValue.value, images.value, nextAttachments)
+      ])
       successCount++
-    } catch {
-      // error toast handled by axios interceptor
+    } catch (err) {
+      recordUploadFailure('file', file, err)
     } finally {
       uploadingFilesCount.value = Math.max(0, uploadingFilesCount.value - 1)
     }
@@ -250,6 +359,12 @@ function handleDocFileChange(event: Event) {
     void uploadDocumentFiles(files)
   }
 }
+
+defineExpose({
+  isUploading,
+  uploadingCount,
+  clearFailedUploads
+})
 </script>
 
 <template>
@@ -439,6 +554,37 @@ function handleDocFileChange(event: Event) {
               @click="removeAttachment(idx)"
             >
               <el-icon :size="13"><Close /></el-icon>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Failed uploads with per-file retry & dismiss -->
+      <div v-if="failedUploads.length > 0" class="failed-upload-list">
+        <div v-for="entry in failedUploads" :key="entry.id" class="failed-upload-item">
+          <el-icon :size="14" class="failed-upload-icon"><WarningFilled /></el-icon>
+          <div class="failed-upload-body">
+            <div class="failed-upload-name" :title="entry.name">{{ entry.name }}</div>
+            <div class="failed-upload-reason">{{ entry.reason }}</div>
+          </div>
+          <div class="failed-upload-actions">
+            <button
+              type="button"
+              class="failed-act-btn is-retry"
+              :disabled="entry.retrying"
+              @click="retryFailedUpload(entry)"
+            >
+              <el-icon :size="12" :class="{ 'is-loading': entry.retrying }"><Refresh /></el-icon>
+              <span>{{ entry.retrying ? '重试中' : '重试' }}</span>
+            </button>
+            <button
+              type="button"
+              class="failed-act-btn"
+              title="移除失败记录"
+              :disabled="entry.retrying"
+              @click="dismissFailedUpload(entry.id)"
+            >
+              <el-icon :size="12"><Close /></el-icon>
             </button>
           </div>
         </div>
@@ -688,6 +834,79 @@ function handleDocFileChange(event: Event) {
 .file-act-btn.is-danger:hover {
   background: #fef2f2;
   color: #dc2626;
+}
+
+.failed-upload-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.failed-upload-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.failed-upload-icon {
+  color: #dc2626;
+  flex-shrink: 0;
+}
+
+.failed-upload-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.failed-upload-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: #991b1b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.failed-upload-reason {
+  font-size: 11px;
+  color: #b91c1c;
+  margin-top: 1px;
+}
+
+.failed-upload-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.failed-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid #fecaca;
+  background: #ffffff;
+  color: #991b1b;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.failed-act-btn:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.failed-act-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .upload-hint {

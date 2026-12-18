@@ -218,12 +218,24 @@ export function buildObsPublicUrl(cfg: Pick<HuaweiObsRuntimeConfig, 'endpoint' |
   return `https://${bucket}.${endpoint}/${encodedKey}`
 }
 
+const INTERNAL_NOTES_KEY_RE = /(?:^|\/)internal-notes(?:\/|$)/i
+
 export async function putObsObject(
   cfg: HuaweiObsRuntimeConfig,
-  input: { key: string; body: Buffer; contentType: string; timeoutMs?: number }
+  input: {
+    key: string
+    body: Buffer
+    contentType: string
+    timeoutMs?: number
+    acl?: HuaweiObsAcl | 'private'
+  }
 ): Promise<void> {
   const obsHeaders: Record<string, string> = {}
-  if (cfg.acl === 'public-read') {
+  const isInternalKey = INTERNAL_NOTES_KEY_RE.test(input.key.trim())
+  const effectiveAcl = isInternalKey ? 'private' : (input.acl ?? cfg.acl)
+  if (effectiveAcl === 'private') {
+    obsHeaders['x-obs-acl'] = 'private'
+  } else if (effectiveAcl === 'public-read') {
     obsHeaders['x-obs-acl'] = 'public-read'
   }
   await obsFetch(cfg, {

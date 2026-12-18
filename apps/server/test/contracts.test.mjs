@@ -902,3 +902,204 @@ test('客户反馈批量修改状态支持全部状态、维护 closedAt 并跳�
   assert.ok(store.get(2).closedAt instanceof Date)
   assert.equal(createdLogs.length, 2)
 })
+
+test('P1-2 & P2-2: 公开反馈接口绝不泄露内部备注与内部附件；转单/拆单显式清空备注不回退恢复内部附件', async t => {
+  const app = Fastify()
+  t.after(() => app.close())
+  registerErrorHandler(app)
+
+  const actor = {
+    id: 8,
+    username: 'pm',
+    realName: '产品',
+    role: 'MEMBER',
+    isSuperAdmin: false,
+    permissions: ['feedback:convert', 'feedback:view']
+  }
+  const auth = async req => {
+    req.user = actor
+  }
+  app.decorate('authenticate', auth)
+  app.decorate('requirePermission', () => auth)
+  app.decorate('requireAnyPermission', () => auth)
+
+  const internalAttachmentMd =
+    '内部评估记录\n\n[内部排查报告.pdf](/api/storage/obs/internal-secret.pdf "pm-file|1024")'
+  const now = new Date('2026-12-17T08:00:00Z')
+  const createdWorkItems = []
+  let nextWorkItemId = 500
+
+  const feedbackRecord = {
+    id: 42,
+    boardId: 1,
+    sectionId: null,
+    seqNo: 7,
+    moduleName: '采购管理',
+    reporterName: '张工',
+    reporterContact: '13800000000',
+    reportedAt: now,
+    type: 'REQ',
+    content: '希望增加导出功能',
+    priority: 'P1',
+    status: 'CONFIRMED',
+    autoSyncStatus: true,
+    plannedReleaseHint: null,
+    estimatedDays: null,
+    customerReply: '已纳入下期排期',
+    internalNote: internalAttachmentMd,
+    releaseId: null,
+    closedAt: null,
+    createdAt: now,
+    updatedAt: now,
+    board: {
+      id: 1,
+      name: '示例客户反馈表',
+      code: 'RJ',
+      color: '#2563eb',
+      description: '',
+      shareToken: 'tok-public-test-123456',
+      shareEnabled: true,
+      sharePasscode: null,
+      allowPublicSubmit: true,
+      sections: []
+    },
+    section: null,
+    release: null,
+    createdBy: null,
+    workItemLinks: []
+  }
+
+  const tx = {
+    async $queryRaw() {
+      return []
+    },
+    customerFeedbackBoard: {
+      async findFirst() {
+        return feedbackRecord.board
+      }
+    },
+    customerFeedbackItem: {
+      async findUnique() {
+        return feedbackRecord
+      },
+      async findUniqueOrThrow() {
+        return feedbackRecord
+      },
+      async findMany() {
+        return [feedbackRecord]
+      },
+      async update() {
+        return feedbackRecord
+      }
+    },
+    customerRelease: {
+      async findMany() {
+        return []
+      }
+    },
+    workItem: {
+      async findMany({ where } = {}) {
+        if (where?.id?.in) {
+          return createdWorkItems.filter(w => where.id.in.includes(w.id))
+        }
+        return []
+      },
+      async groupBy() {
+        return []
+      },
+      async create({ data }) {
+        const id = nextWorkItemId++
+        const row = {
+          id,
+          ...data,
+          createdAt: now,
+          updatedAt: now,
+          project: { id: data.projectId, name: '核心平台', color: '#2563eb' },
+          owner: null,
+          sprint: null,
+          createdBy: { id: 8, realName: '产品' },
+          feedbackLinks: []
+        }
+        createdWorkItems.push(row)
+        return row
+      }
+    },
+    workItemCodeCounter: {
+      async upsert() {
+        return { seq: 1 }
+      }
+    },
+    workItemLog: {
+      async create() {
+        return {}
+      }
+    },
+    feedbackWorkItemLink: {
+      async create() {
+        return {}
+      }
+    },
+    customerFeedbackLog: {
+      async create() {
+        return {}
+      }
+    }
+  }
+  const mockDb = {
+    ...tx,
+    $transaction: fn => fn(tx)
+  }
+
+  await feedbackRoutes(app, mockDb, async () => false)
+
+  // 1) P1-2: 公开反馈接口只返回对外字段，绝不泄露 internalNote 与内部附件
+  const pubRes = await app.inject({
+    method: 'GET',
+    url: '/api/public/feedback/tok-public-test-123456'
+  })
+  assert.equal(pubRes.statusCode, 200)
+  const pubItem = pubRes.json().items[0]
+  assert.equal(pubItem.customerReply, '已纳入下期排期')
+  assert.equal('internalNote' in pubItem, false)
+  assert.equal(JSON.stringify(pubRes.json()).includes('internal-secret.pdf'), false)
+  assert.equal(JSON.stringify(pubRes.json()).includes('内部评估记录'), false)
+
+  // 2) P2-2: 显式传入 remark: null 与 remark: ''（含拆分子任务）均保存为 null，不恢复内部附件
+  const clearRes = await app.inject({
+    method: 'POST',
+    url: '/api/feedback/items/42/convert',
+    payload: {
+      tasks: [
+        { projectId: 1, description: '主任务-清空备注', remark: null },
+        { projectId: 1, description: '子任务-空串清空备注', remark: '' },
+        { projectId: 1, description: '子任务-保留自定义纯文本', remark: '仅保留研发说明' }
+      ]
+    }
+  })
+  assert.equal(clearRes.statusCode, 201)
+  const batch1 = createdWorkItems.slice(0, 3)
+  assert.equal(batch1[0].remark, null, '显式传 null 不得回退恢复内部附件')
+  assert.equal(batch1[1].remark, null, '显式传空字符串不得回退恢复内部附件')
+  assert.equal(batch1[2].remark, '仅保留研发说明')
+
+  // 3) P2-2: 省略 remark 字段（undefined）时，主任务继承默认来源与内部附件，拆分任务仅继承来源基础文案
+  const omitRes = await app.inject({
+    method: 'POST',
+    url: '/api/feedback/items/42/convert',
+    payload: {
+      tasks: [
+        { projectId: 1, description: '主任务-省略备注' },
+        { projectId: 1, description: '子任务-省略备注' }
+      ]
+    }
+  })
+  assert.equal(omitRes.statusCode, 201)
+  const batch2 = createdWorkItems.slice(3, 5)
+  assert.ok(batch2[0].remark.includes('internal-secret.pdf'), '省略主任务 remark 时应继承内部备注附件')
+  assert.ok(batch2[1].remark.includes('来源客户反馈'), '省略子任务 remark 时应继承来源说明')
+  assert.equal(
+    batch2[1].remark.includes('internal-secret.pdf'),
+    false,
+    '省略拆分子任务 remark 时不应重复附加内部附件'
+  )
+})

@@ -26,6 +26,64 @@ export interface ScopeCategoryLike {
   isDefaultOpen: boolean
 }
 
+export interface CategoryHierarchyNode {
+  id: number
+  siteId: number | null
+  parentId: number | null
+  name?: string
+}
+
+/**
+ * 计算删除指定站点集合时，按数据库外键 CASCADE 会被级联删除的全部栏目 ID（含多级嵌套子栏目），
+ * 以及其中归属其他站点或全局的外部子栏目。
+ */
+export function analyzeSiteCascadeCategories<T extends CategoryHierarchyNode>(
+  categories: readonly T[],
+  deletingSiteIds: ReadonlySet<number>
+): {
+  cascadeCategoryIds: Set<number>
+  externalCategories: T[]
+} {
+  const childrenByParent = new Map<number, T[]>()
+  for (const cat of categories) {
+    if (cat.parentId !== null) {
+      const list = childrenByParent.get(cat.parentId) ?? []
+      list.push(cat)
+      childrenByParent.set(cat.parentId, list)
+    }
+  }
+
+  const cascadeCategoryIds = new Set<number>()
+  const queue: T[] = []
+
+  for (const cat of categories) {
+    if (cat.siteId !== null && deletingSiteIds.has(cat.siteId)) {
+      if (!cascadeCategoryIds.has(cat.id)) {
+        cascadeCategoryIds.add(cat.id)
+        queue.push(cat)
+      }
+    }
+  }
+
+  let head = 0
+  while (head < queue.length) {
+    const cur = queue[head++]
+    const children = childrenByParent.get(cur.id) ?? []
+    for (const child of children) {
+      if (!cascadeCategoryIds.has(child.id)) {
+        cascadeCategoryIds.add(child.id)
+        queue.push(child)
+      }
+    }
+  }
+
+  const externalCategories = categories.filter(
+    (cat) => cascadeCategoryIds.has(cat.id) && (cat.siteId === null || !deletingSiteIds.has(cat.siteId))
+  )
+
+  return { cascadeCategoryIds, externalCategories }
+}
+
 export interface ScopeDocLike {
   id: number
   siteId: number | null

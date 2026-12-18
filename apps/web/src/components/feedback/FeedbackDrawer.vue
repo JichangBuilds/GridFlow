@@ -691,6 +691,7 @@ function formatTime(iso: string) {
           :model-value="canSubmit ? editInternalNote : item.internalNote || ''"
           :readonly="!canSubmit"
           :rows="3"
+          upload-scope="internal"
           placeholder="记录技术评估、工作量判断、方案文档等，支持粘贴截图或拖拽 Word / PDF / MD 附件（客户不可见）..."
           empty-text="暂无内部备注"
           @update:model-value="(v) => (editInternalNote = v)"

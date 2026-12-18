@@ -45,6 +45,7 @@ import { useDragSelect } from '@/composables/useDragSelect'
 import { useAuthStore } from '@/stores/auth'
 import { useFeedbackStore } from '@/stores/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { InlineUploadSessionGuard } from '@/utils/upload-session'
 import WorkItemDraftRow, { type DraftModel } from './WorkItemDraftRow.vue'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
 import RichCellContent from '@/components/common/RichCellContent.vue'
@@ -609,6 +610,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  inlineUploadGuard.close()
   document.removeEventListener('mousedown', handleGlobalPointerDown)
   document.removeEventListener('keydown', handleGlobalKeydown)
 })
@@ -621,6 +623,7 @@ const editingAttachments = ref<EmbeddedAttachment[]>([])
 const inlineUploading = ref(false)
 const inlineDragOver = ref(false)
 const suppressInlineBlur = ref(false)
+const inlineUploadGuard = new InlineUploadSessionGuard<'moduleName' | 'description' | 'remark'>()
 const editInputRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null)
 const inlineFileInputRef = ref<HTMLInputElement | null>(null)
 const inlineAttachmentInputRef = ref<HTMLInputElement | null>(null)
@@ -631,8 +634,13 @@ function isEditing(id: number, field: 'moduleName' | 'description' | 'remark') {
 
 async function startEdit(item: WorkItemDTO, field: 'moduleName' | 'description' | 'remark') {
   if (!canEditItem(item)) return
+  if (isEditing(item.id, field)) return
   closePicker()
+  inlineUploadGuard.open(item.id, field)
   editingCell.value = { id: item.id, field }
+  inlineUploading.value = false
+  inlineDragOver.value = false
+  suppressInlineBlur.value = false
   const rawVal = (item[field] ?? '') as string
   if (field === 'description' || field === 'remark') {
     const parsed = parseRichContent(rawVal)
@@ -653,6 +661,7 @@ async function startEdit(item: WorkItemDTO, field: 'moduleName' | 'description' 
 }
 
 function cancelEdit() {
+  inlineUploadGuard.close()
   editingCell.value = null
   editingValue.value = ''
   editingImages.value = []
@@ -668,12 +677,14 @@ function handleInlineBlur(item: WorkItemDTO, field: 'moduleName' | 'description'
 }
 
 function triggerInlineInput(inputEl: HTMLInputElement | null) {
+  const sessionCtx = inlineUploadGuard.getActive()
+  if (!sessionCtx) return
   suppressInlineBlur.value = true
   inputEl?.click()
   const restore = () => {
     window.removeEventListener('focus', restore)
     setTimeout(() => {
-      if (!inlineUploading.value) {
+      if (inlineUploadGuard.isCurrent(sessionCtx) && !inlineUploadGuard.isUploading()) {
         suppressInlineBlur.value = false
         const el = Array.isArray(editInputRef.value) ? editInputRef.value[0] : editInputRef.value
         el?.focus()
@@ -724,14 +735,22 @@ async function uploadInlineMixedFiles(files: File[]) {
     return
   }
 
+  const uploadCtx = inlineUploadGuard.beginUpload()
+  if (!uploadCtx) {
+    suppressInlineBlur.value = false
+    return
+  }
+
   inlineUploading.value = true
   suppressInlineBlur.value = true
   let imgOk = 0
   let fileOk = 0
   try {
     for (const file of imageFiles) {
+      if (!inlineUploadGuard.isCurrent(uploadCtx)) break
       try {
         const uploaded = await storageApi.uploadImage(file)
+        if (!inlineUploadGuard.isCurrent(uploadCtx)) break
         const alt = file.name ? file.name.replace(/\.[^.]+$/, '') : '截图'
         editingImages.value = [...editingImages.value, { alt, url: uploaded.url }]
         imgOk++
@@ -741,8 +760,10 @@ async function uploadInlineMixedFiles(files: File[]) {
     }
 
     for (const file of docFiles) {
+      if (!inlineUploadGuard.isCurrent(uploadCtx)) break
       try {
         const uploaded = await storageApi.uploadFile(file)
+        if (!inlineUploadGuard.isCurrent(uploadCtx)) break
         editingAttachments.value = [
           ...editingAttachments.value,
           {
@@ -758,19 +779,26 @@ async function uploadInlineMixedFiles(files: File[]) {
       }
     }
 
-    if (imgOk > 0 && fileOk > 0) {
-      ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
-    } else if (imgOk > 0) {
-      ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
-    } else if (fileOk > 0) {
-      ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
+    if (inlineUploadGuard.isCurrent(uploadCtx)) {
+      if (imgOk > 0 && fileOk > 0) {
+        ElMessage.success(`已上传 ${imgOk} 张截图、${fileOk} 个附件`)
+      } else if (imgOk > 0) {
+        ElMessage.success(imgOk > 1 ? `已上传 ${imgOk} 张截图` : '截图已上传')
+      } else if (fileOk > 0) {
+        ElMessage.success(fileOk > 1 ? `已上传 ${fileOk} 个附件` : '附件已上传')
+      }
     }
   } finally {
-    inlineUploading.value = false
-    suppressInlineBlur.value = false
-    await nextTick()
-    const el = Array.isArray(editInputRef.value) ? editInputRef.value[0] : editInputRef.value
-    el?.focus()
+    const { stillCurrent, remaining } = inlineUploadGuard.endUpload(uploadCtx)
+    if (stillCurrent && remaining === 0) {
+      inlineUploading.value = false
+      suppressInlineBlur.value = false
+      await nextTick()
+      if (inlineUploadGuard.isCurrent(uploadCtx)) {
+        const el = Array.isArray(editInputRef.value) ? editInputRef.value[0] : editInputRef.value
+        el?.focus()
+      }
+    }
   }
 }
 
@@ -831,6 +859,10 @@ function onInlineEnter(
 
 async function commitTextEdit(item: WorkItemDTO, field: 'moduleName' | 'description' | 'remark') {
   if (!isEditing(item.id, field)) return
+  if (inlineUploading.value || inlineUploadGuard.isUploading()) {
+    ElMessage.warning('附件仍在上传中，请稍候完成后再保存')
+    return
+  }
   const nextVal =
     field === 'description' || field === 'remark'
       ? composeRichContent(editingValue.value, editingImages.value, editingAttachments.value)
@@ -895,19 +927,26 @@ async function patchField(item: WorkItemDTO, patch: Partial<CreateWorkItemPayloa
 
 // Inline quick-add draft row
 const savingDraft = ref(false)
+const draftToken = ref(1)
 const draftRowRef = ref<InstanceType<typeof WorkItemDraftRow> | null>(null)
+let nextDraftId = 1
 
-const draft = reactive<DraftModel>({
-  projectId: 0,
-  moduleName: '',
-  type: 'REQ',
-  description: '',
-  priority: 'P1',
-  ownerId: null,
-  sprintId: null,
-  status: 'NOT_STARTED',
-  remark: ''
-})
+function createEmptyDraft(overrides?: Partial<DraftModel>): DraftModel {
+  return {
+    _draftId: nextDraftId++,
+    projectId: overrides?.projectId ?? 0,
+    moduleName: overrides?.moduleName ?? '',
+    type: overrides?.type ?? 'REQ',
+    description: overrides?.description ?? '',
+    priority: overrides?.priority ?? 'P1',
+    ownerId: overrides?.ownerId ?? null,
+    sprintId: overrides?.sprintId ?? null,
+    status: overrides?.status ?? 'NOT_STARTED',
+    remark: overrides?.remark ?? ''
+  }
+}
+
+const draft = ref<DraftModel>(createEmptyDraft())
 
 async function openDraftRow(
   targetKey: string,
@@ -919,16 +958,20 @@ async function openDraftRow(
     ensureGroupsExpandedFor(preset.projectId, preset.moduleName)
   }
 
+  const fallbackProjectId = draft.value.projectId || workspace.projects[0]?.id || 0
   activeDraftTarget.value = targetKey
-  draft.projectId = preset?.projectId || draft.projectId || workspace.projects[0]?.id || 0
-  draft.moduleName = preset?.moduleName === '未分模块' ? '' : preset?.moduleName || ''
-  draft.type = 'REQ'
-  draft.description = ''
-  draft.priority = 'P1'
-  draft.ownerId = canManageAll.value ? null : (auth.user?.id ?? null)
-  draft.sprintId = props.defaultSprintId ?? null
-  draft.status = props.defaultSprintId ? 'NOT_STARTED' : 'UNSCHEDULED'
-  draft.remark = ''
+  draftToken.value += 1
+  draft.value = createEmptyDraft({
+    projectId: preset?.projectId || fallbackProjectId,
+    moduleName: preset?.moduleName === '未分模块' ? '' : preset?.moduleName || '',
+    type: 'REQ',
+    description: '',
+    priority: 'P1',
+    ownerId: canManageAll.value ? null : (auth.user?.id ?? null),
+    sprintId: props.defaultSprintId ?? null,
+    status: props.defaultSprintId ? 'NOT_STARTED' : 'UNSCHEDULED',
+    remark: ''
+  })
 
   if (targetKey === 'top' && gridScrollRef.value) {
     gridScrollRef.value.scrollTo({ top: 0, behavior: 'smooth' })
@@ -940,16 +983,25 @@ async function openDraftRow(
 }
 
 function closeDraftRow() {
+  draftToken.value += 1
   activeDraftTarget.value = null
+  // 分配全新草稿对象以彻底隔离上一条草稿可能仍在途的异步回调引用
+  draft.value = createEmptyDraft({ projectId: draft.value.projectId })
 }
 
 async function submitDraftRow(keepOpen: boolean) {
   if (savingDraft.value) return
-  if (!draft.projectId) {
+  const activeComp = Array.isArray(draftRowRef.value) ? draftRowRef.value[0] : draftRowRef.value
+  if (activeComp?.isUploading?.()) {
+    ElMessage.warning('附件仍在上传中，请稍候完成后再保存')
+    return
+  }
+  const currentDraft = draft.value
+  if (!currentDraft.projectId) {
     ElMessage.warning('请先选择项目')
     return
   }
-  if (!draft.description.trim()) {
+  if (!currentDraft.description.trim()) {
     ElMessage.warning('请输入需求详细描述')
     return
   }
@@ -957,15 +1009,15 @@ async function submitDraftRow(keepOpen: boolean) {
   savingDraft.value = true
   try {
     const created = await workItemApi.create({
-      projectId: draft.projectId,
-      moduleName: draft.moduleName.trim(),
-      type: draft.type,
-      description: draft.description.trim(),
-      priority: draft.priority,
-      ownerId: draft.ownerId,
-      sprintId: draft.sprintId,
-      status: draft.status,
-      remark: draft.remark.trim() || null
+      projectId: currentDraft.projectId,
+      moduleName: currentDraft.moduleName.trim(),
+      type: currentDraft.type,
+      description: currentDraft.description.trim(),
+      priority: currentDraft.priority,
+      ownerId: currentDraft.ownerId,
+      sprintId: currentDraft.sprintId,
+      status: currentDraft.status,
+      remark: currentDraft.remark.trim() || null
     })
 
     if (created.moduleName) {
@@ -976,8 +1028,16 @@ async function submitDraftRow(keepOpen: boolean) {
     emit('item-created', created)
 
     if (keepOpen) {
-      draft.description = ''
-      draft.remark = ''
+      draftToken.value += 1
+      draft.value = createEmptyDraft({
+        projectId: currentDraft.projectId,
+        moduleName: currentDraft.moduleName,
+        type: currentDraft.type,
+        priority: currentDraft.priority,
+        ownerId: currentDraft.ownerId,
+        sprintId: currentDraft.sprintId,
+        status: currentDraft.status
+      })
       ElMessage.success({ message: `已保存 ${created.code}，可继续录入下一条`, duration: 1800 })
       flashRow(created.id, false)
       await nextTick()
@@ -1283,8 +1343,10 @@ defineExpose({
             <!-- Inline Draft Row -->
             <WorkItemDraftRow
               v-else-if="row.kind === 'draft'"
+              :key="`draft-${draftToken}`"
               ref="draftRowRef"
               :draft="draft"
+              :draft-token="draftToken"
               :show-sprint-column="showSprintColumn"
               :saving="savingDraft"
               :col-span="colSpanCount"

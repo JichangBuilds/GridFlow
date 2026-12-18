@@ -12,7 +12,7 @@ import type {
 } from '@proj-manager/shared'
 import { decryptAssetSecret, encryptAssetSecret } from '../../lib/crypto.js'
 import { HttpError } from '../../lib/errors.js'
-import { prisma } from '../../lib/prisma.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { clientIp, clientUserAgent } from '../../lib/request-meta.js'
 import { uploadDemoAssetToPrimaryObs } from '../storage/routes.js'
 import {
@@ -88,6 +88,7 @@ function setNoIndexHeaders(reply: FastifyReply): void {
 }
 
 async function writeDemoAuditLog(
+  prisma: typeof defaultPrisma,
   action: string,
   req: FastifyRequest,
   detail: string
@@ -215,7 +216,14 @@ function toProductAdminDTO(row: DemoPortalProduct): DemoPortalProductDTO {
   }
 }
 
-export async function demoPortalRoutes(app: FastifyInstance): Promise<void> {
+export async function demoPortalRoutes(
+  app: FastifyInstance,
+  prisma = defaultPrisma,
+  deps?: {
+    getHealthSnapshot?: typeof getDemoHealthSnapshotWithFallback
+  }
+): Promise<void> {
+  const getHealthSnapshot = deps?.getHealthSnapshot ?? getDemoHealthSnapshotWithFallback
   // =========================================================================
   // 公开接口（免登录访问 /demo，严格防爬与防爆破）
   // =========================================================================
@@ -223,18 +231,31 @@ export async function demoPortalRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/public/demo/portal', async (request, reply): Promise<PublicDemoPortalResponse> => {
     setNoIndexHeaders(reply)
     const cookies = parseCookieHeader(request.headers.cookie)
-    const unlocked = Boolean(verifyDemoUnlockToken(cookies[DEMO_UNLOCK_COOKIE]))
+    const rawUnlockCookie = cookies[DEMO_UNLOCK_COOKIE]
 
-    const [rows, companyRow] = await Promise.all([
+    const [rows, companyRow, accessCodeRow] = await Promise.all([
       prisma.demoPortalProduct.findMany({
         where: { isEnabled: true },
         orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }]
       }),
-      prisma.systemSetting.findUnique({ where: { key: DEMO_SETTING_KEYS.COMPANY_PROFILE } })
+      prisma.systemSetting.findUnique({ where: { key: DEMO_SETTING_KEYS.COMPANY_PROFILE } }),
+      prisma.systemSetting.findUnique({ where: { key: DEMO_SETTING_KEYS.ACCESS_CODE_HASH } })
     ])
 
+    const currentAccessCodeHash = (accessCodeRow?.value || '').trim()
+    const unlocked = Boolean(verifyDemoUnlockToken(rawUnlockCookie, currentAccessCodeHash))
+    if (rawUnlockCookie && !unlocked) {
+      reply.header(
+        'Set-Cookie',
+        serializeDemoCookie(DEMO_UNLOCK_COOKIE, '', {
+          maxAge: 0,
+          secure: isHttpsRequest(request)
+        })
+      )
+    }
+
     const company = parseCompanyProfile(companyRow?.value)
-    const healthMap = await getDemoHealthSnapshotWithFallback(rows.map((r) => r.code))
+    const healthMap = await getHealthSnapshot(rows.map((r) => r.code))
 
     const products: PublicDemoProductDTO[] = rows.map((row) => {
       const base: PublicDemoProductDTO = {
@@ -299,11 +320,11 @@ export async function demoPortalRoutes(app: FastifyInstance): Promise<void> {
     }
 
     if (!verifyDemoAccessCode(parsed.data.code, storedHash)) {
-      await writeDemoAuditLog('UNLOCK_FAIL', request, '内部访问口令校验失败')
+      await writeDemoAuditLog(prisma, 'UNLOCK_FAIL', request, '内部访问口令校验失败')
       return reply.code(401).send({ message: '访问口令不正确，请联系研发确认' })
     }
 
-    const token = signDemoUnlockToken(DEMO_UNLOCK_TTL_SEC)
+    const token = signDemoUnlockToken(storedHash, DEMO_UNLOCK_TTL_SEC)
     reply.header(
       'Set-Cookie',
       serializeDemoCookie(DEMO_UNLOCK_COOKIE, token, {
@@ -311,7 +332,7 @@ export async function demoPortalRoutes(app: FastifyInstance): Promise<void> {
         secure: isHttpsRequest(request)
       })
     )
-    await writeDemoAuditLog('UNLOCK', request, '内部访问口令解锁成功')
+    await writeDemoAuditLog(prisma, 'UNLOCK', request, '内部访问口令解锁成功')
     return { ok: true, unlocked: true }
   })
 
