@@ -27,6 +27,7 @@ import {
   resolveDefaultWorkbenchMode,
   type WorkItemDTO,
   type WorkbenchOverviewDTO,
+  type WorkbenchSection,
   type WorkbenchViewMode
 } from '@proj-manager/shared'
 import { workbenchApi } from '@/api'
@@ -53,6 +54,11 @@ const feedbackStore = useFeedbackStore()
 const loading = ref(false)
 const refreshing = ref(false)
 const data = ref<WorkbenchOverviewDTO | null>(null)
+const sectionLabels: Record<WorkbenchSection, string> = {
+  workItems: '迭代与任务', feedback: '客户反馈', assets: '资源台账', devops: '云效', activities: '最近动态'
+}
+const failedSections = computed(() => data.value?.failedSections ?? [])
+const failedSectionNames = computed(() => failedSections.value.map(key => sectionLabels[key]).join('、'))
 
 const drawerVisible = ref(false)
 const activeItem = ref<WorkItemDTO | null>(null)
@@ -158,6 +164,7 @@ const headlineSummary = computed(() => {
       parts.push(`${d.assets.totalWarningCount} 项资产到期预警`)
     }
     if (parts.length === 0) {
+      if (failedSections.value.length) return '部分数据暂不可用，请刷新后查看完整概况。'
       return '当前迭代、客户反馈与资源台账整体运行平稳，暂无紧迫告警。'
     }
     return `${parts.join(' · ')}。`
@@ -510,7 +517,7 @@ const quickLinks = computed<QuickLinkItem[]>(() => {
     addIf(auth.can('devops:deploy:view'), {
       key: 'deployments',
       label: '服务部署',
-      sub: d?.devops?.bound ? '云效 Flow 已连' : '待绑定云效',
+      sub: !d?.devops ? '云效流水线' : d.devops.bound ? '云效 Flow 已连' : '待绑定云效',
       icon: Promotion,
       path: '/deployments',
       tone: d?.devops?.bound ? 'success' : 'warning'
@@ -639,6 +646,7 @@ const showDevRadar = computed(() => {
 })
 
 const hasActivityCard = computed(() =>
+  !failedSections.value.includes('activities') &&
   Boolean(data.value && (data.value.capabilities.canViewWorkItems || data.value.capabilities.canViewFeedback))
 )
 
@@ -654,24 +662,32 @@ const hasAdminProgressBand = computed(() =>
 )
 const hasAdminStreamBand = computed(() => Boolean(data.value?.feedback || hasActivityCard.value))
 
-const showMemberRadar = computed(() => Boolean(showDevRadar.value || isAssetOnlyUser.value))
+const showMemberRadar = computed(() => Boolean(showDevRadar.value || (isAssetOnlyUser.value && (data.value?.assets || data.value?.devops))))
 const hasMemberHeroBand = computed(() => Boolean(data.value?.workItems || showMemberRadar.value))
 const showMemberFeedback = computed(() =>
   Boolean(data.value?.feedback && (data.value.feedback.attentionItems.length > 0 || !data.value.workItems))
 )
 const hasMemberStreamBand = computed(() => Boolean(showMemberFeedback.value || hasActivityCard.value))
 
+let overviewSeq = 0
 async function loadOverview(silent = false) {
+  const seq = ++overviewSeq
   if (silent) {
     refreshing.value = true
   } else {
     loading.value = true
   }
   try {
-    data.value = await workbenchApi.overview()
+    const result = await workbenchApi.overview()
+    if (seq === overviewSeq) {
+      data.value = result
+      if (result.failedSections?.includes('workItems')) exportVisible.value = false
+    }
   } finally {
-    loading.value = false
-    refreshing.value = false
+    if (seq === overviewSeq) {
+      loading.value = false
+      refreshing.value = false
+    }
   }
 }
 
@@ -781,6 +797,7 @@ onMounted(async () => {
           v-if="auth.can('work_item:export')"
           size="small"
           :icon="Document"
+          :disabled="!data || failedSections.includes('workItems')"
           @click="exportVisible = true"
         >
           日报 / 周报
@@ -819,6 +836,12 @@ onMounted(async () => {
       </template>
 
       <template v-else-if="data">
+        <el-alert v-if="failedSections.length" type="warning" show-icon :closable="false">
+          <template #title>
+            {{ failedSectionNames }}暂时加载失败。
+            <el-button type="primary" link :loading="refreshing" @click="loadOverview(true)">重新加载</el-button>
+          </template>
+        </el-alert>
         <!-- KPI 行动指标带 -->
         <section
           v-if="kpiCards.length > 0"
@@ -1118,7 +1141,7 @@ onMounted(async () => {
 
         <!-- 极简账号无业务模块权限时的温和提示 -->
         <section
-          v-if="!data.workItems && !data.feedback && !data.assets && !data.devops"
+          v-if="!failedSections.length && !data.workItems && !data.feedback && !data.assets && !data.devops"
           class="pm-card wb-minimal-card"
         >
           <h3>当前账号暂未分配业务模块权限</h3>

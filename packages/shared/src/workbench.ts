@@ -204,7 +204,11 @@ export interface WorkbenchActivityDTO {
   }
 }
 
+export type WorkbenchSection = 'workItems' | 'feedback' | 'assets' | 'devops' | 'activities'
+
 export interface WorkbenchOverviewDTO {
+  /** 仅列出已授权但加载失败的模块，不包含内部错误。 */
+  failedSections?: WorkbenchSection[]
   generatedAt: string
   capabilities: WorkbenchCapabilitiesDTO
   sprint: WorkbenchSprintSummaryDTO | null

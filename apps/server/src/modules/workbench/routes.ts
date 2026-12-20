@@ -27,6 +27,7 @@ import {
   type WorkbenchFeedbackSectionDTO,
   type WorkbenchMemberLoadDTO,
   type WorkbenchOverviewDTO,
+  type WorkbenchSection,
   type WorkbenchProjectProgressDTO,
   type WorkbenchSprintSummaryDTO,
   type WorkbenchWorkItemsSectionDTO
@@ -266,7 +267,15 @@ function describeFeedbackLog(log: {
   }
 }
 
-export async function workbenchRoutes(app: FastifyInstance) {
+const defaultLoaders = {
+  workItems: loadWorkItemsSection,
+  feedback: loadFeedbackSection,
+  assets: loadAssetsSection,
+  devops: loadDevopsSection,
+  activities: loadActivities
+}
+
+export async function workbenchRoutes(app: FastifyInstance, loaders = defaultLoaders) {
   app.get('/api/workbench/overview', { preHandler: [app.authenticate] }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
 
@@ -297,25 +306,38 @@ export async function workbenchRoutes(app: FastifyInstance) {
       canViewServerLogs
     }
 
-    const [workItemsResult, feedbackResult, assetsResult, devopsResult, activities] = await Promise.all([
-      canViewWorkItems ? loadWorkItemsSection(user.id, canUseAdminView) : Promise.resolve({ sprint: null, workItems: null }),
-      canViewFeedback ? loadFeedbackSection() : Promise.resolve(null),
-      canViewAssets ? loadAssetsSection(user) : Promise.resolve(null),
-      canViewDevops
-        ? loadDevopsSection(user.id, { canViewRepos, canViewDeploy, canTriggerDeploy })
-        : Promise.resolve(null),
-      loadActivities(user.id, { canViewWorkItems, canViewFeedback })
+    const failedSections: WorkbenchSection[] = []
+    async function section<T>(name: WorkbenchSection, allowed: boolean, load: () => Promise<T>) {
+      if (!allowed) return null
+      try {
+        return await load()
+      } catch (error) {
+        failedSections.push(name)
+        request.log.error({ section: name, requestId: request.id, errorType: error instanceof Error ? error.name : 'Unknown' },
+          '工作台模块加载失败')
+        return null
+      }
+    }
+
+    const [work, feedback, assets, devops, activities] = await Promise.all([
+      section('workItems', canViewWorkItems, () => loaders.workItems(user.id, canUseAdminView)),
+      section('feedback', canViewFeedback, () => loaders.feedback()),
+      section('assets', canViewAssets, () => loaders.assets(user)),
+      section('devops', canViewDevops, () => loaders.devops(user.id, { canViewRepos, canViewDeploy, canTriggerDeploy })),
+      section('activities', canViewWorkItems || canViewFeedback,
+        () => loaders.activities(user.id, { canViewWorkItems, canViewFeedback }))
     ])
 
     const payload: WorkbenchOverviewDTO = {
       generatedAt: new Date().toISOString(),
       capabilities,
-      sprint: workItemsResult.sprint,
-      workItems: workItemsResult.workItems,
-      feedback: feedbackResult,
-      assets: assetsResult,
-      devops: devopsResult,
-      activities
+      failedSections: failedSections.sort(),
+      sprint: work?.sprint ?? null,
+      workItems: work?.workItems ?? null,
+      feedback,
+      assets,
+      devops,
+      activities: activities ?? []
     }
 
     return payload

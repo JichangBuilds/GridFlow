@@ -120,4 +120,54 @@ test('工作台管理员视角仅对管理员开放，研发视角对管理员�
   assert.equal(body.assets, null)
   assert.equal(body.devops, null)
   assert.deepEqual(body.activities, [])
+  assert.deepEqual(body.failedSections, [])
+})
+
+
+test('工作台隔离单模块与多模块失败，重试可恢复且未授权模块不执行', async t => {
+  const app = Fastify()
+  t.after(() => app.close())
+  const allowed = ['project:sprints:view', 'feedback:view', 'asset:server:view', 'devops:repo:view']
+  let permissions = allowed
+  app.decorate('authenticate', async req => { req.user = { id: 42, isSuperAdmin: false, permissions } })
+  const fixtures = {
+    workItems: { sprint: { id: 9 }, workItems: { backlogCount: 6 } },
+    feedback: { pendingCount: 3 }, assets: { totalWarningCount: 2 },
+    devops: { bound: true }, activities: [{ id: 'test' }]
+  }
+  const calls = []
+  let failures = []
+  const loaders = Object.fromEntries(Object.entries(fixtures).map(([name, data]) => [name, async () => {
+    calls.push(name)
+    if (failures.includes(name)) throw new Error('internal database details')
+    return data
+  }]))
+  await workbenchRoutes(app, loaders)
+  const load = async () => {
+    calls.length = 0
+    const res = await app.inject({ method: 'GET', url: '/api/workbench/overview' })
+    assert.equal(res.statusCode, 200)
+    assert.equal(res.headers['cache-control'], 'no-store')
+    assert.doesNotMatch(res.body, /internal database details/)
+    return res.json()
+  }
+  for (const key of Object.keys(fixtures)) {
+    failures = [key]
+    const body = await load()
+    assert.deepEqual(body.failedSections, [key])
+    assert.deepEqual(body.sprint, key === 'workItems' ? null : fixtures.workItems.sprint)
+    assert.deepEqual(body.workItems, key === 'workItems' ? null : fixtures.workItems.workItems)
+    for (const name of ['assets', 'feedback', 'devops', 'activities']) {
+      assert.deepEqual(body[name], name === key ? (key === 'activities' ? [] : null) : fixtures[name])
+    }
+  }
+  failures = Object.keys(fixtures)
+  assert.deepEqual((await load()).failedSections, [...failures].sort())
+  failures = []
+  const recovered = await load()
+  assert.deepEqual(recovered.failedSections, [])
+  assert.deepEqual(recovered.assets, fixtures.assets)
+  permissions = ['devops:repo:view']
+  assert.deepEqual((await load()).failedSections, [])
+  assert.deepEqual(calls, ['devops'])
 })
