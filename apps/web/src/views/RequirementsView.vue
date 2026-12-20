@@ -247,20 +247,7 @@ async function loadData() {
   loading.value = true
   try {
     const res = await workItemApi.listPaged({
-      year: filters.year || undefined,
-      month: filters.month || undefined,
-      keyword: filters.keyword,
-      projectIds: filters.projectIds,
-      moduleNames: filters.moduleNames,
-      types: filters.types,
-      priorities: filters.priorities,
-      ownerIds: filters.ownerIds,
-      sprintIds: filters.sprintIds,
-      statuses: filters.statuses,
-      dueState: filters.dueState || undefined,
-      onlyCarriedOver: filters.onlyCarriedOver,
-      sortBy: filters.sortBy,
-      sortDir: filters.sortDir,
+      ...filters,
       page: pagination.page,
       pageSize: pagination.pageSize
     })
@@ -926,7 +913,7 @@ function formatShortTime(iso: string) {
       v-model="exportVisible"
       :sprint-id="exportSprintScope"
       sprint-label="需求总台账"
-      :project-ids="filters.projectIds"
+      :filters="filters"
     />
   </div>
 </template>

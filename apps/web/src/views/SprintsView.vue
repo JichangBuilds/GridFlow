@@ -261,16 +261,7 @@ async function loadItems() {
     const [list, records] = await Promise.all([
       workItemApi.list({
         sprintId: selectedSprintId.value,
-        keyword: filters.keyword,
-        projectIds: filters.projectIds,
-        moduleNames: filters.moduleNames,
-        types: filters.types,
-        priorities: filters.priorities,
-        ownerIds: filters.ownerIds,
-        statuses: filters.statuses,
-        dueState: filters.dueState || undefined,
-        onlyMine: filters.onlyMine,
-        onlyCarriedOver: filters.onlyCarriedOver
+        ...filters
       }),
       sprintApi.carryOverRecords(selectedSprintId.value)
     ])
@@ -921,7 +912,7 @@ function clearFilters() {
       v-model="exportVisible"
       :sprint-id="selectedSprintId ?? undefined"
       :sprint-label="currentSprint?.name"
-      :project-ids="filters.projectIds"
+      :filters="filters"
     />
   </div>
 </template>

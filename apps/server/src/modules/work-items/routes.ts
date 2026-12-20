@@ -6,7 +6,6 @@ import {
   canDeleteWorkItem,
   canEditWorkItem,
   canManageAllWorkItems,
-  DONE_STATUSES,
   formatRichTextSummary,
   getLocalTodayDateOnly,
   getPriorityMeta,
@@ -15,9 +14,7 @@ import {
   isValidDateOnly,
   isWorkItemInClosedSprint,
   WORK_ITEM_READ_PERMISSIONS,
-  type WorkItemPriority,
-  type WorkItemStatus,
-  type WorkItemType
+  type WorkItemStatus
 } from '@proj-manager/shared'
 import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { HttpError } from '../../lib/errors.js'
@@ -32,6 +29,7 @@ import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/for
 import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 import { lockSprints } from '../sprints/locks.js'
 import type { Prisma } from '@prisma/client'
+import { buildWorkItemWhere, workItemFilterSchema } from './query.js'
 
 const dueDateSchema = z
   .string()
@@ -112,22 +110,6 @@ const reorderSchema = z.object({
   )
 })
 
-function parseCsvInts(raw?: string): number[] {
-  if (!raw) return []
-  return raw
-    .split(',')
-    .map((s) => Number(s.trim()))
-    .filter((n) => Number.isInteger(n) && n > 0)
-}
-
-function parseCsvStrings(raw?: string): string[] {
-  if (!raw) return []
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
-}
-
 async function lockAndCheckSprints(
   tx: Prisma.TransactionClient,
   options: {
@@ -179,22 +161,6 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
 
   app.get('/api/work-items', canReadWorkItems, async (request) => {
     const q = request.query as {
-      sprintId?: string
-      sprintIds?: string
-      projectIds?: string
-      moduleNames?: string
-      types?: string
-      priorities?: string
-      ownerIds?: string
-      statuses?: string
-      moduleName?: string
-      keyword?: string
-      onlyCarriedOver?: string
-      onlyMine?: string
-      dueState?: string
-      backlogTab?: string
-      year?: string
-      month?: string
       page?: string
       pageSize?: string
       sortBy?: string
@@ -202,183 +168,7 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
       includeSummary?: string
     }
 
-    const andConditions: Prisma.WorkItemWhereInput[] = []
-
-    if (q.sprintId === 'unscheduled') {
-      andConditions.push({ sprintId: null })
-    } else if (q.sprintId === 'scheduled') {
-      andConditions.push({ sprintId: { not: null } })
-    } else if (q.sprintId && Number.isInteger(Number(q.sprintId))) {
-      andConditions.push({ sprintId: Number(q.sprintId) })
-    }
-
-    if (q.sprintIds) {
-      const tokens = parseCsvStrings(q.sprintIds)
-      const includeUnscheduled = tokens.includes('unscheduled')
-      const numericSprintIds = tokens
-        .filter((t) => t !== 'unscheduled')
-        .map(Number)
-        .filter((n) => Number.isInteger(n) && n > 0)
-
-      if (includeUnscheduled && numericSprintIds.length) {
-        andConditions.push({ OR: [{ sprintId: null }, { sprintId: { in: numericSprintIds } }] })
-      } else if (includeUnscheduled) {
-        andConditions.push({ sprintId: null })
-      } else if (numericSprintIds.length) {
-        andConditions.push({ sprintId: { in: numericSprintIds } })
-      }
-    }
-
-    if (q.backlogTab === 'unscheduled') {
-      andConditions.push({ sprintId: null })
-    } else if (q.backlogTab === 'active') {
-      andConditions.push({ sprintId: { not: null }, status: { notIn: ['COMPLETED', 'RELEASED'] } })
-    } else if (q.backlogTab === 'done') {
-      andConditions.push({ status: { in: ['COMPLETED', 'RELEASED'] } })
-    }
-
-    const projectIds = parseCsvInts(q.projectIds)
-    if (projectIds.length) andConditions.push({ projectId: { in: projectIds } })
-
-    if (q.moduleNames) {
-      const rawMods = parseCsvStrings(q.moduleNames)
-      const includeEmpty = rawMods.includes('__empty__')
-      const namedMods = rawMods.filter((m) => m !== '__empty__')
-      if (includeEmpty && namedMods.length) {
-        andConditions.push({ OR: [{ moduleName: '' }, { moduleName: { in: namedMods } }] })
-      } else if (includeEmpty) {
-        andConditions.push({ moduleName: '' })
-      } else if (namedMods.length) {
-        andConditions.push({ moduleName: { in: namedMods } })
-      }
-    } else if (q.moduleName?.trim()) {
-      andConditions.push({ moduleName: { contains: q.moduleName.trim() } })
-    }
-
-    const types = parseCsvStrings(q.types) as WorkItemType[]
-    if (types.length) andConditions.push({ type: { in: types } })
-
-    const priorities = parseCsvStrings(q.priorities) as WorkItemPriority[]
-    if (priorities.length) andConditions.push({ priority: { in: priorities } })
-
-    if (q.onlyMine === 'true') {
-      andConditions.push({ ownerId: request.user.id })
-    } else if (q.ownerIds) {
-      const tokens = parseCsvStrings(q.ownerIds)
-      const includeUnassigned = tokens.includes('unassigned')
-      const numericOwnerIds = tokens
-        .filter((t) => t !== 'unassigned')
-        .map(Number)
-        .filter((n) => Number.isInteger(n) && n > 0)
-
-      if (includeUnassigned && numericOwnerIds.length) {
-        andConditions.push({ OR: [{ ownerId: null }, { ownerId: { in: numericOwnerIds } }] })
-      } else if (includeUnassigned) {
-        andConditions.push({ ownerId: null })
-      } else if (numericOwnerIds.length) {
-        andConditions.push({ ownerId: { in: numericOwnerIds } })
-      }
-    }
-
-    const statuses = parseCsvStrings(q.statuses) as WorkItemStatus[]
-    if (statuses.length) {
-      andConditions.push({ status: { in: statuses } })
-    }
-
-    if (q.onlyCarriedOver === 'true') {
-      andConditions.push({ carryOverCount: { gt: 0 } })
-    }
-
-    if (q.dueState) {
-      const todayStr = getLocalTodayDateOnly()
-      const todayDate = toDbDateOnly(todayStr)!
-      const weekEndDate = toDbDateOnly(dayjs(todayStr).add(7, 'day').format('YYYY-MM-DD'))!
-      if (q.dueState === 'overdue') {
-        andConditions.push({
-          dueDate: { not: null, lt: todayDate },
-          status: { notIn: DONE_STATUSES }
-        })
-      } else if (q.dueState === 'today') {
-        andConditions.push({
-          dueDate: todayDate,
-          status: { notIn: DONE_STATUSES }
-        })
-      } else if (q.dueState === 'week') {
-        andConditions.push({
-          dueDate: { gte: todayDate, lte: weekEndDate },
-          status: { notIn: DONE_STATUSES }
-        })
-      } else if (q.dueState === 'has_due') {
-        andConditions.push({ dueDate: { not: null } })
-      } else if (q.dueState === 'no_due') {
-        andConditions.push({ dueDate: null })
-      }
-    }
-
-    if (q.keyword?.trim()) {
-      const kw = q.keyword.trim()
-      andConditions.push({
-        OR: [
-          { code: { contains: kw } },
-          { description: { contains: kw } },
-          { moduleName: { contains: kw } },
-          { remark: { contains: kw } }
-        ]
-      })
-    }
-
-    if (q.month && /^\d{4}-\d{2}$/.test(q.month)) {
-      const mStart = dayjs(`${q.month}-01`).startOf('month').toDate()
-      const mEnd = dayjs(`${q.month}-01`).endOf('month').toDate()
-      const ymCompact = q.month.replace('-', '')
-      andConditions.push({
-        OR: [
-          { sprint: { startDate: { gte: mStart, lte: mEnd } } },
-          {
-            AND: [
-              { sprintId: null },
-              {
-                OR: [
-                  { code: { contains: `-${ymCompact}` } },
-                  {
-                    AND: [
-                      { NOT: { code: { contains: '-20' } } },
-                      { createdAt: { gte: mStart, lte: mEnd } }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      })
-    } else if (q.year && /^\d{4}$/.test(q.year)) {
-      const yStart = dayjs(`${q.year}-01-01`).startOf('year').toDate()
-      const yEnd = dayjs(`${q.year}-12-31`).endOf('year').toDate()
-      andConditions.push({
-        OR: [
-          { sprint: { startDate: { gte: yStart, lte: yEnd } } },
-          {
-            AND: [
-              { sprintId: null },
-              {
-                OR: [
-                  { code: { contains: `-${q.year}` } },
-                  {
-                    AND: [
-                      { NOT: { code: { contains: '-20' } } },
-                      { createdAt: { gte: yStart, lte: yEnd } }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      })
-    }
-
-    const where: Prisma.WorkItemWhereInput = andConditions.length ? { AND: andConditions } : {}
+    const where = buildWorkItemWhere(workItemFilterSchema.parse(q), request.user.id)
 
     const dir: Prisma.SortOrder = q.sortDir === 'asc' ? 'asc' : 'desc'
     let orderBy: Prisma.WorkItemOrderByWithRelationInput[] = [

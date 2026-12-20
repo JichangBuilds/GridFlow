@@ -2,7 +2,7 @@
 import { reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CopyDocument, Download } from '@element-plus/icons-vue'
-import { excelApi } from '@/api'
+import { excelApi, type WorkItemQueryParams } from '@/api'
 import { copyText } from '@/utils/clipboard'
 import AppDrawer from '@/components/common/AppDrawer.vue'
 
@@ -10,7 +10,7 @@ const props = defineProps<{
   modelValue: boolean
   sprintId?: number | 'unscheduled' | 'all'
   sprintLabel?: string
-  projectIds?: number[]
+  filters?: WorkItemQueryParams
 }>()
 
 const emit = defineEmits<{
@@ -29,20 +29,29 @@ const form = reactive({
   title: ''
 })
 
+function exportFilters(): WorkItemQueryParams {
+  const { page, pageSize, sortBy, sortDir, ...filters } = props.filters ?? {}
+  return { ...filters, sprintId: props.sprintId === 'all' ? undefined : props.sprintId }
+}
+
+let generation = 0
 async function generateMarkdown() {
+  const current = ++generation
+  markdown.value = ''
+  itemCount.value = 0
   generating.value = true
   try {
     const res = await excelApi.generateReport({
-      sprintId: props.sprintId,
-      projectIds: props.projectIds,
+      ...exportFilters(),
       groupBy: form.groupBy,
       range: form.range,
       title: form.title.trim() || undefined
     })
+    if (current !== generation) return
     markdown.value = res.markdown
     itemCount.value = res.count
   } finally {
-    generating.value = false
+    if (current === generation) generating.value = false
   }
 }
 
@@ -69,10 +78,7 @@ async function copyMarkdown() {
 async function handleDownloadExcel() {
   downloading.value = true
   try {
-    await excelApi.downloadExcel({
-      sprintId: props.sprintId === 'all' ? undefined : props.sprintId,
-      projectIds: props.projectIds
-    })
+    await excelApi.downloadExcel(exportFilters())
     ElMessage.success('Excel 导出已开始下载')
   } finally {
     downloading.value = false
@@ -106,7 +112,7 @@ async function handleDownloadExcel() {
                 <el-radio-button value="today">今日更新</el-radio-button>
               </el-radio-group>
             </div>
-            <el-button size="small" type="primary" :icon="CopyDocument" class="ml-auto" @click="copyMarkdown">
+            <el-button size="small" type="primary" :icon="CopyDocument" class="ml-auto" :disabled="generating || !markdown" @click="copyMarkdown">
               一键复制 Markdown
             </el-button>
           </div>

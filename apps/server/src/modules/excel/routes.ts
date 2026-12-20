@@ -7,11 +7,9 @@ import { commitImportSchema, commitScheduleImport } from './commit.js'
 import { WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { parseExcelBuffer } from './importer.js'
 import { buildExcelExportBuffer, buildMarkdownReport } from './exporter.js'
-import type { Prisma } from '@prisma/client'
+import { buildWorkItemWhere, workItemFilterSchema } from '../work-items/query.js'
 
-const exportReportSchema = z.object({
-  sprintId: z.union([z.number().int(), z.literal('unscheduled'), z.literal('all')]).optional(),
-  projectIds: z.array(z.number().int()).optional(),
+const exportReportSchema = workItemFilterSchema.extend({
   groupBy: z.enum(['project', 'owner']).default('project'),
   range: z.enum(['today', 'week', 'all']).default('all'),
   title: z.string().trim().optional()
@@ -50,40 +48,16 @@ export async function excelRoutes(app: FastifyInstance, prisma = defaultPrisma) 
   )
 
   app.get('/api/excel/export', { preHandler: [app.requirePermission('work_item:export')] }, async (request, reply) => {
-    const q = request.query as {
-      sprintId?: string
-      projectIds?: string
-      statuses?: string
-      ownerIds?: string
-    }
-
-    const where: Prisma.WorkItemWhereInput = {}
+    const q = workItemFilterSchema.parse(request.query)
+    const where = buildWorkItemWhere(q, request.user.id)
     let sheetTitle = '需求排期导出'
 
     if (q.sprintId === 'unscheduled') {
-      where.sprintId = null
       sheetTitle = '产品待办池'
     } else if (q.sprintId && Number.isInteger(Number(q.sprintId))) {
       const sid = Number(q.sprintId)
-      where.sprintId = sid
       const sprint = await prisma.sprint.findUnique({ where: { id: sid } })
       if (sprint) sheetTitle = sprint.name
-    }
-
-    if (q.projectIds) {
-      const ids = q.projectIds
-        .split(',')
-        .map(Number)
-        .filter((n) => Number.isInteger(n) && n > 0)
-      if (ids.length) where.projectId = { in: ids }
-    }
-
-    if (q.ownerIds) {
-      const ids = q.ownerIds
-        .split(',')
-        .map(Number)
-        .filter((n) => Number.isInteger(n) && n > 0)
-      if (ids.length) where.ownerId = { in: ids }
     }
 
     const items = await prisma.workItem.findMany({
@@ -114,21 +88,15 @@ export async function excelRoutes(app: FastifyInstance, prisma = defaultPrisma) 
         return reply.code(400).send({ message: '导出参数有误' })
       }
 
-      const { sprintId, projectIds, groupBy, range, title } = parsed.data
-      const where: Prisma.WorkItemWhereInput = {}
+      const { sprintId, groupBy, range, title } = parsed.data
+      const where = buildWorkItemWhere(parsed.data, request.user.id)
       let defaultTitle = `${dayjs().format('MMDD')} 研发进度汇报`
 
       if (sprintId === 'unscheduled') {
-        where.sprintId = null
         defaultTitle = '产品待办池进度摘要'
-      } else if (typeof sprintId === 'number') {
-        where.sprintId = sprintId
-        const sprint = await prisma.sprint.findUnique({ where: { id: sprintId } })
+      } else if (sprintId && Number.isInteger(Number(sprintId))) {
+        const sprint = await prisma.sprint.findUnique({ where: { id: Number(sprintId) } })
         if (sprint) defaultTitle = `${sprint.name} 迭代进度汇报`
-      }
-
-      if (projectIds?.length) {
-        where.projectId = { in: projectIds }
       }
 
       if (range === 'today') {

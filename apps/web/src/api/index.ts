@@ -614,11 +614,8 @@ export const excelApi = {
     }>('/excel/import/commit', payload)
     return data.summary
   },
-  async downloadExcel(params: { sprintId?: number | 'unscheduled'; projectIds?: number[] }) {
-    const query: Record<string, string | number> = {}
-    if (params.sprintId !== undefined) query.sprintId = params.sprintId
-    if (params.projectIds?.length) query.projectIds = params.projectIds.join(',')
-
+  async downloadExcel(params: WorkItemQueryParams) {
+    const query = serializeWorkItemParams(params)
     const response = await apiClient.get('/excel/export', {
       params: query,
       responseType: 'blob'
@@ -634,9 +631,7 @@ export const excelApi = {
     a.click()
     URL.revokeObjectURL(url)
   },
-  async generateReport(payload: {
-    sprintId?: number | 'unscheduled' | 'all'
-    projectIds?: number[]
+  async generateReport(payload: WorkItemQueryParams & {
     groupBy: 'project' | 'owner'
     range: 'today' | 'week' | 'all'
     title?: string

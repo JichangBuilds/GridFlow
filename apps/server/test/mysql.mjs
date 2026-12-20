@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { PrismaClient } from '@prisma/client'
 import Fastify from 'fastify'
+import ExcelJS from 'exceljs'
 import { registerErrorHandler } from '../src/lib/errors.ts'
 import { sprintRoutes } from '../src/modules/sprints/routes.ts'
 import { personalCards, personalOpenStats } from '../src/modules/workbench/personal.ts'
@@ -68,7 +69,7 @@ function scenario(name, run) {
         const feedback = (boardId, seqNo, data = {}) => tx.customerFeedbackItem.create({ data: {
           boardId, seqNo, reportedAt: new Date(), content: key, ...data
         } })
-        await run({ tx, request, key, user, projectId, sprint, item, board, feedback })
+        await run({ tx, app, request, key, user, projectId, sprint, item, board, feedback })
       } finally {
         await app.close()
       }
@@ -411,4 +412,34 @@ scenario('个人卡片先按风险选取再限制数量，久未更新的任务�
     assert.deepEqual(cards.slice(0, 4).map(x => x.id), [active.id, urgent.id, p0.id, carried.id])
   }
   assert.equal((await personalCards(tx, user.id, null, '2026-12-20', 'owned'))[0].id, urgent.id)
+})
+
+scenario('台账、Excel、Markdown 同步组合筛选和多迭代范围，导出忽略分页', async ({ app, request, user, projectId, sprint, item }) => {
+  const a = await sprint('A'), b = await sprint('B'), other = await sprint('C')
+  const common = { ownerId: user.id, sprintId: a.id, status: 'IN_PROGRESS', priority: 'P0',
+    type: 'BUG', moduleName: '导出', description: '核对口径', dueDate: new Date('2020-01-01'), carryOverCount: 1 }
+  const first = await item('first', common)
+  const second = await item('second', { ...common, sprintId: b.id, ownerId: null })
+  for (const [i, change] of [{ status: 'NOT_STARTED' }, { dueDate: null }, { carryOverCount: 0 },
+    { sprintId: other.id }, { priority: 'P2' }, { type: 'REQ' }, { moduleName: '' }, { description: '无关' }].entries()) {
+    await item('skip' + i, { ...common, ...change })
+  }
+  const params = { projectIds: [projectId], sprintIds: [a.id, b.id], ownerIds: [user.id, 'unassigned'],
+    statuses: ['IN_PROGRESS'], types: ['BUG'], priorities: ['P0'], moduleNames: ['导出'], keyword: '核对',
+    onlyCarriedOver: true, dueState: 'overdue', month: '2026-12' }
+  const query = new URLSearchParams(params).toString()
+  const list = await request('GET', 'work-items?' + query)
+  assert.deepEqual(list.items.map(x => x.id).sort(), [first.id, second.id].sort())
+  const res = await app.inject({ method: 'GET', url: '/api/excel/export?' + query + '&page=2&pageSize=10' })
+  assert.equal(res.statusCode, 200)
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(res.rawPayload)
+  const sheet = wb.worksheets[0]
+  assert.equal(sheet.rowCount, 3)
+  assert.deepEqual(['C2', 'C3'].map(c => sheet.getCell(c).value).sort(), [first.code, second.code].sort())
+  assert.equal((await request('POST', 'excel/export-report', params)).count, 2)
+  assert.equal((await request('POST', 'excel/export-report', { ...params, onlyMine: true })).count, 1)
+  assert.equal((await request('POST', 'excel/export-report', { ...params, ownerIds: ['unassigned'] })).count, 1)
+  assert.equal((await request('POST', 'excel/export-report', { ...params, month: '2026-11' })).count, 0)
+  assert.equal((await request('POST', 'excel/export-report', { projectIds: [projectId], sprintId: a.id })).count, 8)
 })

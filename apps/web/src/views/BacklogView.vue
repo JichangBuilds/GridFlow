@@ -155,13 +155,7 @@ async function loadItems() {
   try {
     const result = await workItemApi.list({
       sprintId: 'unscheduled',
-      keyword: filters.keyword,
-      projectIds: filters.projectIds,
-      moduleNames: filters.moduleNames,
-      types: filters.types,
-      priorities: filters.priorities,
-      ownerIds: filters.ownerIds,
-      statuses: filters.statuses
+      ...filters
     })
     if (seq === loadSeq) {
       items.value = result
@@ -491,7 +485,7 @@ function clearFilters() {
       v-model="exportVisible"
       sprint-id="unscheduled"
       sprint-label="产品待办（未排期）"
-      :project-ids="filters.projectIds"
+      :filters="filters"
     />
   </div>
 </template>
