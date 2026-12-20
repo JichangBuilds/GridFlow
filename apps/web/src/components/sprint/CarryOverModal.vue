@@ -2,10 +2,11 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { getStatusMeta, type SprintDTO, type WorkItemDTO } from '@proj-manager/shared'
+import { getStatusMeta, type CarryOverDueDateStrategy, type SprintDTO, type WorkItemDTO } from '@proj-manager/shared'
 import { sprintApi } from '@/api'
 import { useDragSelect } from '@/composables/useDragSelect'
 import AppDrawer from '@/components/common/AppDrawer.vue'
+import DueDateBadge from '@/components/common/DueDateBadge.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -49,6 +50,7 @@ const targetMode = ref<'existing' | 'new'>('new')
 const targetSprintId = ref<number | undefined>(undefined)
 const activateTarget = ref(true)
 const closeSource = ref(true)
+const dueDateStrategy = ref<CarryOverDueDateStrategy>('keep')
 
 const newSprintForm = reactive({
   name: '',
@@ -65,6 +67,7 @@ async function loadPreview(sid: number) {
   selectedIds.value = []
   unfinishedItems.value = []
   closeSource.value = true
+  dueDateStrategy.value = 'keep'
   loading.value = true
   try {
     const data = await sprintApi.carryOverPreview(sid)
@@ -124,7 +127,8 @@ async function handleExecute() {
             }
           : undefined,
       activateTarget: activateTarget.value,
-      closeSource: closeSource.value
+      closeSource: closeSource.value,
+      dueDateStrategy: dueDateStrategy.value
     })
     ElMessage.success(
       res.movedCount > 0
@@ -229,6 +233,11 @@ async function handleExecute() {
             <el-table-column label="负责人" width="85">
               <template #default="{ row }">{{ row.owner?.realName || '未分配' }}</template>
             </el-table-column>
+            <el-table-column label="截止日期" width="110">
+              <template #default="{ row }">
+                <DueDateBadge :item="row" show-empty-placeholder />
+              </template>
+            </el-table-column>
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
                 <span
@@ -292,6 +301,15 @@ async function handleExecute() {
                 class="w-full"
               />
             </div>
+          </div>
+
+          <div class="pt-2.5 border-t border-slate-200">
+            <div class="text-xs font-semibold text-slate-700 mb-1.5">原截止日期处理策略</div>
+            <el-radio-group v-model="dueDateStrategy" size="small">
+              <el-radio value="keep">保留原截止日（推荐，便于复盘真实延期）</el-radio>
+              <el-radio value="sync_target_end">顺延至新迭代结束日</el-radio>
+              <el-radio value="clear">清空独立截止日（随新迭代）</el-radio>
+            </el-radio-group>
           </div>
         </div>
       </div>

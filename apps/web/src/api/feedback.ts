@@ -108,6 +108,7 @@ export interface ConvertTaskPayload {
   priority: WorkItemPriority
   ownerId?: number | null
   sprintId?: number | null
+  dueDate?: string | null
   remark?: string | null
 }
 
@@ -300,6 +301,7 @@ export const feedbackApi = {
     fallbackProjectId?: number | null
     sprintId?: number | null
     ownerId?: number | null
+    dueDate?: string | null
     plannedReleaseHint?: string | null
     skipAlreadyLinked?: boolean
   }) {

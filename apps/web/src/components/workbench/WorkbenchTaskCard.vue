@@ -19,6 +19,7 @@ import {
 import { workItemApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
+import DueDateBadge from '@/components/common/DueDateBadge.vue'
 
 type TaskTabKey = 'risk' | 'pending_release' | 'unassigned' | 'mine' | 'created'
 type QuickStatusFilter = 'all' | 'active' | 'not_started' | 'pending_release'
@@ -65,7 +66,7 @@ const tabs = computed<TabOption[]>(() => {
     return [
       {
         key: 'risk',
-        label: '延期 / P0 关注',
+        label: '逾期 / 结转 / P0',
         count: w.teamStats.riskOpenCount,
         tone: w.teamStats.riskOpenCount > 0 ? 'danger' : undefined
       },
@@ -109,7 +110,7 @@ const tabs = computed<TabOption[]>(() => {
     },
     {
       key: 'risk',
-      label: '迭代 P0 / 延期',
+      label: '逾期 / P0 / 结转',
       count: w.teamStats.riskOpenCount,
       tone: w.teamStats.riskOpenCount > 0 ? 'danger' : undefined
     }
@@ -278,7 +279,8 @@ function goToViewAll() {
   else if (activeTab.value === 'pending_release') query.status = 'PENDING_RELEASE'
   else if (activeTab.value === 'unassigned') query.ownerId = 'unassigned'
   else if (activeTab.value === 'risk') {
-    if (props.workItems.teamStats.carriedOverOpenCount > 0) query.carriedOver = '1'
+    if ((props.workItems.teamStats.overdueOpenCount ?? 0) > 0) query.dueState = 'overdue'
+    else if (props.workItems.teamStats.carriedOverOpenCount > 0) query.carriedOver = '1'
     else query.priority = 'P0'
   }
   void router.push({ path: '/sprints', query })
@@ -415,6 +417,11 @@ function goToViewAll() {
                 {{ item.priority }}
               </span>
               <CarryOverBadge v-if="item.carryOverCount > 0" :count="item.carryOverCount" />
+              <DueDateBadge
+                v-if="item.dueDate && !['COMPLETED', 'RELEASED'].includes(item.status)"
+                :item="item"
+                compact
+              />
               <span v-if="!item.sprintId" class="wb-sprint-chip is-backlog">待办池</span>
               <span
                 v-else-if="activeSprintId && item.sprintId !== activeSprintId && item.sprint?.name"

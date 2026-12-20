@@ -8,10 +8,12 @@ import {
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
+  WORK_ITEM_DUE_FILTER_LIST,
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
   type WorkItemDTO,
+  type WorkItemDueFilter,
   type WorkItemPriority,
   type WorkItemStatus,
   type WorkItemType
@@ -23,6 +25,7 @@ import WorkItemDrawer from '@/components/grid/WorkItemDrawer.vue'
 import ExcelImportModal from '@/components/excel/ExcelImportModal.vue'
 import ReportExportModal from '@/components/excel/ReportExportModal.vue'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
+import DueDateBadge from '@/components/common/DueDateBadge.vue'
 import RichCellContent from '@/components/common/RichCellContent.vue'
 
 const route = useRoute()
@@ -73,8 +76,9 @@ const filters = reactive({
   ownerIds: [] as Array<number | 'unassigned'>,
   sprintIds: [] as Array<number | 'unscheduled'>,
   statuses: [] as WorkItemStatus[],
+  dueState: '' as WorkItemDueFilter | '',
   onlyCarriedOver: false,
-  sortBy: 'sprint' as 'default' | 'code' | 'priority' | 'status' | 'project' | 'sprint' | 'updatedAt',
+  sortBy: 'sprint' as 'default' | 'code' | 'priority' | 'status' | 'project' | 'sprint' | 'dueDate' | 'updatedAt',
   sortDir: 'desc' as 'asc' | 'desc'
 })
 
@@ -118,6 +122,7 @@ const hasActiveFilters = computed(
     filters.ownerIds.length > 0 ||
     filters.sprintIds.length > 0 ||
     filters.statuses.length > 0 ||
+    Boolean(filters.dueState) ||
     filters.onlyCarriedOver
 )
 
@@ -129,6 +134,7 @@ const advancedFilterCount = computed(
     filters.priorities.length +
     filters.ownerIds.length +
     filters.sprintIds.length +
+    (filters.dueState ? 1 : 0) +
     (filters.onlyCarriedOver ? 1 : 0)
 )
 
@@ -210,8 +216,12 @@ const filterChips = computed<FilterChip[]>(() => {
       clear: () => (filters.statuses = filters.statuses.filter((v) => v !== value))
     })
   }
+  if (filters.dueState) {
+    const label = WORK_ITEM_DUE_FILTER_LIST.find((d) => d.value === filters.dueState)?.label ?? filters.dueState
+    chips.push({ key: 'dueState', label: '截止：' + label, clear: () => (filters.dueState = '') })
+  }
   if (filters.onlyCarriedOver) {
-    chips.push({ key: 'carried', label: '仅看延期结转', clear: () => (filters.onlyCarriedOver = false) })
+    chips.push({ key: 'carried', label: '仅看结转项', clear: () => (filters.onlyCarriedOver = false) })
   }
   return chips
 })
@@ -224,6 +234,7 @@ function clearAdvancedFilters() {
   filters.priorities = []
   filters.ownerIds = []
   filters.sprintIds = []
+  filters.dueState = ''
   filters.onlyCarriedOver = false
 }
 
@@ -246,6 +257,7 @@ async function loadData() {
       ownerIds: filters.ownerIds,
       sprintIds: filters.sprintIds,
       statuses: filters.statuses,
+      dueState: filters.dueState || undefined,
       onlyCarriedOver: filters.onlyCarriedOver,
       sortBy: filters.sortBy,
       sortDir: filters.sortDir,
@@ -285,6 +297,7 @@ watch(
     filters.ownerIds.join(','),
     filters.sprintIds.join(','),
     filters.statuses.join(','),
+    filters.dueState,
     filters.onlyCarriedOver,
     filters.sortBy,
     filters.sortDir
@@ -344,6 +357,7 @@ function clearFilters() {
   filters.ownerIds = []
   filters.sprintIds = []
   filters.statuses = []
+  filters.dueState = ''
   filters.onlyCarriedOver = false
 }
 
@@ -664,16 +678,22 @@ function formatShortTime(iso: string) {
                   <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
                 </el-select>
               </label>
-              <label class="filter-field filter-field-wide">
+              <label class="filter-field">
                 <span>所属迭代</span>
                 <el-select v-model="filters.sprintIds" size="small" multiple filterable collapse-tags clearable placeholder="全部迭代">
                   <el-option label="未排期" value="unscheduled" />
                   <el-option v-for="sp in workspace.sprints" :key="sp.id" :label="sp.name" :value="sp.id" />
                 </el-select>
               </label>
+              <label class="filter-field">
+                <span>截止状态</span>
+                <el-select v-model="filters.dueState" size="small" clearable placeholder="全部">
+                  <el-option v-for="d in WORK_ITEM_DUE_FILTER_LIST" :key="d.value" :label="d.label" :value="d.value" />
+                </el-select>
+              </label>
             </div>
             <div class="filter-panel-foot">
-              <el-checkbox v-model="filters.onlyCarriedOver" size="small">仅看延期结转</el-checkbox>
+              <el-checkbox v-model="filters.onlyCarriedOver" size="small">仅看结转项</el-checkbox>
               <el-button type="primary" size="small" @click="moreFiltersOpen = false">完成</el-button>
             </div>
           </div>
@@ -721,7 +741,7 @@ function formatShortTime(iso: string) {
         </div>
 
         <div v-else class="ledger-scroll" :class="{ 'is-dimmed': loading }">
-          <table class="pm-grid-table pm-table-sticky-left" style="min-width: 1396px">
+          <table class="pm-grid-table pm-table-sticky-left" style="min-width: 1508px">
             <colgroup>
               <col style="width: 146px" />
               <col style="width: 112px" />
@@ -731,6 +751,7 @@ function formatShortTime(iso: string) {
               <col style="width: 300px" />
               <col style="width: 66px" />
               <col style="width: 90px" />
+              <col style="width: 112px" />
               <col style="width: 100px" />
               <col style="width: 140px" />
               <col style="width: 96px" />
@@ -754,6 +775,9 @@ function formatShortTime(iso: string) {
                   优先级 <span class="sort-icon">{{ sortIndicator('priority') }}</span>
                 </th>
                 <th>负责人</th>
+                <th class="sortable-th" @click="toggleSort('dueDate')">
+                  截止日期 <span class="sort-icon">{{ sortIndicator('dueDate') }}</span>
+                </th>
                 <th class="sortable-th" @click="toggleSort('status')">
                   完成状态 <span class="sort-icon">{{ sortIndicator('status') }}</span>
                 </th>
@@ -766,7 +790,7 @@ function formatShortTime(iso: string) {
 
             <tbody>
               <tr v-if="items.length === 0">
-                <td colspan="11" class="empty-td">
+                <td colspan="12" class="empty-td">
                   <div class="text-sm font-medium text-slate-600">当前筛选条件下没有匹配的需求记录</div>
                   <el-button v-if="hasActiveFilters" size="small" link type="primary" class="mt-1" @click="clearFilters">
                     重置筛选条件
@@ -839,6 +863,10 @@ function formatShortTime(iso: string) {
 
                 <td class="pm-grid-cell">
                   <span class="text-xs text-slate-700">{{ item.owner?.realName || '未分配' }}</span>
+                </td>
+
+                <td class="pm-grid-cell">
+                  <DueDateBadge :item="item" show-empty-placeholder />
                 </td>
 
                 <td class="pm-grid-cell">

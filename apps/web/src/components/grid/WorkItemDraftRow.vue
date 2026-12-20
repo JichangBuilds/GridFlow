@@ -35,6 +35,7 @@ export interface DraftModel {
   priority: WorkItemPriority
   ownerId: number | null
   sprintId: number | null
+  dueDate: string | null
   status: WorkItemStatus
   remark: string
 }
@@ -513,6 +514,18 @@ defineExpose({
       </select>
     </td>
 
+    <!-- Due Date (optional) -->
+    <td class="pm-grid-cell">
+      <input
+        :value="draft.dueDate || ''"
+        type="date"
+        class="draft-input draft-date-input font-mono-code"
+        title="计划截止日期（可选，留空则随所属迭代结束日）"
+        @input="draft.dueDate = ($event.target as HTMLInputElement).value || null"
+        @keydown.esc.prevent="emit('cancel')"
+      />
+    </td>
+
     <!-- Sprint -->
     <td v-if="showSprintColumn" class="pm-grid-cell">
       <select v-model="draft.sprintId" class="draft-select" @keydown.esc.prevent="emit('cancel')">
@@ -763,6 +776,11 @@ defineExpose({
 
 .draft-input.has-dual-btn {
   padding-right: 50px;
+}
+
+.draft-date-input {
+  padding: 2px 4px;
+  font-size: 11.5px;
 }
 
 .draft-inline-btns {

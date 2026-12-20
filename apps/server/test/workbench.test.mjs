@@ -46,6 +46,8 @@ test('工作台管理员视角仅对管理员开放，研发视角对管理员�
     sprintId: 10,
     status: 'NOT_STARTED',
     carryOverCount: 0,
+    dueDate: null,
+    completedAt: null,
     remark: null,
     sortOrder: id,
     releaseVersion: null,

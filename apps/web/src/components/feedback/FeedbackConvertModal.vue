@@ -92,6 +92,7 @@ function makeDefaultTask(idx = 0): DraftTaskRow {
     priority: it?.priority || 'P1',
     ownerId: null,
     sprintId: workspace.activeSprint?.id ?? null,
+    dueDate: null,
     remark: buildDefaultTaskRemark(idx)
   }
 }
@@ -153,6 +154,7 @@ async function handleConvert() {
         priority: t.priority as WorkItemPriority,
         ownerId: t.ownerId ?? null,
         sprintId: t.sprintId ?? null,
+        dueDate: t.dueDate || null,
         remark: t.remark?.trim() || null
       }))
     })
@@ -283,9 +285,9 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
                 </div>
               </div>
 
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
                 <div>
-                  <div class="field-lbl">排入迭代（留空则进入产品待办池）</div>
+                  <div class="field-lbl">排入迭代（留空进待办池）</div>
                   <el-select v-model="task.sprintId" size="small" clearable filterable placeholder="未排期（进产品待办池）" class="w-full">
                     <el-option v-for="sp in assignableSprints" :key="sp.id" :label="sp.name" :value="sp.id" />
                   </el-select>
@@ -295,6 +297,18 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
                   <el-select v-model="task.ownerId" size="small" clearable filterable placeholder="待分配" class="w-full">
                     <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
                   </el-select>
+                </div>
+                <div>
+                  <div class="field-lbl">计划截止日期（可选）</div>
+                  <el-date-picker
+                    v-model="task.dueDate"
+                    type="date"
+                    size="small"
+                    clearable
+                    value-format="YYYY-MM-DD"
+                    placeholder="默认随迭代结束"
+                    class="w-full"
+                  />
                 </div>
               </div>
 

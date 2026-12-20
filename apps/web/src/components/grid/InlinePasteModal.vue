@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
+  isValidDateOnly,
   PRIORITY_LABEL_TO_ENUM,
   TYPE_LABEL_TO_ENUM,
   WORK_ITEM_PRIORITY_LIST,
@@ -40,7 +41,8 @@ const defaults = reactive({
   type: 'REQ' as WorkItemType,
   priority: 'P1' as WorkItemPriority,
   ownerId: null as number | null,
-  sprintId: null as number | null
+  sprintId: null as number | null,
+  dueDate: null as string | null
 })
 
 watch(
@@ -49,6 +51,7 @@ watch(
     if (open) {
       defaults.projectId = defaults.projectId || workspace.projects[0]?.id || 0
       defaults.sprintId = props.defaultSprintId ?? null
+      defaults.dueDate = null
       if (!canManageAll.value) {
         defaults.ownerId = auth.user?.id ?? null
       }
@@ -65,6 +68,7 @@ interface ParsedRow {
   priority: WorkItemPriority
   ownerId: number | null
   ownerName: string
+  dueDate: string | null
   ignoredOtherOwner: boolean
 }
 
@@ -92,6 +96,7 @@ const parsedRows = computed<ParsedRow[]>(() => {
       let priority: WorkItemPriority = defaults.priority
       let ownerId = defaults.ownerId
       let ownerName = defaultUser?.realName || ''
+      let dueDate: string | null = defaults.dueDate
       let ignoredOtherOwner = false
 
       if (cols.length >= 2) {
@@ -118,6 +123,11 @@ const parsedRows = computed<ParsedRow[]>(() => {
             }
           } else if (/^(REQ|BUG|OTH)-\d{8}-\d+$/i.test(col)) {
             // ignore pasted old generated IDs
+          } else if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(col)) {
+            const parts = col.split(/[-/.]/)
+            const candidate = `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`
+            if (isValidDateOnly(candidate)) dueDate = candidate
+            else remaining.push(col)
           } else {
             remaining.push(col)
           }
@@ -139,6 +149,7 @@ const parsedRows = computed<ParsedRow[]>(() => {
         priority,
         ownerId,
         ownerName,
+        dueDate,
         ignoredOtherOwner
       }
     })
@@ -166,7 +177,8 @@ async function handleSubmit() {
       description: r.description,
       priority: r.priority,
       ownerId: r.ownerId,
-      sprintId: defaults.sprintId
+      sprintId: defaults.sprintId,
+      dueDate: r.dueDate
     }))
     const res = await workItemApi.batchCreate(payload)
     ElMessage.success(`已批量创建 ${res.count} 条需求`)
@@ -188,7 +200,7 @@ async function handleSubmit() {
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="space-y-4">
-      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
+      <div class="grid grid-cols-2 md:grid-cols-6 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
         <div>
           <div class="text-xs text-slate-500 mb-1">默认项目</div>
           <el-select v-model="defaults.projectId" size="small" filterable class="w-full">
@@ -222,6 +234,18 @@ async function handleSubmit() {
             <el-option v-for="p in WORK_ITEM_PRIORITY_LIST" :key="p.value" :label="p.label" :value="p.value" />
           </el-select>
         </div>
+        <div>
+          <div class="text-xs text-slate-500 mb-1">默认截止日</div>
+          <el-date-picker
+            v-model="defaults.dueDate"
+            type="date"
+            size="small"
+            clearable
+            value-format="YYYY-MM-DD"
+            placeholder="可选"
+            class="w-full"
+          />
+        </div>
       </div>
 
       <div>
@@ -251,6 +275,11 @@ async function handleSubmit() {
             <el-table-column prop="description" label="详细描述" min-width="220" show-overflow-tooltip />
             <el-table-column prop="priority" label="优先级" width="66" align="center" />
             <el-table-column prop="ownerName" label="负责人" width="84" />
+            <el-table-column label="截止日期" width="104" align="center">
+              <template #default="{ row }">
+                <span class="font-mono-code text-xs text-slate-600">{{ row.dueDate || '—' }}</span>
+              </template>
+            </el-table-column>
           </el-table>
         </div>
       </div>

@@ -2,13 +2,15 @@ import ExcelJS from 'exceljs'
 import dayjs from 'dayjs'
 import {
   formatRichTextSummary,
+  getLocalTodayDateOnly,
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
+  getWorkItemDueMeta,
   parseRichContent,
   type WorkItemStatus
 } from '@proj-manager/shared'
-import type { WorkItemWithRelations } from '../../lib/formatters.js'
+import { formatDateOnly, type WorkItemWithRelations } from '../../lib/formatters.js'
 
 const HEADER_FILL: ExcelJS.Fill = {
   type: 'pattern',
@@ -66,6 +68,7 @@ export async function buildExcelExportBuffer(
     { header: '详细描述', key: 'description', width: 52 },
     { header: '优先级', key: 'priority', width: 9 },
     { header: '负责人', key: 'owner', width: 12 },
+    { header: '截止日期', key: 'dueDate', width: 13 },
     { header: '所属迭代', key: 'sprint', width: 18 },
     { header: '完成状态', key: 'status', width: 12 },
     { header: '延期次数', key: 'carryOver', width: 10 },
@@ -89,6 +92,7 @@ export async function buildExcelExportBuffer(
       description: formatExcelRichCell(item.description, publicOrigin),
       priority: getPriorityMeta(item.priority).label,
       owner: item.owner?.realName || '',
+      dueDate: item.dueDate ? formatDateOnly(item.dueDate) : '',
       sprint: item.sprint?.name || '未排期',
       status: getStatusMeta(item.status).label,
       carryOver: item.carryOverCount > 0 ? `延${item.carryOverCount}` : '',
@@ -104,12 +108,12 @@ export async function buildExcelExportBuffer(
         left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
         right: { style: 'thin', color: { argb: 'FFE2E8F0' } }
       }
-      if ([4, 6, 7, 9, 10].includes(colIdx)) {
+      if ([4, 6, 7, 8, 10, 11].includes(colIdx)) {
         cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
       }
     })
 
-    const statusCell = row.getCell(9)
+    const statusCell = row.getCell(10)
     statusCell.fill = {
       type: 'pattern',
       pattern: 'solid',
@@ -180,8 +184,27 @@ export function buildMarkdownReport(
           options.groupBy === 'project' && item.owner?.realName ? `（@${item.owner.realName}）` : ''
         const statusTag =
           bucket.statuses.length > 1 ? `【${getStatusMeta(item.status).label}】` : ''
-        const carryTag = item.carryOverCount > 0 ? ` [延${item.carryOverCount}]` : ''
-        lines.push(`  - ${statusTag}${prefix}${formatRichTextSummary(item.description)}${ownerTag}${carryTag}`)
+        const carryTag = item.carryOverCount > 0 ? ` [结转${item.carryOverCount}]` : ''
+        const dueMeta = getWorkItemDueMeta(
+          {
+            dueDate: item.dueDate ? formatDateOnly(item.dueDate) : null,
+            completedAt: item.completedAt ? item.completedAt.toISOString() : null,
+            status: item.status,
+            sprint: item.sprint
+              ? { status: item.sprint.status, endDate: formatDateOnly(item.sprint.endDate) }
+              : null
+          },
+          getLocalTodayDateOnly()
+        )
+        const dueTag =
+          dueMeta.source === 'EXPLICIT' && dueMeta.date && !['COMPLETED', 'RELEASED'].includes(item.status)
+            ? dueMeta.isOverdue
+              ? ` [${dueMeta.label}]`
+              : dueMeta.state === 'TODAY'
+                ? ' [今日截止]'
+                : ` [截止 ${dueMeta.date.slice(5)}]`
+            : ''
+        lines.push(`  - ${statusTag}${prefix}${formatRichTextSummary(item.description)}${ownerTag}${dueTag}${carryTag}`)
       }
     }
 

@@ -213,6 +213,8 @@ ALTER TABLE `work_items`
   MODIFY COLUMN `created_by_id` INTEGER NULL COMMENT '创建人用户ID（关联 users.id）',
   MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL COMMENT '最后更新时间',
+  MODIFY COLUMN `due_date` DATE NULL COMMENT '计划完成截止日期（YYYY-MM-DD，可选；NULL 表示未单独设定，活跃迭代内默认以迭代结束日兜底参考）',
+  MODIFY COLUMN `completed_at` DATETIME(3) NULL COMMENT '实际进入已完成/已上线状态的时间（自动记录；回退未完成态时清空）',
   COMMENT = '研发需求与任务明细表（项目管理核心工作项，支持待办池与迭代排期）';
 
 -- 表：work_item_logs（研发工作项变更审计日志表（记录创建、字段修改、状态流转与结转轨迹））

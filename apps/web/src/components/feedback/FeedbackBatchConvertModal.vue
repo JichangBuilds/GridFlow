@@ -23,6 +23,7 @@ const form = reactive({
   fallbackProjectId: null as number | null,
   sprintId: null as number | null,
   ownerId: null as number | null,
+  dueDate: null as string | null,
   plannedReleaseHint: '',
   skipAlreadyLinked: true
 })
@@ -38,6 +39,7 @@ watch(
     form.fallbackProjectId = props.defaultProjectId ?? workspace.projects[0]?.id ?? null
     form.sprintId = workspace.activeSprint?.id ?? null
     form.ownerId = null
+    form.dueDate = null
     form.plannedReleaseHint = ''
     form.skipAlreadyLinked = true
   }
@@ -52,6 +54,7 @@ async function submit() {
       fallbackProjectId: form.fallbackProjectId,
       sprintId: form.sprintId,
       ownerId: form.ownerId,
+      dueDate: form.dueDate || null,
       plannedReleaseHint: form.plannedReleaseHint.trim() || undefined,
       skipAlreadyLinked: form.skipAlreadyLinked
     })
@@ -100,6 +103,17 @@ async function submit() {
           </el-select>
         </el-form-item>
       </div>
+
+      <el-form-item label="统一指定计划截止日期（可选）">
+        <el-date-picker
+          v-model="form.dueDate"
+          type="date"
+          clearable
+          value-format="YYYY-MM-DD"
+          placeholder="留空则默认随迭代结束"
+          class="w-full"
+        />
+      </el-form-item>
 
       <el-form-item label="统一填写对外预计排期提示（可选）">
         <el-input v-model="form.plannedReleaseHint" placeholder="例如：12月下旬版本" />

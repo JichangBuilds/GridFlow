@@ -12,6 +12,7 @@ import {
   getFeedbackStatusMeta,
   getFeedbackTypeMeta,
   hasPermission,
+  isValidDateOnly,
   mergeAttachmentsIntoRichText,
   parseRichContent,
   type CustomerFeedbackBoardDTO,
@@ -52,7 +53,7 @@ import {
 import { HttpError } from '../../lib/errors.js'
 import { runWithImportReceipt } from '../../lib/idempotency.js'
 import { lockSprints } from '../sprints/locks.js'
-import { projectSortAllocator } from '../work-items/service.js'
+import { projectSortAllocator, toDbDateOnly } from '../work-items/service.js'
 import { assertFeedbackReferences, loadReleaseItems } from './ownership.js'
 import { findLeakedInternalAttachments, sanitizePublicCustomerReply } from './attachment-guard.js'
 import { syncFeedbackStatusById } from './sync.js'
@@ -204,6 +205,13 @@ const batchUpdateFeedbackSchema = z.object({
     .refine((d) => Object.values(d).some((v) => v !== undefined), '请至少指定一个要修改的字段')
 })
 
+const convertDueDateSchema = z
+  .string()
+  .trim()
+  .refine((v) => isValidDateOnly(v), '截止日期格式应为 YYYY-MM-DD')
+  .nullable()
+  .optional()
+
 const convertFeedbackSchema = z.object({
   plannedReleaseHint: z.string().trim().max(120).nullable().optional(),
   tasks: z
@@ -216,6 +224,7 @@ const convertFeedbackSchema = z.object({
         priority: feedbackPriorityEnum.default('P1'),
         ownerId: z.number().int().positive().nullable().optional(),
         sprintId: z.number().int().positive().nullable().optional(),
+        dueDate: convertDueDateSchema,
         remark: z.string().trim().nullable().optional()
       })
     )
@@ -228,6 +237,7 @@ const batchConvertSchema = z.object({
   fallbackProjectId: z.number().int().positive().nullable().optional(),
   sprintId: z.number().int().positive().nullable().optional(),
   ownerId: z.number().int().positive().nullable().optional(),
+  dueDate: convertDueDateSchema,
   plannedReleaseHint: z.string().trim().max(120).nullable().optional(),
   skipAlreadyLinked: z.boolean().default(true)
 })
@@ -1818,6 +1828,7 @@ export async function feedbackRoutes(
             ownerId: task.ownerId ?? null,
             sprintId,
             status,
+            dueDate: toDbDateOnly(task.dueDate),
             remark: resolvedRemark,
             sortOrder: nextSort(task.projectId),
             createdById: request.user.id
@@ -1987,6 +1998,7 @@ export async function feedbackRoutes(
               ownerId: d.ownerId ?? null,
               sprintId,
               status,
+              dueDate: toDbDateOnly(d.dueDate),
               remark: batchRemark,
               sortOrder: nextSort(projectId),
               createdById: request.user.id

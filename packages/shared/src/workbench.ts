@@ -72,6 +72,8 @@ export interface WorkbenchMyTaskStatsDTO {
   p0Open: number
   bugOpen: number
   carriedOverOpen: number
+  overdueOpen?: number
+  dueSoonOpen?: number
   createdOpen: number
 }
 
@@ -79,6 +81,8 @@ export interface WorkbenchTeamTaskStatsDTO {
   riskOpenCount: number
   carriedOverOpenCount: number
   p0OpenCount: number
+  overdueOpenCount?: number
+  dueSoonOpenCount?: number
   pendingReleaseCount: number
   unassignedOpenCount: number
 }

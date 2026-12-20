@@ -255,6 +255,8 @@ model WorkItem {
   sprintId       Int?             @map("sprint_id")
   status         WorkItemStatus   @default(UNSCHEDULED)
   carryOverCount Int              @default(0) @map("carry_over_count")
+  dueDate        DateTime?        @map("due_date") @db.Date
+  completedAt    DateTime?        @map("completed_at")
   remark         String?          @db.Text
   sortOrder      Int              @default(0) @map("sort_order")
   releaseVersion String?          @map("release_version") @db.VarChar(64)
@@ -275,6 +277,7 @@ model WorkItem {
   @@index([sprintId])
   @@index([ownerId])
   @@index([status])
+  @@index([dueDate])
   @@index([sortOrder])
   @@map("work_items")
 }

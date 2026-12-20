@@ -3,10 +3,12 @@ import {
   canCreateWorkItemForOwner,
   canManageAllWorkItems,
   canReturnWorkItemToFeedback,
+  DONE_STATUSES,
   formatFeedbackDisplayCode,
   formatRichTextSummary,
   isWorkItemInClosedSprint,
-  type ReturnWorkItemsToFeedbackResult
+  type ReturnWorkItemsToFeedbackResult,
+  type WorkItemStatus
 } from '@proj-manager/shared'
 import type { JwtPayload } from '../../plugins/auth.js'
 import { allocateWorkItemCodes } from '../../lib/code-gen.js'
@@ -17,7 +19,47 @@ import { feedbackIdsForWorkItems, syncFeedbackByIds } from '../feedback/sync.js'
 
 type Draft = Pick<Prisma.WorkItemUncheckedCreateInput,
   'projectId' | 'moduleName' | 'description' | 'priority' | 'ownerId' | 'sprintId' | 'remark' | 'status'
-> & { type: NonNullable<Prisma.WorkItemUncheckedCreateInput['type']> }
+> & {
+  type: NonNullable<Prisma.WorkItemUncheckedCreateInput['type']>
+  dueDate?: string | Date | null
+}
+
+/** 将 YYYY-MM-DD 安全转为 UTC 零点 Date，用于 Prisma @db.Date 写入 */
+export function toDbDateOnly(raw: string | Date | null | undefined): Date | null {
+  if (raw === null || raw === undefined || raw === '') return null
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? null : raw
+  }
+  const trimmed = raw.trim().slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null
+  return new Date(`${trimmed}T00:00:00.000Z`)
+}
+
+/** 根据状态流转计算需要写入的 completedAt / releasedAt 变更（无变更返回空对象） */
+export function computeLifecycleTimestampPatch(
+  prevStatus: WorkItemStatus | null,
+  nextStatus: WorkItemStatus,
+  prevCompletedAt: Date | null,
+  prevReleasedAt: Date | null,
+  now = new Date()
+): { completedAt?: Date | null; releasedAt?: Date | null } {
+  const wasDone = prevStatus ? DONE_STATUSES.includes(prevStatus) : false
+  const isDone = DONE_STATUSES.includes(nextStatus)
+  const patch: { completedAt?: Date | null; releasedAt?: Date | null } = {}
+
+  if (isDone && !wasDone && !prevCompletedAt) {
+    patch.completedAt = now
+  } else if (isDone && !prevCompletedAt && prevStatus === null) {
+    patch.completedAt = now
+  } else if (!isDone && wasDone) {
+    patch.completedAt = null
+  }
+
+  if (nextStatus === 'RELEASED' && !prevReleasedAt) {
+    patch.releasedAt = now
+  }
+  return patch
+}
 
 export async function projectSortAllocator(tx: Prisma.TransactionClient, projectIds: number[]) {
   const maxima = await tx.workItem.groupBy({
@@ -47,16 +89,24 @@ export async function createWorkItems(
   }
   const codes = await allocateWorkItemCodes(tx, drafts.map(row => row.type))
   const nextSort = await projectSortAllocator(tx, drafts.map(row => row.projectId))
+  const now = new Date()
   await tx.workItem.createMany({
-    data: drafts.map((row, index) => ({
-      ...row,
-      code: codes[index],
-      ownerId: !manageAll && row.ownerId === undefined ? user.id : (row.ownerId ?? null),
-      status: row.status ?? (row.sprintId ? 'NOT_STARTED' : 'UNSCHEDULED'),
-      remark: row.remark || null,
-      sortOrder: nextSort(row.projectId),
-      createdById: user.id
-    }))
+    data: drafts.map((row, index) => {
+      const status = row.status ?? (row.sprintId ? 'NOT_STARTED' : 'UNSCHEDULED')
+      const lifecycle = computeLifecycleTimestampPatch(null, status, null, null, now)
+      return {
+        ...row,
+        dueDate: toDbDateOnly(row.dueDate),
+        code: codes[index],
+        ownerId: !manageAll && row.ownerId === undefined ? user.id : (row.ownerId ?? null),
+        status,
+        completedAt: lifecycle.completedAt ?? null,
+        releasedAt: lifecycle.releasedAt ?? null,
+        remark: row.remark || null,
+        sortOrder: nextSort(row.projectId),
+        createdById: user.id
+      }
+    })
   })
   const rows = await tx.workItem.findMany({ where: { code: { in: codes } }, include: WORK_ITEM_INCLUDE })
   const byCode = new Map(rows.map(item => [item.code, item]))

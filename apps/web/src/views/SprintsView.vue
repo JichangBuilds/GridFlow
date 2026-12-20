@@ -18,6 +18,8 @@ import {
   formatRichTextSummary,
   getSprintStatusMeta,
   getStatusMeta,
+  isWorkItemOverdue,
+  WORK_ITEM_DUE_FILTER_LIST,
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
@@ -25,6 +27,7 @@ import {
   type ReturnWorkItemsToFeedbackResult,
   type SprintDTO,
   type WorkItemDTO,
+  type WorkItemDueFilter,
   type WorkItemPriority,
   type WorkItemStatus,
   type WorkItemType
@@ -79,6 +82,7 @@ const filters = reactive({
   priorities: [] as WorkItemPriority[],
   ownerIds: [] as Array<number | 'unassigned'>,
   statuses: [] as WorkItemStatus[],
+  dueState: '' as WorkItemDueFilter | '',
   onlyMine: false,
   onlyCarriedOver: false
 })
@@ -127,8 +131,9 @@ const kpi = computed(() => {
     ['IN_PROGRESS', 'INTEGRATING'].includes(i.status)
   ).length
   const carried = items.value.filter((i) => i.carryOverCount > 0).length
+  const overdue = items.value.filter((i) => isWorkItemOverdue(i)).length
   const doneRate = total > 0 ? Math.round(((released + completed) / total) * 100) : 0
-  return { total, released, completed, pendingRelease, inProgress, carried, doneRate }
+  return { total, released, completed, pendingRelease, inProgress, carried, overdue, doneRate }
 })
 const sprintSegments = computed(() => {
   const total = kpi.value.total || 1
@@ -177,6 +182,7 @@ const advancedFilterCount = computed(
     filters.types.length +
     filters.priorities.length +
     filters.ownerIds.length +
+    (filters.dueState ? 1 : 0) +
     (filters.onlyCarriedOver ? 1 : 0)
 )
 
@@ -189,6 +195,7 @@ const hasActiveFilters = computed(
     filters.priorities.length > 0 ||
     filters.ownerIds.length > 0 ||
     filters.statuses.length > 0 ||
+    Boolean(filters.dueState) ||
     filters.onlyMine ||
     filters.onlyCarriedOver
 )
@@ -224,8 +231,12 @@ const filterChips = computed<SprintFilterChip[]>(() => {
     const label = WORK_ITEM_STATUS_LIST.find((i) => i.value === value)?.label ?? value
     chips.push({ key: 'status-' + value, label: '状态：' + label, clear: () => (filters.statuses = filters.statuses.filter((v) => v !== value)) })
   }
+  if (filters.dueState) {
+    const label = WORK_ITEM_DUE_FILTER_LIST.find((d) => d.value === filters.dueState)?.label ?? filters.dueState
+    chips.push({ key: 'dueState', label: '截止：' + label, clear: () => (filters.dueState = '') })
+  }
   if (filters.onlyMine) chips.push({ key: 'mine', label: '只看我负责', clear: () => (filters.onlyMine = false) })
-  if (filters.onlyCarriedOver) chips.push({ key: 'carried', label: '仅延期项', clear: () => (filters.onlyCarriedOver = false) })
+  if (filters.onlyCarriedOver) chips.push({ key: 'carried', label: '仅结转项', clear: () => (filters.onlyCarriedOver = false) })
   return chips
 })
 
@@ -234,6 +245,7 @@ function clearAdvancedFilters() {
   filters.types = []
   filters.priorities = []
   filters.ownerIds = []
+  filters.dueState = ''
   filters.onlyCarriedOver = false
 }
 
@@ -256,6 +268,7 @@ async function loadItems() {
         priorities: filters.priorities,
         ownerIds: filters.ownerIds,
         statuses: filters.statuses,
+        dueState: filters.dueState || undefined,
         onlyMine: filters.onlyMine,
         onlyCarriedOver: filters.onlyCarriedOver
       }),
@@ -310,6 +323,10 @@ function applyRouteFilterQuery() {
       filters.ownerIds = [parsedOwner]
     }
   }
+  const dueState = getQueryString('dueState')
+  if (dueState && WORK_ITEM_DUE_FILTER_LIST.some((d) => d.value === dueState)) {
+    filters.dueState = dueState as WorkItemDueFilter
+  }
 }
 
 watch(
@@ -349,6 +366,7 @@ watch(
     filters.priorities.join(','),
     filters.ownerIds.join(','),
     filters.statuses.join(','),
+    filters.dueState,
     filters.onlyMine,
     filters.onlyCarriedOver
   ],
@@ -463,6 +481,7 @@ function clearFilters() {
   filters.priorities = []
   filters.ownerIds = []
   filters.statuses = []
+  filters.dueState = ''
   filters.onlyMine = false
   filters.onlyCarriedOver = false
 }
@@ -614,12 +633,23 @@ function clearFilters() {
         </div>
         <div class="pulse-rate">
           <button
+            v-if="kpi.overdue > 0"
+            type="button"
+            class="pulse-overdue"
+            :class="{ 'is-active': filters.dueState === 'overdue' }"
+            :aria-pressed="filters.dueState === 'overdue'"
+            title="点击切换：仅看已逾期任务"
+            @click="filters.dueState = filters.dueState === 'overdue' ? '' : 'overdue'"
+          >
+            逾期 {{ kpi.overdue }}
+          </button>
+          <button
             v-if="kpi.carried > 0"
             type="button"
             class="pulse-carry"
             :class="{ 'is-active': filters.onlyCarriedOver }"
             :aria-pressed="filters.onlyCarriedOver"
-            title="点击切换：仅看结转延期项"
+            title="点击切换：仅看跨迭代结转项"
             @click="filters.onlyCarriedOver = !filters.onlyCarriedOver"
           >
             结转 {{ kpi.carried }}
@@ -761,9 +791,15 @@ function clearFilters() {
                     <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
                   </el-select>
                 </label>
+                <label class="filter-field">
+                  <span>截止状态</span>
+                  <el-select v-model="filters.dueState" size="small" clearable placeholder="全部">
+                    <el-option v-for="d in WORK_ITEM_DUE_FILTER_LIST" :key="d.value" :label="d.label" :value="d.value" />
+                  </el-select>
+                </label>
               </div>
               <div class="filter-panel-foot">
-                <el-checkbox v-model="filters.onlyCarriedOver" size="small">仅看延期项</el-checkbox>
+                <el-checkbox v-model="filters.onlyCarriedOver" size="small">仅看结转项</el-checkbox>
                 <el-button type="primary" size="small" @click="moreFiltersOpen = false">完成</el-button>
               </div>
             </div>
@@ -1193,6 +1229,29 @@ function clearFilters() {
 .pulse-carry.is-active {
   background: #ffedd5;
   border-color: #fb923c;
+}
+
+.pulse-overdue {
+  margin-right: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    background-color 120ms var(--ease-out-expo),
+    border-color 120ms var(--ease-out-expo);
+}
+
+.pulse-overdue:hover,
+.pulse-overdue.is-active {
+  background: #b91c1c;
+  border-color: #991b1b;
+  color: #ffffff;
 }
 
 .toolbar-left,

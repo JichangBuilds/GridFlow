@@ -15,6 +15,7 @@ import {
 import { workItemApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
+import DueDateBadge from '@/components/common/DueDateBadge.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -198,8 +199,8 @@ function getCardMediaSummary(item: WorkItemDTO) {
               </span>
             </div>
 
-            <div class="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-100">
-              <div class="flex items-center gap-1.5">
+            <div class="flex items-center justify-between gap-2 mt-2.5 pt-2 border-t border-slate-100">
+              <div class="flex items-center flex-wrap gap-1.5 min-w-0">
                 <span
                   class="text-[11px] px-1.5 py-0.5 rounded font-medium"
                   :style="{
@@ -210,6 +211,11 @@ function getCardMediaSummary(item: WorkItemDTO) {
                   {{ getTypeMeta(item.type).label }}
                 </span>
                 <CarryOverBadge v-if="item.carryOverCount > 0" :count="item.carryOverCount" />
+                <DueDateBadge
+                  v-if="item.dueDate && !['COMPLETED', 'RELEASED'].includes(item.status)"
+                  :item="item"
+                  compact
+                />
               </div>
 
               <span class="text-xs text-slate-500">

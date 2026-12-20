@@ -48,6 +48,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { InlineUploadSessionGuard } from '@/utils/upload-session'
 import WorkItemDraftRow, { type DraftModel } from './WorkItemDraftRow.vue'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
+import DueDateBadge from '@/components/common/DueDateBadge.vue'
 import RichCellContent from '@/components/common/RichCellContent.vue'
 
 export type GroupMode = 'none' | 'project' | 'project-module'
@@ -354,7 +355,7 @@ const displayRows = computed<RenderRow[]>(() => {
 })
 
 // Single shared lightweight floating cell picker (replaces 2,400+ Popper instances!)
-type PickerKind = 'project' | 'type' | 'priority' | 'owner' | 'sprint' | 'status'
+type PickerKind = 'project' | 'type' | 'priority' | 'owner' | 'sprint' | 'status' | 'dueDate'
 
 interface PickerOption {
   value: string | number | null
@@ -480,6 +481,39 @@ const showPickerSearch = computed(
     pickerState.kind === 'sprint'
 )
 
+const customDueDateInput = ref('')
+const dueQuickPresets = computed(() => {
+  const item = pickerState.item
+  if (!item || pickerState.kind !== 'dueDate') return []
+  const now = new Date()
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const day = now.getDay() || 7 // 1..7
+  const thisFriday = new Date(now)
+  thisFriday.setDate(now.getDate() + (5 - day))
+  const nextFriday = new Date(thisFriday)
+  nextFriday.setDate(thisFriday.getDate() + 7)
+  const list: Array<{ label: string; value: string | null }> = []
+  if (item.sprint?.endDate) {
+    list.push({ label: `迭代结束 (${item.sprint.endDate.slice(5)})`, value: item.sprint.endDate })
+  }
+  list.push({ label: `本周五 (${fmt(thisFriday).slice(5)})`, value: fmt(thisFriday) })
+  list.push({ label: `下周五 (${fmt(nextFriday).slice(5)})`, value: fmt(nextFriday) })
+  if (item.dueDate) {
+    list.push({ label: '清空截止日期', value: null })
+  }
+  return list
+})
+
+async function applyDueDateSelection(item: WorkItemDTO, nextDate: string | null) {
+  closePicker()
+  if ((item.dueDate ?? null) === (nextDate ?? null)) return
+  if (nextDate && item.sprint?.endDate && nextDate > item.sprint.endDate) {
+    ElMessage.info(`提示：该截止日（${nextDate}）晚于所属迭代结束日（${item.sprint.endDate}）`)
+  }
+  await patchField(item, { dueDate: nextDate })
+}
+
 function closePicker() {
   pickerState.open = false
   pickerState.kind = null
@@ -514,8 +548,8 @@ async function openPicker(event: MouseEvent, item: WorkItemDTO, kind: PickerKind
 
   const target = event.currentTarget as HTMLElement
   const rect = target.getBoundingClientRect()
-  const menuHeight = kind === 'project' || kind === 'sprint' ? 280 : 220
-  const menuWidth = kind === 'sprint' ? 210 : 168
+  const menuHeight = kind === 'project' || kind === 'sprint' ? 280 : kind === 'dueDate' ? 236 : 220
+  const menuWidth = kind === 'sprint' || kind === 'dueDate' ? 216 : 168
 
   const openUpward = window.innerHeight - rect.bottom < menuHeight + 16
   const top = openUpward
@@ -529,8 +563,10 @@ async function openPicker(event: MouseEvent, item: WorkItemDTO, kind: PickerKind
   pickerState.top = top
   pickerState.left = Math.max(8, left)
   pickerState.search = ''
+  customDueDateInput.value = kind === 'dueDate' ? (item.dueDate || '') : ''
 
   await nextTick()
+  if (kind === 'dueDate') return
   const activeIndex = pickerOptions.value.findIndex((o) => o.active)
   pickerHighlightIdx.value = activeIndex >= 0 ? activeIndex : 0
   if (showPickerSearch.value) {
@@ -572,12 +608,13 @@ function handleGlobalPointerDown(event: MouseEvent) {
 
 function handleGlobalKeydown(event: KeyboardEvent) {
   if (pickerState.open) {
-    const opts = pickerOptions.value
     if (event.key === 'Escape') {
       event.preventDefault()
       closePicker()
       return
     }
+    if (pickerState.kind === 'dueDate') return
+    const opts = pickerOptions.value
     if (event.key === 'ArrowDown' && opts.length > 0) {
       event.preventDefault()
       pickerHighlightIdx.value = (pickerHighlightIdx.value + 1) % opts.length
@@ -903,7 +940,10 @@ function buildOptimisticItem(item: WorkItemDTO, patch: Partial<CreateWorkItemPay
   if (patch.sprintId !== undefined) {
     next.sprintId = patch.sprintId
     const s = patch.sprintId ? workspace.sprints.find((x) => x.id === patch.sprintId) : null
-    next.sprint = s ? { id: s.id, name: s.name, status: s.status } : null
+    next.sprint = s ? { id: s.id, name: s.name, status: s.status, endDate: s.endDate } : null
+  }
+  if (patch.dueDate !== undefined) {
+    next.dueDate = patch.dueDate ?? null
   }
   return next
 }
@@ -941,6 +981,7 @@ function createEmptyDraft(overrides?: Partial<DraftModel>): DraftModel {
     priority: overrides?.priority ?? 'P1',
     ownerId: overrides?.ownerId ?? null,
     sprintId: overrides?.sprintId ?? null,
+    dueDate: overrides?.dueDate ?? null,
     status: overrides?.status ?? 'NOT_STARTED',
     remark: overrides?.remark ?? ''
   }
@@ -969,6 +1010,7 @@ async function openDraftRow(
     priority: 'P1',
     ownerId: canManageAll.value ? null : (auth.user?.id ?? null),
     sprintId: props.defaultSprintId ?? null,
+    dueDate: null,
     status: props.defaultSprintId ? 'NOT_STARTED' : 'UNSCHEDULED',
     remark: ''
   })
@@ -1016,6 +1058,7 @@ async function submitDraftRow(keepOpen: boolean) {
       priority: currentDraft.priority,
       ownerId: currentDraft.ownerId,
       sprintId: currentDraft.sprintId,
+      dueDate: currentDraft.dueDate || null,
       status: currentDraft.status,
       remark: currentDraft.remark.trim() || null
     })
@@ -1075,6 +1118,7 @@ async function applyBatchUpdate(
     ownerId: number | null
     priority: WorkItemPriority
     sprintId: number | null
+    dueDate: string | null
   }>,
   successText: string
 ) {
@@ -1185,7 +1229,21 @@ async function handleReturnToFeedback(targets: WorkItemDTO[], totalSelectedCount
   }
 }
 
-const colSpanCount = computed(() => (props.showSprintColumn ? 12 : 11))
+const batchDueDate = ref<string>('')
+const batchDuePopoverVisible = ref(false)
+const activeSprintEndDate = computed(() =>
+  props.defaultSprintId
+    ? (workspace.sprints.find((s) => s.id === props.defaultSprintId)?.endDate ?? null)
+    : null
+)
+
+async function applyBatchDueDate(value: string | null, label: string) {
+  batchDuePopoverVisible.value = false
+  batchDueDate.value = ''
+  await applyBatchUpdate({ dueDate: value }, label)
+}
+
+const colSpanCount = computed(() => (props.showSprintColumn ? 13 : 12))
 
 function moduleSuggestionsFor(projectId: number) {
   return workspace.modulesByProject[projectId] || []
@@ -1206,7 +1264,7 @@ defineExpose({
     <div v-else ref="gridScrollRef" class="grid-scroll" @scroll="closePicker">
       <table
         class="pm-grid-table"
-        :style="{ minWidth: showSprintColumn ? '1454px' : '1312px' }"
+        :style="{ minWidth: showSprintColumn ? '1570px' : '1428px' }"
       >
         <colgroup>
           <col style="width: 36px" />
@@ -1217,6 +1275,7 @@ defineExpose({
           <col style="width: 280px" />
           <col style="width: 68px" />
           <col style="width: 100px" />
+          <col style="width: 116px" />
           <col v-if="showSprintColumn" style="width: 142px" />
           <col style="width: 108px" />
           <col style="width: 150px" />
@@ -1256,6 +1315,7 @@ defineExpose({
             <th>详细描述（双击原地编辑）</th>
             <th>优先级</th>
             <th>负责人</th>
+            <th>截止日期</th>
             <th v-if="showSprintColumn">所属迭代</th>
             <th>完成状态</th>
             <th>备注</th>
@@ -1640,6 +1700,18 @@ defineExpose({
                 </button>
               </td>
 
+              <!-- Due Date -->
+              <td class="pm-grid-cell">
+                <button
+                  type="button"
+                  class="cell-trigger due-cell-btn"
+                  :class="{ 'is-clickable': canEditItem(row.item) }"
+                  @click="openPicker($event, row.item, 'dueDate')"
+                >
+                  <DueDateBadge :item="row.item" show-empty-placeholder />
+                </button>
+              </td>
+
               <!-- Sprint -->
               <td v-if="showSprintColumn" class="pm-grid-cell">
                 <button
@@ -1864,32 +1936,61 @@ defineExpose({
           v-if="pickerState.open"
           ref="pickerElRef"
           class="pm-float-picker"
+          :class="{ 'is-due-picker': pickerState.kind === 'dueDate' }"
           :style="{ top: `${pickerState.top}px`, left: `${pickerState.left}px` }"
           @mousedown.stop
         >
-          <div v-if="showPickerSearch" class="picker-search-wrap">
-            <input
-              ref="pickerSearchRef"
-              v-model="pickerState.search"
-              class="picker-search-input"
-              placeholder="输入筛选 · ↑↓ 选择 · ↵ 确认"
-            />
-          </div>
-          <div class="picker-list">
-            <button
-              v-for="(opt, idx) in pickerOptions"
-              :key="String(opt.value)"
-              type="button"
-              class="picker-opt"
-              :class="{ 'is-active': opt.active, 'is-highlighted': pickerHighlightIdx === idx }"
-              @mouseenter="pickerHighlightIdx = idx"
-              @click="selectPickerOption(opt)"
-            >
-              <span v-if="opt.dotColor" class="pm-pill-dot" :style="{ background: opt.dotColor }" />
-              <span class="truncate">{{ opt.label }}</span>
-            </button>
-            <div v-if="pickerOptions.length === 0" class="picker-empty">无匹配项</div>
-          </div>
+          <template v-if="pickerState.kind === 'dueDate' && pickerState.item">
+            <div class="due-picker-panel">
+              <div class="due-picker-title">计划截止日期</div>
+              <input
+                v-model="customDueDateInput"
+                type="date"
+                class="due-picker-date-input font-mono-code"
+                @change="applyDueDateSelection(pickerState.item!, customDueDateInput || null)"
+              />
+              <div class="due-picker-shortcuts">
+                <button
+                  v-for="preset in dueQuickPresets"
+                  :key="preset.label"
+                  type="button"
+                  class="picker-opt"
+                  :class="{
+                    'is-active': (pickerState.item.dueDate ?? null) === preset.value,
+                    'is-clear': preset.value === null
+                  }"
+                  @click="applyDueDateSelection(pickerState.item!, preset.value)"
+                >
+                  {{ preset.label }}
+                </button>
+              </div>
+            </div>
+          </template>
+          <template v-else>
+            <div v-if="showPickerSearch" class="picker-search-wrap">
+              <input
+                ref="pickerSearchRef"
+                v-model="pickerState.search"
+                class="picker-search-input"
+                placeholder="输入筛选 · ↑↓ 选择 · ↵ 确认"
+              />
+            </div>
+            <div class="picker-list">
+              <button
+                v-for="(opt, idx) in pickerOptions"
+                :key="String(opt.value)"
+                type="button"
+                class="picker-opt"
+                :class="{ 'is-active': opt.active, 'is-highlighted': pickerHighlightIdx === idx }"
+                @mouseenter="pickerHighlightIdx = idx"
+                @click="selectPickerOption(opt)"
+              >
+                <span v-if="opt.dotColor" class="pm-pill-dot" :style="{ background: opt.dotColor }" />
+                <span class="truncate">{{ opt.label }}</span>
+              </button>
+              <div v-if="pickerOptions.length === 0" class="picker-empty">无匹配项</div>
+            </div>
+          </template>
         </div>
       </Transition>
     </Teleport>
@@ -1936,6 +2037,52 @@ defineExpose({
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+
+        <el-popover
+          v-model:visible="batchDuePopoverVisible"
+          placement="top"
+          :width="224"
+          trigger="click"
+        >
+          <template #reference>
+            <el-button size="small" :loading="batchLoading">设截止日</el-button>
+          </template>
+          <div class="space-y-2">
+            <div class="text-xs font-semibold text-slate-600">批量设置截止日期</div>
+            <el-date-picker
+              v-model="batchDueDate"
+              type="date"
+              size="small"
+              value-format="YYYY-MM-DD"
+              placeholder="选择日期"
+              class="w-full"
+            />
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              <el-button
+                size="small"
+                type="primary"
+                :disabled="!batchDueDate"
+                @click="applyBatchDueDate(batchDueDate, '已批量设置截止日期')"
+              >
+                应用
+              </el-button>
+              <el-button
+                v-if="activeSprintEndDate"
+                size="small"
+                plain
+                @click="applyBatchDueDate(activeSprintEndDate, '已批量设为迭代结束日')"
+              >
+                迭代结束
+              </el-button>
+              <el-button
+                size="small"
+                @click="applyBatchDueDate(null, '已批量清空截止日期')"
+              >
+                清空
+              </el-button>
+            </div>
+          </div>
+        </el-popover>
 
         <el-dropdown
           @command="(cmd: number | null | '__return_feedback__') =>
@@ -2892,5 +3039,58 @@ defineExpose({
 .inline-file-del:hover {
   background: #fee2e2;
   color: #dc2626;
+}
+
+.due-cell-btn {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.pm-float-picker.is-due-picker {
+  width: 216px;
+  padding: 10px;
+}
+
+.due-picker-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.due-picker-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.due-picker-date-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.due-picker-date-input:focus {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+
+.due-picker-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+}
+
+.picker-opt.is-clear {
+  color: var(--text-muted);
 }
 </style>

@@ -313,6 +313,8 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       status:
         '当前流转状态（UNSCHEDULED=未排期, NOT_STARTED=未开始, IN_PROGRESS=开发中, INTEGRATING=联调中, COMPLETED=已完成, PENDING_RELEASE=待上线, RELEASED=已上线）',
       carry_over_count: '跨迭代累计延期结转次数',
+      due_date: '计划完成截止日期（YYYY-MM-DD，可选；NULL 表示未单独设定，活跃迭代内默认以迭代结束日兜底参考）',
+      completed_at: '实际进入已完成/已上线状态的时间（自动记录；回退未完成态时清空）',
       remark: '补充备注（支持内嵌 Markdown 截图链接）',
       sort_order: '项目内列表排序号（升序排列，步长10）',
       release_version: '实际发版/上线版本号（可选）',

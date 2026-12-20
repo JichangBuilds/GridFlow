@@ -15,7 +15,8 @@ export const carryOverSchema = z.object({
     goal: z.string().trim().max(500).optional()
   }).optional(),
   activateTarget: z.boolean().default(true),
-  closeSource: z.boolean().default(true)
+  closeSource: z.boolean().default(true),
+  dueDateStrategy: z.enum(['keep', 'sync_target_end', 'clear']).default('keep')
 })
 
 export async function carryOver(
@@ -24,7 +25,7 @@ export async function carryOver(
   input: z.infer<typeof carryOverSchema>,
   operatorId: number
 ) {
-  const { workItemIds, targetSprintId, newSprint, activateTarget, closeSource } = input
+  const { workItemIds, targetSprintId, newSprint, activateTarget, closeSource, dueDateStrategy } = input
   const ids = [...new Set(workItemIds)]
   if (ids.length === 0 && !closeSource) {
     throw new HttpError(400, 'EMPTY_ACTION', '请选择要结转的需求或勾选归档')
@@ -55,8 +56,8 @@ export async function carryOver(
     if (!existing) throw new HttpError(404, 'TARGET_NOT_FOUND', '目标迭代不存在')
     if (existing.status === 'CLOSED') throw new HttpError(409, 'TARGET_CLOSED', '目标迭代已归档，请重新选择')
   }
-  const items = await tx.$queryRaw<Pick<WorkItem, 'id' | 'status'>[]>`
-    SELECT id, status FROM work_items
+  const items = await tx.$queryRaw<Array<Pick<WorkItem, 'id' | 'status'> & { due_date: Date | null }>>`
+    SELECT id, status, due_date FROM work_items
     WHERE sprint_id = ${sourceId} AND id IN (${Prisma.join(ids)})
     ORDER BY id FOR UPDATE`
   if (items.length !== ids.length || items.some(i => !UNFINISHED_STATUSES.includes(i.status))) {
@@ -81,9 +82,19 @@ export async function carryOver(
       ? await tx.sprint.update({ where, data: { status: 'ACTIVE', closedAt: null } })
       : await tx.sprint.findUniqueOrThrow({ where })
   }
+  const targetEndDateStr = formatDateOnly(target.endDate)
+  const moveData: Prisma.WorkItemUncheckedUpdateManyInput = {
+    sprintId: target.id,
+    carryOverCount: { increment: 1 },
+    ...(dueDateStrategy === 'sync_target_end'
+      ? { dueDate: new Date(`${targetEndDateStr}T00:00:00.000Z`) }
+      : dueDateStrategy === 'clear'
+        ? { dueDate: null }
+        : {})
+  }
   const moved = await tx.workItem.updateMany({
     where: { id: { in: ids }, sprintId: sourceId, status: { in: UNFINISHED_STATUSES } },
-    data: { sprintId: target.id, carryOverCount: { increment: 1 } }
+    data: moveData
   })
   if (moved.count !== ids.length) throw new HttpError(409, 'ITEMS_CHANGED', '需求已变更，请重新预览后结转')
 
@@ -93,11 +104,43 @@ export async function carryOver(
       statusAtCarry: item.status, operatorId
     }))
   })
+  const extraLogs: Prisma.WorkItemLogCreateManyInput[] = []
+  if (dueDateStrategy === 'sync_target_end') {
+    for (const item of items) {
+      const oldDue = item.due_date ? formatDateOnly(item.due_date) : '未设置'
+      if (oldDue !== targetEndDateStr) {
+        extraLogs.push({
+          workItemId: item.id,
+          operatorId,
+          action: 'UPDATE',
+          fieldName: '截止日期',
+          oldValue: oldDue,
+          newValue: targetEndDateStr
+        })
+      }
+    }
+  } else if (dueDateStrategy === 'clear') {
+    for (const item of items) {
+      if (item.due_date) {
+        extraLogs.push({
+          workItemId: item.id,
+          operatorId,
+          action: 'UPDATE',
+          fieldName: '截止日期',
+          oldValue: formatDateOnly(item.due_date),
+          newValue: '未设置'
+        })
+      }
+    }
+  }
   await tx.workItemLog.createMany({
-    data: ids.map(workItemId => ({
-      workItemId, operatorId, action: 'CARRY_OVER', fieldName: 'sprint',
-      oldValue: source.name, newValue: target.name
-    }))
+    data: [
+      ...ids.map(workItemId => ({
+        workItemId, operatorId, action: 'CARRY_OVER', fieldName: 'sprint',
+        oldValue: source.name, newValue: target.name
+      })),
+      ...extraLogs
+    ]
   })
   if (closeSource) {
     await tx.sprint.update({ where: { id: sourceId }, data: { status: 'CLOSED', closedAt: new Date() } })

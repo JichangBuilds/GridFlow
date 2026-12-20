@@ -10,7 +10,12 @@ import { extractRoleSummaries } from './rbac.js'
 
 export function formatDateOnly(d: Date | string | null | undefined): string {
   if (!d) return ''
-  return dayjs(d).format('YYYY-MM-DD')
+  if (typeof d === 'string') {
+    const trimmed = d.trim()
+    if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10)
+    return dayjs(trimmed).format('YYYY-MM-DD')
+  }
+  return d.toISOString().slice(0, 10)
 }
 
 export function formatYunxiaoBinding(
@@ -91,7 +96,7 @@ export function formatUser(
 export const WORK_ITEM_INCLUDE = {
   project: { select: { id: true, name: true, color: true, category: true } },
   owner: { select: { id: true, realName: true, username: true } },
-  sprint: { select: { id: true, name: true, status: true } },
+  sprint: { select: { id: true, name: true, status: true, endDate: true } },
   feedbackLinks: {
     select: {
       feedback: {
@@ -148,9 +153,18 @@ export function formatWorkItem(item: WorkItemWithRelations) {
     ownerId: item.ownerId,
     owner: item.owner,
     sprintId: item.sprintId,
-    sprint: item.sprint,
+    sprint: item.sprint
+      ? {
+          id: item.sprint.id,
+          name: item.sprint.name,
+          status: item.sprint.status,
+          endDate: formatDateOnly(item.sprint.endDate)
+        }
+      : null,
     status: item.status,
     carryOverCount: item.carryOverCount,
+    dueDate: item.dueDate ? formatDateOnly(item.dueDate) : null,
+    completedAt: item.completedAt ? item.completedAt.toISOString() : null,
     remark: item.remark,
     sortOrder: item.sortOrder,
     releaseVersion: item.releaseVersion,

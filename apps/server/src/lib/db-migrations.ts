@@ -2115,5 +2115,28 @@ CREATE TABLE IF NOT EXISTS \`app_release_packages\` (
           "ALTER TABLE `app_release_packages` MODIFY COLUMN `status` ENUM('DRAFT', 'PUBLISHED', 'DISABLED', 'ROLLED_BACK', 'ARCHIVED') NOT NULL DEFAULT 'DRAFT'"
       }
     ]
+  },
+  {
+    id: '20261220_019_work_item_due_and_completed_at',
+    description: '为研发工作项新增计划截止日期 due_date 与实际完成时间 completed_at',
+    columns: [
+      {
+        table: 'work_items',
+        column: 'due_date',
+        definitionSql: 'DATE NULL'
+      },
+      {
+        table: 'work_items',
+        column: 'completed_at',
+        definitionSql: 'DATETIME(3) NULL'
+      }
+    ],
+    indexes: [
+      {
+        table: 'work_items',
+        indexName: 'work_items_due_date_idx',
+        createSql: 'CREATE INDEX `work_items_due_date_idx` ON `work_items`(`due_date`)'
+      }
+    ]
   }
 ]

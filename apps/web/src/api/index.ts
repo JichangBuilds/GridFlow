@@ -1,4 +1,5 @@
 import type {
+  CarryOverDueDateStrategy,
   CarryOverRecordDTO,
   HuaweiObsAccessMode,
   HuaweiObsAcl,
@@ -31,6 +32,7 @@ import type {
   UserEffectivePermissionsDTO,
   UserRole,
   WorkItemDTO,
+  WorkItemDueFilter,
   WorkItemLogDTO,
   WorkItemPriority,
   WorkItemStatus,
@@ -344,6 +346,7 @@ export const sprintApi = {
       newSprint?: { name: string; startDate: string; endDate: string; goal?: string }
       activateTarget?: boolean
       closeSource?: boolean
+      dueDateStrategy?: CarryOverDueDateStrategy
     }
   ) {
     const { data } = await apiClient.post<{ movedCount: number; targetSprint: SprintDTO | null }>(
@@ -374,11 +377,12 @@ export interface WorkItemQueryParams {
   keyword?: string
   onlyCarriedOver?: boolean
   onlyMine?: boolean
+  dueState?: WorkItemDueFilter | ''
   year?: string
   month?: string
   page?: number
   pageSize?: number
-  sortBy?: 'default' | 'code' | 'priority' | 'status' | 'project' | 'sprint' | 'updatedAt' | 'createdAt'
+  sortBy?: 'default' | 'code' | 'priority' | 'status' | 'project' | 'sprint' | 'dueDate' | 'updatedAt' | 'createdAt'
   sortDir?: 'asc' | 'desc'
 }
 
@@ -399,6 +403,8 @@ export interface WorkItemPagedResponse {
     notStarted: number
     unscheduled: number
     carriedOver: number
+    overdue?: number
+    dueSoon?: number
     completionRate: number
     releaseRate: number
     byProject: Array<{ projectId: number; name: string; color: string; total: number; done: number }>
@@ -419,6 +425,7 @@ export interface CreateWorkItemPayload {
   ownerId?: number | null
   sprintId?: number | null
   status?: WorkItemStatus
+  dueDate?: string | null
   remark?: string | null
 }
 
@@ -436,6 +443,7 @@ function serializeWorkItemParams(params: WorkItemQueryParams) {
   if (params.keyword?.trim()) query.keyword = params.keyword.trim()
   if (params.onlyCarriedOver) query.onlyCarriedOver = true
   if (params.onlyMine) query.onlyMine = true
+  if (params.dueState) query.dueState = params.dueState
   if (params.year) query.year = params.year
   if (params.month) query.month = params.month
   if (params.page !== undefined) query.page = params.page
@@ -488,6 +496,7 @@ export const workItemApi = {
       ownerId: number | null
       sprintId: number | null
       status: WorkItemStatus
+      dueDate: string | null
     }>
   ) {
     const { data } = await apiClient.post<{ items: WorkItemDTO[]; count: number }>(
@@ -553,6 +562,7 @@ export interface ExcelPreviewResponse {
     ownerName: string | null
     sprintSheetKey: string | null
     status: WorkItemStatus
+    dueDate?: string | null
     remark: string | null
     isDuplicateCode: boolean
     sourceSheets: string[]
@@ -650,6 +660,8 @@ export interface AnalyticsOverview {
     inProgress: number
     notStarted: number
     carriedOver: number
+    overdue?: number
+    dueSoon?: number
     completionRate: number
     releaseRate: number
   }

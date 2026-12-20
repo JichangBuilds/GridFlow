@@ -7,7 +7,8 @@ import { HttpError } from '../../lib/errors.js'
 import { allocateWorkItemCodes } from '../../lib/code-gen.js'
 import { runWithImportReceipt } from '../../lib/idempotency.js'
 import { assignDefaultMemberRole, invalidateRbacCache } from '../../lib/rbac.js'
-import { projectSortAllocator } from '../work-items/service.js'
+import { isValidDateOnly } from '@proj-manager/shared'
+import { computeLifecycleTimestampPatch, projectSortAllocator, toDbDateOnly } from '../work-items/service.js'
 import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 
 export const commitImportSchema = z.object({
@@ -49,6 +50,12 @@ export const commitImportSchema = z.object({
         'PENDING_RELEASE',
         'RELEASED'
       ]),
+      dueDate: z
+        .string()
+        .trim()
+        .refine((v) => isValidDateOnly(v), '截止日期格式应为 YYYY-MM-DD')
+        .nullable()
+        .optional(),
       remark: z.string().nullable().optional()
     })
   )
@@ -188,10 +195,10 @@ async function writeSchedule(
   const existingItemsList = incomingCodes.length
     ? await tx.workItem.findMany({
         where: { code: { in: incomingCodes } },
-        select: { id: true, code: true }
+        select: { id: true, code: true, status: true, completedAt: true, releasedAt: true }
       })
     : []
-  const existingByCode = new Map(existingItemsList.map((e) => [e.code, e.id]))
+  const existingByCode = new Map(existingItemsList.map((e) => [e.code, e]))
 
   const generated = await allocateWorkItemCodes(
     tx, payload.items.filter(row => !row.code).map(row => row.type), incomingCodes
@@ -207,14 +214,20 @@ async function writeSchedule(
     const sprintId = row.sprintSheetKey ? (sprintMap.get(row.sprintSheetKey) ?? null) : null
     const code = row.code || generated[cursor++]
 
-    const existingId = existingByCode.get(code)
-    if (existingId) {
+    const existingMeta = existingByCode.get(code)
+    if (existingMeta) {
       if (payload.conflictStrategy === 'skip') {
         summary.skippedItems++
         continue
       }
+      const lifecycle = computeLifecycleTimestampPatch(
+        existingMeta.status,
+        row.status,
+        existingMeta.completedAt,
+        existingMeta.releasedAt
+      )
       await tx.workItem.update({
-        where: { id: existingId },
+        where: { id: existingMeta.id },
         data: {
           projectId,
           moduleName: row.moduleName,
@@ -224,18 +237,22 @@ async function writeSchedule(
           ownerId,
           sprintId,
           status: row.status,
+          ...lifecycle,
+          // 旧模板不带截止日期列（dueDate 为 undefined）时保留库中原有截止日期
+          ...(row.dueDate !== undefined ? { dueDate: toDbDateOnly(row.dueDate) } : {}),
           remark: row.remark || null
         }
       })
       pendingLogs.push({
-        workItemId: existingId,
+        workItemId: existingMeta.id,
         operatorId: user.id,
         action: 'IMPORT_OVERWRITE',
         newValue: `从 Excel 覆盖更新（状态：${row.status}）`
       })
-      overwritten.add(existingId)
+      overwritten.add(existingMeta.id)
       summary.updatedItems++
     } else {
+      const lifecycle = computeLifecycleTimestampPatch(null, row.status, null, null)
       const created = await tx.workItem.create({
         data: {
           code,
@@ -247,12 +264,21 @@ async function writeSchedule(
           ownerId,
           sprintId,
           status: row.status,
+          dueDate: toDbDateOnly(row.dueDate),
+          completedAt: lifecycle.completedAt ?? null,
+          releasedAt: lifecycle.releasedAt ?? null,
           remark: row.remark || null,
           sortOrder: nextSort(projectId),
           createdById: user.id
         }
       })
-      existingByCode.set(created.code, created.id)
+      existingByCode.set(created.code, {
+        id: created.id,
+        code: created.code,
+        status: created.status,
+        completedAt: created.completedAt,
+        releasedAt: created.releasedAt
+      })
       pendingLogs.push({
         workItemId: created.id,
         operatorId: user.id,

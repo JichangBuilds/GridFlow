@@ -6,10 +6,13 @@ import {
   canDeleteWorkItem,
   canEditWorkItem,
   canManageAllWorkItems,
+  DONE_STATUSES,
   formatRichTextSummary,
+  getLocalTodayDateOnly,
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
+  isValidDateOnly,
   isWorkItemInClosedSprint,
   WORK_ITEM_READ_PERMISSIONS,
   type WorkItemPriority,
@@ -18,11 +21,24 @@ import {
 } from '@proj-manager/shared'
 import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { HttpError } from '../../lib/errors.js'
-import { createWorkItems, deleteWorkItems, returnWorkItemsToFeedback } from './service.js'
-import { formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
+import {
+  computeLifecycleTimestampPatch,
+  createWorkItems,
+  deleteWorkItems,
+  returnWorkItemsToFeedback,
+  toDbDateOnly
+} from './service.js'
+import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 import { lockSprints } from '../sprints/locks.js'
 import type { Prisma } from '@prisma/client'
+
+const dueDateSchema = z
+  .string()
+  .trim()
+  .refine((v) => isValidDateOnly(v), '截止日期格式应为 YYYY-MM-DD')
+  .nullable()
+  .optional()
 
 const typeEnum = z.enum(['REQ', 'BUG', 'RESEARCH', 'OTHER'])
 const priorityEnum = z.enum(['P0', 'P1', 'P2'])
@@ -45,6 +61,7 @@ const createWorkItemSchema = z.object({
   ownerId: z.number().int().positive().nullable().optional(),
   sprintId: z.number().int().positive().nullable().optional(),
   status: statusEnum.optional(),
+  dueDate: dueDateSchema,
   remark: z.string().trim().nullable().optional()
 })
 
@@ -61,6 +78,7 @@ const updateWorkItemSchema = z.object({
   ownerId: z.number().int().positive().nullable().optional(),
   sprintId: z.number().int().positive().nullable().optional(),
   status: statusEnum.optional(),
+  dueDate: dueDateSchema,
   remark: z.string().trim().nullable().optional(),
   sortOrder: z.number().int().optional()
 })
@@ -72,7 +90,8 @@ const batchUpdateSchema = z.object({
     priority: priorityEnum.optional(),
     ownerId: z.number().int().positive().nullable().optional(),
     sprintId: z.number().int().positive().nullable().optional(),
-    status: statusEnum.optional()
+    status: statusEnum.optional(),
+    dueDate: dueDateSchema
   })
 })
 
@@ -172,6 +191,7 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
       keyword?: string
       onlyCarriedOver?: string
       onlyMine?: string
+      dueState?: string
       backlogTab?: string
       year?: string
       month?: string
@@ -269,6 +289,32 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
       andConditions.push({ carryOverCount: { gt: 0 } })
     }
 
+    if (q.dueState) {
+      const todayStr = getLocalTodayDateOnly()
+      const todayDate = toDbDateOnly(todayStr)!
+      const weekEndDate = toDbDateOnly(dayjs(todayStr).add(7, 'day').format('YYYY-MM-DD'))!
+      if (q.dueState === 'overdue') {
+        andConditions.push({
+          dueDate: { not: null, lt: todayDate },
+          status: { notIn: DONE_STATUSES }
+        })
+      } else if (q.dueState === 'today') {
+        andConditions.push({
+          dueDate: todayDate,
+          status: { notIn: DONE_STATUSES }
+        })
+      } else if (q.dueState === 'week') {
+        andConditions.push({
+          dueDate: { gte: todayDate, lte: weekEndDate },
+          status: { notIn: DONE_STATUSES }
+        })
+      } else if (q.dueState === 'has_due') {
+        andConditions.push({ dueDate: { not: null } })
+      } else if (q.dueState === 'no_due') {
+        andConditions.push({ dueDate: null })
+      }
+    }
+
     if (q.keyword?.trim()) {
       const kw = q.keyword.trim()
       andConditions.push({
@@ -364,6 +410,23 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         break
     }
 
+    const isDueDateSort = q.sortBy === 'dueDate'
+    const compareByDueDate = (
+      a: { dueDate: Date | null; projectSortOrder: number; sortOrder: number; id: number },
+      b: { dueDate: Date | null; projectSortOrder: number; sortOrder: number; id: number }
+    ) => {
+      const ad = a.dueDate ? formatDateOnly(a.dueDate) : null
+      const bd = b.dueDate ? formatDateOnly(b.dueDate) : null
+      if (ad && !bd) return -1
+      if (!ad && bd) return 1
+      if (ad && bd && ad !== bd) {
+        return dir === 'asc' ? ad.localeCompare(bd) : bd.localeCompare(ad)
+      }
+      if (a.projectSortOrder !== b.projectSortOrder) return a.projectSortOrder - b.projectSortOrder
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder
+      return a.id - b.id
+    }
+
     const usePagination = q.page !== undefined || q.pageSize !== undefined || q.includeSummary === 'true'
 
     if (!usePagination) {
@@ -372,27 +435,36 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         include: WORK_ITEM_INCLUDE,
         orderBy
       })
+      if (isDueDateSort) {
+        items.sort((a, b) => {
+          const ad = a.dueDate ? formatDateOnly(a.dueDate) : null
+          const bd = b.dueDate ? formatDateOnly(b.dueDate) : null
+          if (ad && !bd) return -1
+          if (!ad && bd) return 1
+          if (ad && bd && ad !== bd) {
+            return dir === 'asc' ? ad.localeCompare(bd) : bd.localeCompare(ad)
+          }
+          return 0
+        })
+      }
       return { items: items.map(formatWorkItem) }
     }
 
     const page = Math.max(1, Number(q.page) || 1)
     const pageSize = Math.min(200, Math.max(10, Number(q.pageSize) || 50))
 
-    const [items, filteredRows, allSprints, unscheduledCodes] = await Promise.all([
-      prisma.workItem.findMany({
-        where,
-        include: WORK_ITEM_INCLUDE,
-        orderBy,
-        skip: (page - 1) * pageSize,
-        take: pageSize
-      }),
+    let items: Array<Prisma.WorkItemGetPayload<{ include: typeof WORK_ITEM_INCLUDE }>>
+    const [filteredRows, allSprints, unscheduledCodes] = await Promise.all([
       prisma.workItem.findMany({
         where,
         select: {
+          id: true,
           status: true,
+          dueDate: true,
+          sortOrder: true,
           carryOverCount: true,
           projectId: true,
-          project: { select: { name: true, color: true } },
+          project: { select: { name: true, color: true, sortOrder: true } },
           ownerId: true,
           owner: { select: { realName: true } }
         }
@@ -407,6 +479,36 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
       })
     ])
 
+    if (isDueDateSort) {
+      // MySQL 不支持 NULLS LAST，先按有效日期排序确保未设置截止日的记录统一沉底
+      const sortedIds = [...filteredRows]
+        .map((r) => ({
+          id: r.id,
+          dueDate: r.dueDate,
+          projectSortOrder: r.project.sortOrder,
+          sortOrder: r.sortOrder
+        }))
+        .sort(compareByDueDate)
+        .slice((page - 1) * pageSize, page * pageSize)
+        .map((r) => r.id)
+      const fetched = sortedIds.length
+        ? await prisma.workItem.findMany({
+            where: { id: { in: sortedIds } },
+            include: WORK_ITEM_INCLUDE
+          })
+        : []
+      const byId = new Map(fetched.map((row) => [row.id, row]))
+      items = sortedIds.map((id) => byId.get(id)!).filter(Boolean)
+    } else {
+      items = await prisma.workItem.findMany({
+        where,
+        include: WORK_ITEM_INCLUDE,
+        orderBy,
+        skip: (page - 1) * pageSize,
+        take: pageSize
+      })
+    }
+
     const total = filteredRows.length
     let released = 0
     let completed = 0
@@ -415,6 +517,10 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
     let notStarted = 0
     let unscheduled = 0
     let carriedOver = 0
+    let overdue = 0
+    let dueSoon = 0
+    const todayStr = getLocalTodayDateOnly()
+    const soonLimitStr = dayjs(todayStr).add(2, 'day').format('YYYY-MM-DD')
 
     const byProjectMap = new Map<number, { projectId: number; name: string; color: string; total: number; done: number }>()
     const byOwnerMap = new Map<string, { ownerId: number | null; name: string; total: number; done: number }>()
@@ -430,6 +536,11 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
       if (r.carryOverCount > 0) carriedOver++
 
       const isDone = r.status === 'RELEASED' || r.status === 'COMPLETED'
+      if (!isDone && r.dueDate) {
+        const dStr = formatDateOnly(r.dueDate)
+        if (dStr < todayStr) overdue++
+        else if (dStr <= soonLimitStr) dueSoon++
+      }
       if (!byProjectMap.has(r.projectId)) {
         byProjectMap.set(r.projectId, {
           projectId: r.projectId,
@@ -489,6 +600,8 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         notStarted,
         unscheduled,
         carriedOver,
+        overdue,
+        dueSoon,
         completionRate: total > 0 ? Math.round((doneTotal / total) * 100) : 0,
         releaseRate: total > 0 ? Math.round((released / total) * 100) : 0,
         byProject: Array.from(byProjectMap.values()).sort((a, b) => b.total - a.total),
@@ -609,9 +722,24 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         }
       }
 
+      const updateData: Prisma.WorkItemUncheckedUpdateInput = {
+        ...patch,
+        ...(patch.dueDate !== undefined ? { dueDate: toDbDateOnly(patch.dueDate) } : {})
+      }
+
+      if (patch.status !== undefined) {
+        const lifecycle = computeLifecycleTimestampPatch(
+          existing.status,
+          patch.status,
+          existing.completedAt,
+          existing.releasedAt
+        )
+        Object.assign(updateData, lifecycle)
+      }
+
       const next = await tx.workItem.update({
         where: { id },
-        data: patch,
+        data: updateData,
         include: WORK_ITEM_INCLUDE
       })
 
@@ -641,6 +769,14 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
       }
       if (patch.sprintId !== undefined) {
         pushLog('SCHEDULE', '所属迭代', existing.sprint?.name || '未排期', next.sprint?.name || '未排期')
+      }
+      if (patch.dueDate !== undefined) {
+        pushLog(
+          'UPDATE',
+          '截止日期',
+          existing.dueDate ? formatDateOnly(existing.dueDate) : '未设置',
+          next.dueDate ? formatDateOnly(next.dueDate) : '未设置'
+        )
       }
       if (patch.priority !== undefined) {
         pushLog(
@@ -764,13 +900,25 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
 
         const results = []
         for (const item of existingItems) {
-          const itemPatch: Prisma.WorkItemUncheckedUpdateInput = { ...data }
+          const itemPatch: Prisma.WorkItemUncheckedUpdateInput = {
+            ...data,
+            ...(data.dueDate !== undefined ? { dueDate: toDbDateOnly(data.dueDate) } : {})
+          }
           if (data.sprintId !== undefined && data.status === undefined) {
             if (data.sprintId !== null && item.status === 'UNSCHEDULED') {
               itemPatch.status = 'NOT_STARTED'
             } else if (data.sprintId === null && item.status === 'NOT_STARTED') {
               itemPatch.status = 'UNSCHEDULED'
             }
+          }
+          if (itemPatch.status !== undefined && typeof itemPatch.status === 'string') {
+            const lifecycle = computeLifecycleTimestampPatch(
+              item.status,
+              itemPatch.status as WorkItemStatus,
+              item.completedAt,
+              item.releasedAt
+            )
+            Object.assign(itemPatch, lifecycle)
           }
 
           const next = await tx.workItem.update({

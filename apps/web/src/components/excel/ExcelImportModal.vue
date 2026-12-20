@@ -332,6 +332,11 @@ async function handleCommit() {
           </el-table-column>
           <el-table-column prop="description" label="详细描述" min-width="200" show-overflow-tooltip />
           <el-table-column prop="ownerName" label="负责人" width="78" />
+          <el-table-column label="截止日期" width="98" align="center">
+            <template #default="{ row }">
+              <span class="font-mono-code text-xs text-slate-600">{{ row.dueDate || '—' }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="状态" width="84">
             <template #default="{ row }">
               <span

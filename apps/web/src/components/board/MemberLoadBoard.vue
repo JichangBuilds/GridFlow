@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { Paperclip, Picture } from '@element-plus/icons-vue'
 import { getStatusMeta, parseRichContent, type WorkItemDTO } from '@proj-manager/shared'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
+import DueDateBadge from '@/components/common/DueDateBadge.vue'
 
 const props = defineProps<{
   items: WorkItemDTO[]
@@ -186,7 +187,14 @@ function getRowMediaSummary(item: WorkItemDTO) {
                 <div class="text-xs text-slate-400 truncate">
                   {{ item.project?.name }}{{ item.moduleName ? ` / ${item.moduleName}` : '' }}
                 </div>
-                <CarryOverBadge v-if="item.carryOverCount > 0" :count="item.carryOverCount" compact />
+                <div class="flex items-center gap-1 shrink-0">
+                  <DueDateBadge
+                    v-if="item.dueDate && !['COMPLETED', 'RELEASED'].includes(item.status)"
+                    :item="item"
+                    compact
+                  />
+                  <CarryOverBadge v-if="item.carryOverCount > 0" :count="item.carryOverCount" compact />
+                </div>
               </div>
               <div class="text-xs text-slate-800 line-clamp-2 leading-relaxed">
                 {{ getRowMediaSummary(item).title }}

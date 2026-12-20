@@ -11,6 +11,7 @@ import {
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
+  getWorkItemDueMeta,
   isWorkItemInClosedSprint,
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_STATUS_LIST,
@@ -28,6 +29,7 @@ import { useFeedbackStore } from '@/stores/feedback'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
+import DueDateBadge from '@/components/common/DueDateBadge.vue'
 import RichImageField from '@/components/common/RichImageField.vue'
 import AppDrawer from '@/components/common/AppDrawer.vue'
 
@@ -134,8 +136,28 @@ const FIELD_LABELS: Record<string, string> = {
   owner: '负责人',
   sprintId: '所属迭代',
   sprint: '所属迭代',
+  dueDate: '截止日期',
+  completedAt: '完成时间',
   status: '完成状态',
   remark: '补充备注'
+}
+
+const currentDueMeta = computed(() => (props.item ? getWorkItemDueMeta(props.item) : null))
+const isDueBeyondSprintEnd = computed(() =>
+  Boolean(
+    props.item?.dueDate &&
+      props.item?.sprint?.endDate &&
+      props.item.sprint.status !== 'CLOSED' &&
+      props.item.dueDate > props.item.sprint.endDate
+  )
+)
+
+function handleDueDateChange(v: string | null) {
+  const next = v || null
+  if (next && props.item?.sprint?.endDate && next > props.item.sprint.endDate) {
+    ElMessage.info(`提示：该截止日（${next}）晚于所属迭代结束日（${props.item.sprint.endDate}）`)
+  }
+  void patchMeta({ dueDate: next }, next ? `截止日期已设为 ${next}` : '已清空截止日期')
 }
 
 function formatFieldLabel(name: string) {
@@ -479,7 +501,7 @@ function formatTime(iso: string) {
           </el-select>
         </label>
 
-        <label class="prop-field prop-field-wide">
+        <label class="prop-field">
           <span class="prop-label">功能模块</span>
           <input
             v-model="editModule"
@@ -494,8 +516,42 @@ function formatTime(iso: string) {
           </datalist>
         </label>
 
+        <label class="prop-field">
+          <span class="prop-label flex items-center justify-between gap-2">
+            <span>计划截止日期</span>
+            <button
+              v-if="item.sprint?.endDate && item.dueDate !== item.sprint.endDate && item.sprint.status !== 'CLOSED'"
+              type="button"
+              class="text-[10.5px] font-normal text-blue-600 hover:underline bg-transparent border-0 p-0 cursor-pointer"
+              @click.prevent="handleDueDateChange(item.sprint.endDate)"
+            >
+              设为迭代结束日
+            </button>
+          </span>
+          <el-date-picker
+            :model-value="item.dueDate"
+            type="date"
+            size="small"
+            clearable
+            value-format="YYYY-MM-DD"
+            :placeholder="item.sprint?.endDate && item.sprint.status !== 'CLOSED' ? `随迭代 (${item.sprint.endDate})` : '未设置'"
+            class="w-full"
+            :disabled="patchingMeta"
+            @update:model-value="handleDueDateChange"
+          />
+          <span v-if="isDueBeyondSprintEnd" class="text-[10.5px] text-amber-700 leading-tight">
+            晚于所属迭代结束日（{{ item.sprint?.endDate }}）
+          </span>
+        </label>
+
         <div class="prop-meta-foot">
           <span>创建于 <b class="font-mono-code">{{ formatTime(item.createdAt) }}</b></span>
+          <span v-if="item.completedAt">
+            完成于 <b class="font-mono-code">{{ formatTime(item.completedAt) }}</b>
+            <template v-if="currentDueMeta && (currentDueMeta.state === 'DONE_ON_TIME' || currentDueMeta.state === 'DONE_LATE')">
+              · {{ currentDueMeta.label }}
+            </template>
+          </span>
           <span>延期结转 <b>{{ item.carryOverCount > 0 ? `${item.carryOverCount} 次` : '无' }}</b></span>
         </div>
       </div>
@@ -558,6 +614,14 @@ function formatTime(iso: string) {
           <div>
             <span class="text-slate-400">延期结转：</span>
             <span class="text-slate-700">{{ item.carryOverCount > 0 ? `${item.carryOverCount} 次` : '无' }}</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="text-slate-400">截止日期：</span>
+            <DueDateBadge :item="item" show-empty-placeholder />
+          </div>
+          <div v-if="item.completedAt">
+            <span class="text-slate-400">完成时间：</span>
+            <span class="text-slate-600 font-mono-code">{{ formatTime(item.completedAt) }}</span>
           </div>
         </div>
       </template>

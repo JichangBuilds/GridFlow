@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs'
 import dayjs from 'dayjs'
 import {
+  isValidDateOnly,
   PRIORITY_LABEL_TO_ENUM,
   STATUS_LABEL_TO_ENUM,
   TYPE_LABEL_TO_ENUM,
@@ -22,6 +23,7 @@ export interface ParsedExcelItem {
   ownerName: string | null
   sprintSheetKey: string | null
   status: WorkItemStatus
+  dueDate: string | null
   remark: string | null
   isDuplicateCode: boolean
   sourceSheets: string[]
@@ -175,6 +177,38 @@ function suggestSprintDates(monthStr: string, sheetName: string): {
   }
 }
 
+function parseExcelDueDate(cell: ExcelJS.Cell | undefined, mergedText: string | undefined): string | null {
+  const tryString = (raw: string): string | null => {
+    const text = raw.trim()
+    if (!text || text === '-' || text === '—' || text === '无') return null
+    const full = text.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/)
+    if (full) {
+      const candidate = `${full[1]}-${full[2].padStart(2, '0')}-${full[3].padStart(2, '0')}`
+      return isValidDateOnly(candidate) ? candidate : null
+    }
+    return null
+  }
+  if (mergedText) {
+    const parsedMerged = tryString(mergedText)
+    if (parsedMerged) return parsedMerged
+  }
+  if (!cell) return null
+  const val = cell.value
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    const candidate = val.toISOString().slice(0, 10)
+    return isValidDateOnly(candidate) ? candidate : null
+  }
+  if (val && typeof val === 'object' && 'result' in val) {
+    const res = val.result
+    if (res instanceof Date && !Number.isNaN(res.getTime())) {
+      const candidate = res.toISOString().slice(0, 10)
+      return isValidDateOnly(candidate) ? candidate : null
+    }
+    if (typeof res === 'string') return tryString(res)
+  }
+  return tryString(extractCellText(cell))
+}
+
 function findHeaderIndexes(ws: ExcelJS.Worksheet): Record<string, number> {
   const headerRow = ws.getRow(1)
   const map: Record<string, number> = {}
@@ -189,7 +223,15 @@ function findHeaderIndexes(ws: ExcelJS.Worksheet): Record<string, number> {
     else if (label === '负责人' || label === '经办人') map.owner = colNumber
     else if (label.includes('目标sprint') || label.includes('所属迭代') || label === '迭代') map.targetSprint = colNumber
     else if (label.includes('完成状态') || label === '状态') map.status = colNumber
-    else if (label === '备注') map.remark = colNumber
+    else if (
+      label.includes('截止日期') ||
+      label.includes('截止时间') ||
+      label.includes('计划完成') ||
+      label === 'deadline' ||
+      label === 'duedate'
+    ) {
+      map.dueDate = colNumber
+    } else if (label === '备注') map.remark = colNumber
   })
   return map
 }
@@ -274,6 +316,9 @@ export async function parseExcelBuffer(
       const rawTargetSprint = headers.targetSprint
         ? getExpandedCellText(ws, mergeLookup, r, headers.targetSprint)
         : ''
+      const dueDate = headers.dueDate
+        ? parseExcelDueDate(ws.getCell(r, headers.dueDate), mergeLookup.get(`${r}:${headers.dueDate}`))
+        : null
       const remark = headers.remark ? getExpandedCellText(ws, mergeLookup, r, headers.remark) || null : null
 
       const key = rawCode || `ROW::${projectName}::${desc.slice(0, 80)}`
@@ -284,9 +329,11 @@ export async function parseExcelBuffer(
           existing.sprintSheetKey = ws.name
           if (ownerName) existing.ownerName = ownerName
           if (rawStatus) existing.status = normalizeStatus(rawStatus, true)
+          if (dueDate) existing.dueDate = dueDate
           if (!existing.moduleName && moduleName) existing.moduleName = moduleName
         } else {
           if (headers.priority) existing.priority = priority
+          if (dueDate && !existing.dueDate) existing.dueDate = dueDate
           if (remark && !existing.remark) existing.remark = remark
         }
         if (!existing.sourceSheets.includes(ws.name)) {
@@ -310,6 +357,7 @@ export async function parseExcelBuffer(
           ownerName,
           sprintSheetKey: inferredSprintKey,
           status: normalizeStatus(rawStatus, Boolean(inferredSprintKey)),
+          dueDate,
           remark,
           isDuplicateCode: false,
           sourceSheets: [ws.name]

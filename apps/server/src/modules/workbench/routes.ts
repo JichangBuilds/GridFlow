@@ -6,9 +6,12 @@ import {
   formatFeedbackDisplayCode,
   formatRichTextSummary,
   getFeedbackStatusMeta,
+  getLocalTodayDateOnly,
   getStatusMeta,
   hasAnyPermission,
   hasPermission,
+  isWorkItemDueSoon,
+  isWorkItemOverdue,
   resolveDefaultWorkbenchMode,
   WORK_ITEM_READ_PERMISSIONS,
   type FeedbackStatus,
@@ -68,15 +71,29 @@ const WORK_ITEM_FIELD_LABELS: Record<string, string> = {
   owner: '负责人',
   sprintId: '所属迭代',
   sprint: '所属迭代',
+  dueDate: '截止日期',
+  completedAt: '完成时间',
   status: '状态',
   remark: '备注'
 }
 
-export function sortMyWorkItems(items: WorkItemDTO[], activeSprintId: number | null): WorkItemDTO[] {
+function getDueUrgencyRank(item: WorkItemDTO, todayStr: string): number {
+  if (isWorkItemOverdue(item, todayStr)) return 0
+  if (isWorkItemDueSoon(item, 0, todayStr)) return 1
+  if (isWorkItemDueSoon(item, 2, todayStr)) return 2
+  return 3
+}
+
+export function sortMyWorkItems(items: WorkItemDTO[], activeSprintId: number | null, todayStr?: string): WorkItemDTO[] {
+  const today = todayStr || getLocalTodayDateOnly()
   return [...items].sort((a, b) => {
     const aInActive = activeSprintId !== null && a.sprintId === activeSprintId ? 0 : 1
     const bInActive = activeSprintId !== null && b.sprintId === activeSprintId ? 0 : 1
     if (aInActive !== bInActive) return aInActive - bInActive
+
+    const aUrg = getDueUrgencyRank(a, today)
+    const bUrg = getDueUrgencyRank(b, today)
+    if (aUrg !== bUrg) return aUrg - bUrg
 
     const pDiff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
     if (pDiff !== 0) return pDiff
@@ -95,8 +112,13 @@ export function sortMyWorkItems(items: WorkItemDTO[], activeSprintId: number | n
   })
 }
 
-export function sortRiskWorkItems(items: WorkItemDTO[]): WorkItemDTO[] {
+export function sortRiskWorkItems(items: WorkItemDTO[], todayStr?: string): WorkItemDTO[] {
+  const today = todayStr || getLocalTodayDateOnly()
   return [...items].sort((a, b) => {
+    const aUrg = getDueUrgencyRank(a, today)
+    const bUrg = getDueUrgencyRank(b, today)
+    if (aUrg !== bUrg) return aUrg - bUrg
+
     const pDiff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
     if (pDiff !== 0) return pDiff
 
@@ -415,8 +437,9 @@ async function loadWorkItemsSection(
   ).length
   const myActiveOpen = myActiveTotal - myActiveDone
 
-  const myOpenFormatted = sortMyWorkItems(myOpenRaw.map(formatWorkItem), activeSprintId)
-  const myCreatedFormatted = sortMyWorkItems(myCreatedOpenRaw.map(formatWorkItem), activeSprintId)
+  const todayStr = getLocalTodayDateOnly()
+  const myOpenFormatted = sortMyWorkItems(myOpenRaw.map(formatWorkItem), activeSprintId, todayStr)
+  const myCreatedFormatted = sortMyWorkItems(myCreatedOpenRaw.map(formatWorkItem), activeSprintId, todayStr)
 
   const myStats = {
     activeTotal: myActiveTotal,
@@ -431,12 +454,19 @@ async function loadWorkItemsSection(
     p0Open: myOpenFormatted.filter((i) => i.priority === 'P0').length,
     bugOpen: myOpenFormatted.filter((i) => i.type === 'BUG').length,
     carriedOverOpen: myOpenFormatted.filter((i) => i.carryOverCount > 0).length,
+    overdueOpen: myOpenFormatted.filter((i) => isWorkItemOverdue(i, todayStr)).length,
+    dueSoonOpen: myOpenFormatted.filter((i) => isWorkItemDueSoon(i, 2, todayStr)).length,
     createdOpen: myCreatedFormatted.length
   }
 
   // Team lists from current sprint
   const riskItemsAll = sortRiskWorkItems(
-    sprintItems.filter((i) => !DONE_STATUS_SET.has(i.status) && (i.priority === 'P0' || i.carryOverCount > 0))
+    sprintItems.filter(
+      (i) =>
+        !DONE_STATUS_SET.has(i.status) &&
+        (i.priority === 'P0' || i.carryOverCount > 0 || isWorkItemOverdue(i, todayStr) || isWorkItemDueSoon(i, 2, todayStr))
+    ),
+    todayStr
   )
   const pendingReleaseAll = [...sprintItems.filter((i) => i.status === 'PENDING_RELEASE')].sort((a, b) => {
     const aMine = a.ownerId === userId ? 0 : 1
@@ -447,13 +477,16 @@ async function loadWorkItemsSection(
     return b.updatedAt.localeCompare(a.updatedAt)
   })
   const unassignedAll = sortRiskWorkItems(
-    sprintItems.filter((i) => i.ownerId === null && !DONE_STATUS_SET.has(i.status))
+    sprintItems.filter((i) => i.ownerId === null && !DONE_STATUS_SET.has(i.status)),
+    todayStr
   )
 
   const teamStats = {
     riskOpenCount: riskItemsAll.length,
     carriedOverOpenCount: sprintItems.filter((i) => i.carryOverCount > 0 && !DONE_STATUS_SET.has(i.status)).length,
     p0OpenCount: sprintItems.filter((i) => i.priority === 'P0' && !DONE_STATUS_SET.has(i.status)).length,
+    overdueOpenCount: sprintItems.filter((i) => isWorkItemOverdue(i, todayStr)).length,
+    dueSoonOpenCount: sprintItems.filter((i) => isWorkItemDueSoon(i, 2, todayStr)).length,
     pendingReleaseCount: pendingReleaseAll.length,
     unassignedOpenCount: unassignedAll.length
   }
