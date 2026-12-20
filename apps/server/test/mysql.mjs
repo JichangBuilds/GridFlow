@@ -7,6 +7,7 @@ import { PrismaClient } from '@prisma/client'
 import Fastify from 'fastify'
 import { registerErrorHandler } from '../src/lib/errors.ts'
 import { sprintRoutes } from '../src/modules/sprints/routes.ts'
+import { personalOpenStats } from '../src/modules/workbench/personal.ts'
 import { excelRoutes } from '../src/modules/excel/routes.ts'
 import { workItemRoutes } from '../src/modules/work-items/routes.ts'
 import { feedbackRoutes } from '../src/modules/feedback/routes.ts'
@@ -67,7 +68,7 @@ function scenario(name, run) {
         const feedback = (boardId, seqNo, data = {}) => tx.customerFeedbackItem.create({ data: {
           boardId, seqNo, reportedAt: new Date(), content: key, ...data
         } })
-        await run({ tx, request, key, projectId, sprint, item, board, feedback })
+        await run({ tx, request, key, user, projectId, sprint, item, board, feedback })
       } finally {
         await app.close()
       }
@@ -370,4 +371,25 @@ scenario('客户反馈转入迭代后可退回客户反馈池，且启动修复�
   assert.notEqual(await tx.workItem.findUnique({ where: { id: pureBacklog.id } }), null)
   assert.equal(await tx.feedbackWorkItemLink.count({ where: { feedbackId: fb3.id } }), 0)
   assert.equal((await tx.customerFeedbackItem.findUnique({ where: { id: fb3.id } })).status, 'CONFIRMED')
+})
+
+scenario('工作台个人统计不受 60/24 条卡片上限影响，排除完成和归档任务', async ({ tx, user, key, projectId, sprint, item }) => {
+  const owned = { ownerId: user.id, createdById: user.id }
+  assert.equal((await personalOpenStats(tx, user.id, '2026-12-20')).allOpenTotal, 0)
+  await tx.workItem.createMany({ data: Array.from({ length: 60 }, (_, i) => ({
+    ...owned, code: key + i, projectId, description: key,
+    dueDate: i < 3 ? new Date(['2026-12-20', '2026-12-22', '2026-12-23'][i]) : null
+  })) })
+  const risk = { ...owned, priority: 'P0', type: 'BUG', carryOverCount: 1, dueDate: new Date('2026-12-19') }
+  await item('old', risk)
+  const closed = await sprint('closed')
+  await tx.sprint.update({ where: { id: closed.id }, data: { status: 'CLOSED' } })
+  await item('closed', { ...risk, sprintId: closed.id })
+  await item('done', { ...risk, status: 'COMPLETED' })
+  await item('released', { ...risk, status: 'RELEASED' })
+  await item('created', { createdById: user.id })
+  assert.deepEqual(await personalOpenStats(tx, user.id, '2026-12-20'), {
+    allOpenTotal: 61, createdOpen: 62, p0Open: 1, bugOpen: 1,
+    carriedOverOpen: 1, overdueOpen: 1, dueSoonOpen: 2
+  })
 })

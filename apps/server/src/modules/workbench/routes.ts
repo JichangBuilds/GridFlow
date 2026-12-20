@@ -32,6 +32,7 @@ import {
   type WorkbenchWorkItemsSectionDTO
 } from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
+import { personalOpenStats } from './personal.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { domainExpiry, isWarning, miniExpiry, serverExpiry } from '../assets/formatters.js'
 
@@ -328,7 +329,8 @@ async function loadWorkItemsSection(
   sprint: WorkbenchSprintSummaryDTO | null
   workItems: WorkbenchWorkItemsSectionDTO
 }> {
-  const [sprints, backlogCount, myOpenRaw, myCreatedOpenRaw] = await Promise.all([
+  const todayStr = getLocalTodayDateOnly()
+  const [sprints, backlogCount, openStats, myOpenRaw, myCreatedOpenRaw] = await Promise.all([
     prisma.sprint.findMany({
       orderBy: [{ startDate: 'desc' }, { id: 'desc' }],
       take: 10
@@ -336,6 +338,7 @@ async function loadWorkItemsSection(
     prisma.workItem.count({
       where: { sprintId: null }
     }),
+    personalOpenStats(prisma, userId, todayStr),
     prisma.workItem.findMany({
       where: {
         ownerId: userId,
@@ -437,7 +440,6 @@ async function loadWorkItemsSection(
   ).length
   const myActiveOpen = myActiveTotal - myActiveDone
 
-  const todayStr = getLocalTodayDateOnly()
   const myOpenFormatted = sortMyWorkItems(myOpenRaw.map(formatWorkItem), activeSprintId, todayStr)
   const myCreatedFormatted = sortMyWorkItems(myCreatedOpenRaw.map(formatWorkItem), activeSprintId, todayStr)
 
@@ -450,13 +452,7 @@ async function loadWorkItemsSection(
     activeNotStarted: myActiveNotStarted,
     activeOpen: myActiveOpen,
     activeCompletionRate: myActiveTotal > 0 ? Math.round((myActiveDone / myActiveTotal) * 100) : 0,
-    allOpenTotal: myOpenFormatted.length,
-    p0Open: myOpenFormatted.filter((i) => i.priority === 'P0').length,
-    bugOpen: myOpenFormatted.filter((i) => i.type === 'BUG').length,
-    carriedOverOpen: myOpenFormatted.filter((i) => i.carryOverCount > 0).length,
-    overdueOpen: myOpenFormatted.filter((i) => isWorkItemOverdue(i, todayStr)).length,
-    dueSoonOpen: myOpenFormatted.filter((i) => isWorkItemDueSoon(i, 2, todayStr)).length,
-    createdOpen: myCreatedFormatted.length
+    ...openStats
   }
 
   // Team lists from current sprint

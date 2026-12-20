@@ -1,0 +1,29 @@
+import { Prisma } from '@prisma/client'
+import dayjs from 'dayjs'
+
+const openItems = Prisma.sql`
+  FROM work_items w LEFT JOIN sprints s ON s.id = w.sprint_id
+  WHERE w.status NOT IN ('COMPLETED', 'RELEASED')
+    AND (w.sprint_id IS NULL OR s.status <> 'CLOSED')`
+
+/** 统计不依赖卡片展示上限；按本地日期比较 DATE，避免数据库会话时区影响。 */
+export async function personalOpenStats(db: Prisma.TransactionClient, userId: number, today: string) {
+  const soon = dayjs(today).add(2, 'day').format('YYYY-MM-DD')
+  const [owned, created] = await Promise.all([
+    db.$queryRaw<Array<Record<string, bigint>>>(Prisma.sql`
+      SELECT COUNT(*) AS total, COUNT(IF(w.priority = 'P0', 1, NULL)) AS p0,
+        COUNT(IF(w.type = 'BUG', 1, NULL)) AS bugs,
+        COUNT(IF(w.carry_over_count > 0, 1, NULL)) AS carried,
+        COUNT(IF(w.due_date < ${today}, 1, NULL)) AS overdue,
+        COUNT(IF(w.due_date BETWEEN ${today} AND ${soon}, 1, NULL)) AS soon
+      ${openItems} AND w.owner_id = ${userId}`),
+    db.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`
+      SELECT COUNT(*) AS total ${openItems} AND w.created_by_id = ${userId}`)
+  ])
+  const [row] = owned
+  return {
+    allOpenTotal: Number(row.total), p0Open: Number(row.p0), bugOpen: Number(row.bugs),
+    carriedOverOpen: Number(row.carried), overdueOpen: Number(row.overdue),
+    dueSoonOpen: Number(row.soon), createdOpen: Number(created[0].total)
+  }
+}
