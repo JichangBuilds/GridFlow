@@ -443,3 +443,42 @@ scenario('台账、Excel、Markdown 同步组合筛选和多迭代范围，导�
   assert.equal((await request('POST', 'excel/export-report', { ...params, month: '2026-11' })).count, 0)
   assert.equal((await request('POST', 'excel/export-report', { projectIds: [projectId], sprintId: a.id })).count, 8)
 })
+
+scenario('截止日双向排序跨页稳定、空值沉底，汇总和月份选项不受分页影响', async ({ tx, user, key, projectId, request }) => {
+  const data = Array.from({ length: 23 }, (_, i) => ({
+    projectId, description: key, code: key + '-20240201-' + i,
+    dueDate: i < 12 ? new Date(i < 6 ? '2020-01-01' : '2021-02-01') : null,
+    sortOrder: i % 2, ownerId: i < 8 ? user.id : null,
+    status: i < 3 ? 'COMPLETED' : i < 5 ? 'RELEASED' : 'INTEGRATING', carryOverCount: i % 2
+  }))
+  await tx.workItem.createMany({ data })
+  const path = `work-items?projectIds=${projectId}&sortBy=dueDate`
+  for (const dir of ['asc', 'desc']) {
+    const full = await request('GET', path + '&sortDir=' + dir)
+    const ordered = [...full.items].sort((a, b) => {
+      if (!!a.dueDate !== !!b.dueDate) return a.dueDate ? -1 : 1
+      return (a.dueDate || '').localeCompare(b.dueDate || '') * (dir === 'asc' ? 1 : -1) || a.sortOrder - b.sortOrder || a.id - b.id
+    })
+    assert.deepEqual(full.items, ordered)
+    const pages = []
+    for (let page = 1; page <= 3; page++) {
+      const res = await request('GET', `${path}&sortDir=${dir}&pageSize=10&page=${page}`)
+      pages.push(...res.items)
+      assert.equal(res.pagination.totalPages, 3)
+      assert.equal(res.summary.total, 23)
+      assert.equal(res.summary.overdue, 7)
+      assert.equal(res.summary.carriedOver, 11)
+      assert.equal(res.summary.inProgress, 18)
+      assert.equal(res.summary.byProject[0].done, 5)
+      assert.equal(res.summary.byOwner.find(x => x.ownerId === null).total, 15)
+      assert.equal(res.summary.byOwner.find(x => x.ownerId === user.id).done, 5)
+      assert.ok(res.facets.months.includes('2024-02'))
+    }
+    assert.deepEqual(pages, ordered)
+  }
+  const empty = await request('GET', path + '&page=1&statuses=NOT_STARTED')
+  assert.deepEqual(empty.items, [])
+  assert.equal(empty.summary.total, 0)
+  assert.equal(empty.summary.overdue, 0)
+  assert.deepEqual(empty.summary.byOwner, [])
+})

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import dayjs from 'dayjs'
+import { workItemFacets, workItemSummary } from './summary.js'
 import { z } from 'zod'
 import {
   canAssignWorkItemOwner,
@@ -7,7 +7,6 @@ import {
   canEditWorkItem,
   canManageAllWorkItems,
   formatRichTextSummary,
-  getLocalTodayDateOnly,
   getPriorityMeta,
   getStatusMeta,
   getTypeMeta,
@@ -177,6 +176,10 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
       { id: 'asc' }
     ]
     switch (q.sortBy) {
+      case 'dueDate':
+        // Prisma 在 MySQL 上生成 due_date IS NULL, due_date ASC/DESC，后续字段保证跨页稳定。
+        orderBy = [{ dueDate: { sort: dir, nulls: 'last' } }, ...orderBy]
+        break
       case 'code':
         orderBy = [{ code: dir }, { id: dir }]
         break
@@ -200,23 +203,6 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         break
     }
 
-    const isDueDateSort = q.sortBy === 'dueDate'
-    const compareByDueDate = (
-      a: { dueDate: Date | null; projectSortOrder: number; sortOrder: number; id: number },
-      b: { dueDate: Date | null; projectSortOrder: number; sortOrder: number; id: number }
-    ) => {
-      const ad = a.dueDate ? formatDateOnly(a.dueDate) : null
-      const bd = b.dueDate ? formatDateOnly(b.dueDate) : null
-      if (ad && !bd) return -1
-      if (!ad && bd) return 1
-      if (ad && bd && ad !== bd) {
-        return dir === 'asc' ? ad.localeCompare(bd) : bd.localeCompare(ad)
-      }
-      if (a.projectSortOrder !== b.projectSortOrder) return a.projectSortOrder - b.projectSortOrder
-      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder
-      return a.id - b.id
-    }
-
     const usePagination = q.page !== undefined || q.pageSize !== undefined || q.includeSummary === 'true'
 
     if (!usePagination) {
@@ -225,154 +211,21 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         include: WORK_ITEM_INCLUDE,
         orderBy
       })
-      if (isDueDateSort) {
-        items.sort((a, b) => {
-          const ad = a.dueDate ? formatDateOnly(a.dueDate) : null
-          const bd = b.dueDate ? formatDateOnly(b.dueDate) : null
-          if (ad && !bd) return -1
-          if (!ad && bd) return 1
-          if (ad && bd && ad !== bd) {
-            return dir === 'asc' ? ad.localeCompare(bd) : bd.localeCompare(ad)
-          }
-          return 0
-        })
-      }
       return { items: items.map(formatWorkItem) }
     }
 
     const page = Math.max(1, Number(q.page) || 1)
     const pageSize = Math.min(200, Math.max(10, Number(q.pageSize) || 50))
 
-    let items: Array<Prisma.WorkItemGetPayload<{ include: typeof WORK_ITEM_INCLUDE }>>
-    const [filteredRows, allSprints, unscheduledCodes] = await Promise.all([
+    const [items, summary, facets] = await Promise.all([
       prisma.workItem.findMany({
-        where,
-        select: {
-          id: true,
-          status: true,
-          dueDate: true,
-          sortOrder: true,
-          carryOverCount: true,
-          projectId: true,
-          project: { select: { name: true, color: true, sortOrder: true } },
-          ownerId: true,
-          owner: { select: { realName: true } }
-        }
+        where, include: WORK_ITEM_INCLUDE, orderBy,
+        skip: (page - 1) * pageSize, take: pageSize
       }),
-      prisma.sprint.findMany({
-        select: { startDate: true },
-        orderBy: { startDate: 'desc' }
-      }),
-      prisma.workItem.findMany({
-        where: { sprintId: null },
-        select: { code: true, createdAt: true }
-      })
+      workItemSummary(prisma, where),
+      workItemFacets(prisma)
     ])
-
-    if (isDueDateSort) {
-      // MySQL 不支持 NULLS LAST，先按有效日期排序确保未设置截止日的记录统一沉底
-      const sortedIds = [...filteredRows]
-        .map((r) => ({
-          id: r.id,
-          dueDate: r.dueDate,
-          projectSortOrder: r.project.sortOrder,
-          sortOrder: r.sortOrder
-        }))
-        .sort(compareByDueDate)
-        .slice((page - 1) * pageSize, page * pageSize)
-        .map((r) => r.id)
-      const fetched = sortedIds.length
-        ? await prisma.workItem.findMany({
-            where: { id: { in: sortedIds } },
-            include: WORK_ITEM_INCLUDE
-          })
-        : []
-      const byId = new Map(fetched.map((row) => [row.id, row]))
-      items = sortedIds.map((id) => byId.get(id)!).filter(Boolean)
-    } else {
-      items = await prisma.workItem.findMany({
-        where,
-        include: WORK_ITEM_INCLUDE,
-        orderBy,
-        skip: (page - 1) * pageSize,
-        take: pageSize
-      })
-    }
-
-    const total = filteredRows.length
-    let released = 0
-    let completed = 0
-    let pendingRelease = 0
-    let inProgress = 0
-    let notStarted = 0
-    let unscheduled = 0
-    let carriedOver = 0
-    let overdue = 0
-    let dueSoon = 0
-    const todayStr = getLocalTodayDateOnly()
-    const soonLimitStr = dayjs(todayStr).add(2, 'day').format('YYYY-MM-DD')
-
-    const byProjectMap = new Map<number, { projectId: number; name: string; color: string; total: number; done: number }>()
-    const byOwnerMap = new Map<string, { ownerId: number | null; name: string; total: number; done: number }>()
-
-    for (const r of filteredRows) {
-      if (r.status === 'RELEASED') released++
-      else if (r.status === 'COMPLETED') completed++
-      else if (r.status === 'PENDING_RELEASE') pendingRelease++
-      else if (r.status === 'IN_PROGRESS' || r.status === 'INTEGRATING') inProgress++
-      else if (r.status === 'NOT_STARTED') notStarted++
-      else if (r.status === 'UNSCHEDULED') unscheduled++
-
-      if (r.carryOverCount > 0) carriedOver++
-
-      const isDone = r.status === 'RELEASED' || r.status === 'COMPLETED'
-      if (!isDone && r.dueDate) {
-        const dStr = formatDateOnly(r.dueDate)
-        if (dStr < todayStr) overdue++
-        else if (dStr <= soonLimitStr) dueSoon++
-      }
-      if (!byProjectMap.has(r.projectId)) {
-        byProjectMap.set(r.projectId, {
-          projectId: r.projectId,
-          name: r.project.name,
-          color: r.project.color,
-          total: 0,
-          done: 0
-        })
-      }
-      const pm = byProjectMap.get(r.projectId)!
-      pm.total++
-      if (isDone) pm.done++
-
-      const oKey = r.ownerId ? String(r.ownerId) : 'unassigned'
-      if (!byOwnerMap.has(oKey)) {
-        byOwnerMap.set(oKey, {
-          ownerId: r.ownerId,
-          name: r.owner?.realName || '未分配',
-          total: 0,
-          done: 0
-        })
-      }
-      const om = byOwnerMap.get(oKey)!
-      om.total++
-      if (isDone) om.done++
-    }
-
-    const monthSet = new Set<string>()
-    for (const s of allSprints) {
-      monthSet.add(dayjs(s.startDate).format('YYYY-MM'))
-    }
-    for (const u of unscheduledCodes) {
-      const m = u.code.match(/-(20\d{2})(\d{2})\d{2}-/)
-      if (m) monthSet.add(`${m[1]}-${m[2]}`)
-      else monthSet.add(dayjs(u.createdAt).format('YYYY-MM'))
-    }
-    const months = Array.from(monthSet).sort((a, b) => b.localeCompare(a))
-    const years = Array.from(new Set(months.map((m) => m.slice(0, 4)))).sort((a, b) =>
-      b.localeCompare(a)
-    )
-
-    const doneTotal = released + completed
+    const { total } = summary
     return {
       items: items.map(formatWorkItem),
       pagination: {
@@ -381,26 +234,8 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         total,
         totalPages: Math.max(1, Math.ceil(total / pageSize))
       },
-      summary: {
-        total,
-        released,
-        completed,
-        pendingRelease,
-        inProgress,
-        notStarted,
-        unscheduled,
-        carriedOver,
-        overdue,
-        dueSoon,
-        completionRate: total > 0 ? Math.round((doneTotal / total) * 100) : 0,
-        releaseRate: total > 0 ? Math.round((released / total) * 100) : 0,
-        byProject: Array.from(byProjectMap.values()).sort((a, b) => b.total - a.total),
-        byOwner: Array.from(byOwnerMap.values()).sort((a, b) => b.total - a.total)
-      },
-      facets: {
-        years,
-        months
-      }
+      summary,
+      facets
     }
   })
 
