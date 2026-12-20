@@ -32,7 +32,7 @@ import {
   type WorkbenchWorkItemsSectionDTO
 } from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
-import { personalOpenStats } from './personal.js'
+import { personalCards, personalOpenStats } from './personal.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { domainExpiry, isWarning, miniExpiry, serverExpiry } from '../assets/formatters.js'
 
@@ -330,53 +330,25 @@ async function loadWorkItemsSection(
   workItems: WorkbenchWorkItemsSectionDTO
 }> {
   const todayStr = getLocalTodayDateOnly()
-  const [sprints, backlogCount, openStats, myOpenRaw, myCreatedOpenRaw] = await Promise.all([
-    prisma.sprint.findMany({
-      orderBy: [{ startDate: 'desc' }, { id: 'desc' }],
-      take: 10
-    }),
-    prisma.workItem.count({
-      where: { sprintId: null }
-    }),
-    personalOpenStats(prisma, userId, todayStr),
-    prisma.workItem.findMany({
-      where: {
-        ownerId: userId,
-        status: { notIn: ['COMPLETED', 'RELEASED'] },
-        OR: [{ sprintId: null }, { sprint: { status: { not: 'CLOSED' } } }]
-      },
-      include: WORK_ITEM_INCLUDE,
-      orderBy: [{ updatedAt: 'desc' }],
-      take: 60
-    }),
-    prisma.workItem.findMany({
-      where: {
-        createdById: userId,
-        status: { notIn: ['COMPLETED', 'RELEASED'] },
-        OR: [{ sprintId: null }, { sprint: { status: { not: 'CLOSED' } } }]
-      },
-      include: WORK_ITEM_INCLUDE,
-      orderBy: [{ updatedAt: 'desc' }],
-      take: 24
-    })
-  ])
-
-  const targetSprint =
-    sprints.find((s) => s.status === 'ACTIVE') ??
-    sprints.find((s) => s.status === 'PLANNED') ??
-    sprints[0] ??
-    null
-
-  const sprintItemsRaw = targetSprint
-    ? await prisma.workItem.findMany({
-        where: { sprintId: targetSprint.id },
-        include: WORK_ITEM_INCLUDE,
-        orderBy: [{ sortOrder: 'asc' }, { updatedAt: 'desc' }]
-      })
-    : []
-
-  const sprintItems = sprintItemsRaw.map(formatWorkItem)
+  const [targetSprint] = await prisma.$queryRaw<Array<{
+    id: number; name: string; status: WorkbenchSprintSummaryDTO['status']; goal: string | null
+    startDate: Date; endDate: Date
+  }>>`
+    SELECT id, name, status, goal, start_date AS startDate, end_date AS endDate FROM sprints
+    ORDER BY FIELD(status, 'ACTIVE', 'PLANNED', 'CLOSED'), start_date DESC, id DESC LIMIT 1`
   const activeSprintId = targetSprint?.id ?? null
+  const [backlogCount, openStats, myOpenRaw, myCreatedOpenRaw, sprintItemsRaw] = await Promise.all([
+    prisma.workItem.count({ where: { sprintId: null } }),
+    personalOpenStats(prisma, userId, todayStr),
+    personalCards(prisma, userId, activeSprintId, todayStr, 'owned'),
+    personalCards(prisma, userId, activeSprintId, todayStr, 'created'),
+    targetSprint ? prisma.workItem.findMany({
+      where: { sprintId: targetSprint.id },
+      include: WORK_ITEM_INCLUDE,
+      orderBy: [{ sortOrder: 'asc' }, { updatedAt: 'desc' }]
+    }) : []
+  ])
+  const sprintItems = sprintItemsRaw.map(formatWorkItem)
 
   // Sprint summary
   let sprintSummary: WorkbenchSprintSummaryDTO | null = null
@@ -588,8 +560,8 @@ async function loadWorkItemsSection(
       backlogCount,
       myStats,
       teamStats,
-      myItems: myOpenFormatted.slice(0, 20),
-      myCreatedItems: myCreatedFormatted.slice(0, 12),
+      myItems: myOpenFormatted,
+      myCreatedItems: myCreatedFormatted,
       pendingReleaseItems: pendingReleaseAll.slice(0, 12),
       riskItems: riskItemsAll.slice(0, 15),
       unassignedItems: includeMemberLoads ? unassignedAll.slice(0, 12) : [],

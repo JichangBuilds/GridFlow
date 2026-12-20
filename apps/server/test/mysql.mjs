@@ -7,7 +7,7 @@ import { PrismaClient } from '@prisma/client'
 import Fastify from 'fastify'
 import { registerErrorHandler } from '../src/lib/errors.ts'
 import { sprintRoutes } from '../src/modules/sprints/routes.ts'
-import { personalOpenStats } from '../src/modules/workbench/personal.ts'
+import { personalCards, personalOpenStats } from '../src/modules/workbench/personal.ts'
 import { excelRoutes } from '../src/modules/excel/routes.ts'
 import { workItemRoutes } from '../src/modules/work-items/routes.ts'
 import { feedbackRoutes } from '../src/modules/feedback/routes.ts'
@@ -392,4 +392,23 @@ scenario('工作台个人统计不受 60/24 条卡片上限影响，排除完成
     allOpenTotal: 61, createdOpen: 62, p0Open: 1, bugOpen: 1,
     carriedOverOpen: 1, overdueOpen: 1, dueSoonOpen: 2
   })
+})
+
+scenario('个人卡片先按风险选取再限制数量，久未更新的任务不会被截断', async ({ tx, user, projectId, key, item, sprint }) => {
+  const mine = { ownerId: user.id, createdById: user.id }
+  await tx.workItem.createMany({ data: Array.from({ length: 65 }, (_, i) => ({
+    ...mine, projectId, code: key + i, description: key, updatedAt: new Date('2026-12-20')
+  })) })
+  const old = { ...mine, updatedAt: new Date('2025-01-01') }
+  const carried = await item('carried', { ...old, carryOverCount: 1 })
+  const p0 = await item('high', { ...old, priority: 'P0' })
+  const urgent = await item('urgent', { ...old, dueDate: new Date('2026-12-19') })
+  const current = await sprint('active')
+  const active = await item('active', { ...old, sprintId: current.id })
+  for (const kind of ['owned', 'created']) {
+    const cards = await personalCards(tx, user.id, current.id, '2026-12-20', kind)
+    assert.equal(cards.length, kind === 'owned' ? 20 : 12)
+    assert.deepEqual(cards.slice(0, 4).map(x => x.id), [active.id, urgent.id, p0.id, carried.id])
+  }
+  assert.equal((await personalCards(tx, user.id, null, '2026-12-20', 'owned'))[0].id, urgent.id)
 })
