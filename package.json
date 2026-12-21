@@ -6,7 +6,7 @@
     "dev": "pnpm --parallel -r dev",
     "dev:server": "pnpm --filter @proj-manager/server dev",
     "dev:web": "pnpm --filter @proj-manager/web dev",
-    "build": "pnpm --filter @proj-manager/shared build && pnpm --filter @proj-manager/server build && pnpm --filter @proj-manager/web build",
+    "build": "pnpm --filter @proj-manager/shared build && pnpm --parallel --filter @proj-manager/server --filter @proj-manager/web build",
     "db:generate": "pnpm --filter @proj-manager/server db:generate",
     "db:push": "pnpm --filter @proj-manager/server db:push",
     "db:migrate": "pnpm --filter @proj-manager/server db:migrate",

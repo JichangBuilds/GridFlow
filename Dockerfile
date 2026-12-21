@@ -25,6 +25,8 @@ COPY apps apps
 
 RUN pnpm --filter @proj-manager/server db:generate
 RUN pnpm build
+RUN PRISMA_DIR=$(node -e "const fs=require('fs'),p=require('path');const c=fs.realpathSync(require.resolve('@prisma/client/package.json',{paths:['/app/apps/server']}));console.log(p.resolve(p.dirname(c),'..','..','.prisma'));") \
+    && cp -a "$PRISMA_DIR" /app/.prisma-generated
 
 FROM base AS runner
 ENV NODE_ENV=production
@@ -38,9 +40,12 @@ COPY --from=builder /app/apps/server/prisma ./apps/server/prisma
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 COPY --from=builder /app/apps/web/package.json ./apps/web/
 COPY --from=builder /app/apps/web/dist ./apps/web/dist
+COPY --from=builder /app/.prisma-generated /tmp/.prisma-generated
 
-RUN pnpm install --prod --frozen-lockfile --filter @proj-manager/server... --config.dangerouslyAllowAllBuilds=true
-RUN pnpm --filter @proj-manager/server db:generate
+RUN pnpm install --prod --frozen-lockfile --filter @proj-manager/server... --config.dangerouslyAllowAllBuilds=true \
+    && PRISMA_TARGET=$(node -e "const fs=require('fs'),p=require('path');const c=fs.realpathSync(require.resolve('@prisma/client/package.json',{paths:['/app/apps/server']}));console.log(p.resolve(p.dirname(c),'..','..','.prisma'));") \
+    && rm -rf "$PRISMA_TARGET" \
+    && mv /tmp/.prisma-generated "$PRISMA_TARGET"
 
 EXPOSE 3001
 

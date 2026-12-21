@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 # 宿主机 Docker Compose 生产发布脚本
 # 特性：
-#   1. 解压制品包后立即删除临时 tgz，避免残留
-#   2. 通过 EXIT trap 确保无论发布成功或失败，均在用完后立即清理 Docker BuildKit 构建缓存与悬空旧镜像
-#   3. 绝不使用 --volumes，不影响运行中容器与持久化数据卷
+#   1. 将 node:22-alpine + openssl + tzdata + font-noto-cjk 固化为带 tag 的宿主机基础镜像，
+#      仅首次或设置 REBUILD_RUNTIME_BASE=1 时构建，避免每次发布重复下载 75 MB 字体包
+#   2. 解压制品包后立即删除临时 tgz，避免残留
+#   3. 通过 EXIT trap 确保无论发布成功或失败，均在用完后立即清理 Docker BuildKit 构建缓存与悬空旧镜像
+#      （docker image prune -f 不会删除带 tag 的固定基础镜像）
+#   4. 绝不使用 --volumes，不影响运行中容器与持久化数据卷
 
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/gridflow/app}"
 PKG_PATH="${PKG_PATH:-/opt/gridflow/gridflow.tgz}"
+RUNTIME_BASE_IMAGE="${RUNTIME_BASE_IMAGE:-proj-manager-runtime-base:node22-cjk}"
+BASE_CTX_DIR=""
 
 cleanup_docker_cache() {
   rm -f "$PKG_PATH" >/dev/null 2>&1 || true
+  if [ -n "$BASE_CTX_DIR" ] && [ -d "$BASE_CTX_DIR" ]; then
+    rm -rf "$BASE_CTX_DIR" >/dev/null 2>&1 || true
+  fi
   echo "清理本次 Docker 构建缓存与悬空旧镜像..."
   docker builder prune -af >/dev/null 2>&1 || true
   docker image prune -f >/dev/null 2>&1 || true
@@ -44,7 +52,35 @@ else
   exit 1
 fi
 
-DOCKERFILE=Dockerfile.runtime $COMPOSE_CMD --env-file .env.production up -d --build
+if grep -qE '^FROM[[:space:]].*[[:space:]]AS[[:space:]]+runtime-base([[:space:]]|$)' "$APP_DIR/Dockerfile.runtime"; then
+  if [ -z "${ALPINE_MIRROR:-}" ]; then
+    ALPINE_MIRROR_VAL=$( (grep -E '^ALPINE_MIRROR=' .env.production || true) | tail -n 1 | cut -d'=' -f2 | tr -d ' "\r' )
+  else
+    ALPINE_MIRROR_VAL="$ALPINE_MIRROR"
+  fi
+  ALPINE_MIRROR_VAL="${ALPINE_MIRROR_VAL:-https://mirrors.aliyun.com/alpine}"
+
+  if [ "${REBUILD_RUNTIME_BASE:-0}" = "1" ] || ! docker image inspect "$RUNTIME_BASE_IMAGE" >/dev/null 2>&1; then
+    echo "宿主机缺少固定运行时基础镜像 ${RUNTIME_BASE_IMAGE}，开始构建并持久化..."
+    BASE_CTX_DIR="$(mktemp -d)"
+    docker build --network=host \
+      --file "$APP_DIR/Dockerfile.runtime" \
+      --target runtime-base \
+      --build-arg "ALPINE_MIRROR=${ALPINE_MIRROR_VAL}" \
+      -t "$RUNTIME_BASE_IMAGE" \
+      "$BASE_CTX_DIR"
+    rm -rf "$BASE_CTX_DIR"
+    BASE_CTX_DIR=""
+  else
+    echo "复用宿主机固定运行时基础镜像: ${RUNTIME_BASE_IMAGE}（跳过 apk 字体下载）"
+  fi
+
+  DOCKERFILE=Dockerfile.runtime RUNTIME_BASE_IMAGE="$RUNTIME_BASE_IMAGE" \
+    $COMPOSE_CMD --env-file .env.production up -d --build
+else
+  echo "当前 Dockerfile.runtime 未包含 runtime-base 阶段，回退为标准构建流程..."
+  DOCKERFILE=Dockerfile.runtime $COMPOSE_CMD --env-file .env.production up -d --build
+fi
 
 APP_PORT=$( (grep -E '^APP_PORT=' .env.production || true) | tail -n 1 | cut -d'=' -f2 | tr -d ' "\r' )
 APP_PORT=${APP_PORT:-3001}

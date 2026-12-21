@@ -58,9 +58,6 @@ importers:
       pinyin-pro:
         specifier: ^3.29.5
         version: 3.29.5
-      prisma:
-        specifier: ^6.6.0
-        version: 6.19.3(typescript@5.8.2)
       ssh2:
         specifier: ^1.17.0
         version: 1.17.0
@@ -83,6 +80,9 @@ importers:
       '@types/ssh2':
         specifier: ^1.15.6
         version: 1.15.6
+      prisma:
+        specifier: ^6.6.0
+        version: 6.19.3(typescript@5.8.2)
       tsx:
         specifier: ^4.19.4
         version: 4.23.15

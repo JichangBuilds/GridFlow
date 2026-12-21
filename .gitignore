@@ -16,3 +16,4 @@ apps/web/.env.*
 coverage/
 *.xlsx
 *.tsbuildinfo
+scripts/help-import-*.sql
