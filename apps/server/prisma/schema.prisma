@@ -296,6 +296,7 @@ model WorkItemLog {
   operator User?    @relation(fields: [operatorId], references: [id], onDelete: SetNull)
 
   @@index([workItemId, createdAt])
+  @@index([createdAt, id])
   @@map("work_item_logs")
 }
 
@@ -767,6 +768,7 @@ model CustomerFeedbackLog {
   operator User?                @relation(fields: [operatorId], references: [id], onDelete: SetNull)
 
   @@index([feedbackId, createdAt])
+  @@index([createdAt, id])
   @@map("customer_feedback_logs")
 }
 

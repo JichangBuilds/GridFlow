@@ -811,11 +811,24 @@ async function loadActivities(
   userId: number,
   flags: { canViewWorkItems: boolean; canViewFeedback: boolean }
 ): Promise<WorkbenchActivityDTO[]> {
+  // 先用覆盖索引选出全局最新的 15 个 ID，只为最终卡片加载正文和关联信息。
+  const recent = {
+    select: { id: true, createdAt: true }, take: 15,
+    orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
+  }
+  const [work, feedback] = await Promise.all([
+    flags.canViewWorkItems ? prisma.workItemLog.findMany(recent) : [],
+    flags.canViewFeedback ? prisma.customerFeedbackLog.findMany(recent) : []
+  ])
+  const latest = [
+    ...work.map(row => ({ ...row, work: true })), ...feedback.map(row => ({ ...row, work: false }))
+  ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 15)
+  const workIds = latest.filter(row => row.work).map(row => row.id)
+  const feedbackIds = latest.filter(row => !row.work).map(row => row.id)
   const [workItemLogs, feedbackLogs] = await Promise.all([
-    flags.canViewWorkItems
+    workIds.length
       ? prisma.workItemLog.findMany({
-          take: 14,
-          orderBy: { createdAt: 'desc' },
+          where: { id: { in: workIds } }, orderBy: recent.orderBy,
           include: {
             operator: { select: { id: true, realName: true } },
             workItem: {
@@ -832,10 +845,9 @@ async function loadActivities(
           }
         })
       : [],
-    flags.canViewFeedback
+    feedbackIds.length
       ? prisma.customerFeedbackLog.findMany({
-          take: 10,
-          orderBy: { createdAt: 'desc' },
+          where: { id: { in: feedbackIds } }, orderBy: recent.orderBy,
           include: {
             operator: { select: { id: true, realName: true } },
             feedback: {

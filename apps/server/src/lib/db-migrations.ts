@@ -2138,5 +2138,21 @@ CREATE TABLE IF NOT EXISTS \`app_release_packages\` (
         createSql: 'CREATE INDEX `work_items_due_date_idx` ON `work_items`(`due_date`)'
       }
     ]
+  },
+  {
+    id: '20261221_020_activity_log_time',
+    description: '工作台跨需求和反馈的最近动态时间索引',
+    indexes: [
+      {
+        table: 'work_item_logs',
+        indexName: 'work_item_logs_created_at_id_idx',
+        createSql: 'CREATE INDEX `work_item_logs_created_at_id_idx` ON `work_item_logs`(`created_at`, `id`)'
+      },
+      {
+        table: 'customer_feedback_logs',
+        indexName: 'customer_feedback_logs_created_at_id_idx',
+        createSql: 'CREATE INDEX `customer_feedback_logs_created_at_id_idx` ON `customer_feedback_logs`(`created_at`, `id`)'
+      }
+    ]
   }
 ]
