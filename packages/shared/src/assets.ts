@@ -42,7 +42,10 @@ export type AssetDomainSource = (typeof ASSET_DOMAIN_SOURCE_LIST)[number]
 export type AssetDomainSyncStatus = (typeof ASSET_DOMAIN_SYNC_STATUS_LIST)[number]
 export type DnsRecordType = (typeof DNS_RECORD_TYPE_LIST)[number]
 export const assetEnvLabels = { PROD: '生产', STAGING: '预发布', TEST: '测试', GRAY: '灰度' }
+export const assetEnvColors = { PROD: 'danger', STAGING: 'warning', TEST: 'primary', GRAY: 'info' } as const
 export const assetPanelLabels = { ONE_PANEL: '1Panel', BT: '宝塔', NONE: '无' }
+export const assetPanelColors = { ONE_PANEL: 'primary', BT: 'success', NONE: 'info' } as const
+export const assetStatusColors = { ACTIVE: 'success', DEPRECATED: 'info' } as const
 export const assetStatusLabels = { ACTIVE: '运行中', DEPRECATED: '已废弃' }
 export const assetDomainSourceLabels: Record<AssetDomainSource, string> = {
   BOTH: '注册 + 解析',
@@ -58,12 +61,18 @@ export const assetTitles = {
 }
 export type AssetKind = keyof typeof assetTitles
 export type AssetPageKind = AssetKind | 'domains'
+export const assetPageTitles: Record<AssetPageKind, string> = {
+  ...assetTitles,
+  domains: '域名与解析'
+}
 export const assetPaths = {
   servers: 'servers',
   services: 'services',
   miniPrograms: 'mini-programs',
   cloudAccounts: 'cloud-accounts'
 }
+export const assetPagePath = (kind: AssetPageKind) =>
+  '/assets/' + (kind === 'domains' ? 'domains' : kind === 'miniPrograms' ? 'miniprograms' : assetPaths[kind])
 export type AssetUrgency = 'NONE' | 'EXPIRED' | 'URGENT' | 'WARNING' | 'EXPIRING' | 'NORMAL'
 export interface AssetSummary {
   servers: { total: number; active: number; deprecated: number; expiringCount: number; expiredCount: number }
