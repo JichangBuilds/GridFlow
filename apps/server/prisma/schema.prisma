@@ -557,6 +557,7 @@ model AssetAuditLog {
 
   @@index([targetType, createdAt])
   @@index([operatorId, createdAt])
+  @@index([createdAt, id])
   @@map("asset_audit_logs")
 }
 

@@ -461,17 +461,23 @@ export async function assetRoutes(root: FastifyInstance) {
             pageSize: z.coerce.number().int().min(1).max(100).default(30)
           })
           .parse(req.query)
-        const [total, items] = await prisma.$transaction([
-          prisma.assetAuditLog.count({ where }),
-          prisma.assetAuditLog.findMany({
-            where,
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-            include: { operator: { select: { realName: true } } },
-            skip: (page - 1) * pageSize,
-            take: pageSize
+        return prisma.$transaction(async tx => {
+          const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
+          const total = await tx.assetAuditLog.count({ where })
+          const skip = (page - 1) * pageSize
+          if (skip >= total) return { total, items: [] }
+          // 默认列表用时间索引覆盖分页；有筛选时沿用原条件，避免二次过滤。
+          const unfiltered = where.action === undefined && where.targetType === undefined
+          const keys = unfiltered ? await tx.assetAuditLog.findMany({
+            select: { id: true, createdAt: true }, orderBy, skip, take: pageSize
+          }) : null
+          const items = await tx.assetAuditLog.findMany({
+            where: keys ? { id: { in: keys.map(row => row.id) } } : where,
+            skip: keys ? undefined : skip, take: pageSize,
+            orderBy, include: { operator: { select: { realName: true } } }
           })
-        ])
-        return { total, items }
+          return { total, items }
+        })
       })
       registerDomainRoutes(app)
       registerServerLogRoutes(app)

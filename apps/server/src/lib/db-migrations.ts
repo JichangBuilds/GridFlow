@@ -2154,5 +2154,16 @@ CREATE TABLE IF NOT EXISTS \`app_release_packages\` (
         createSql: 'CREATE INDEX `customer_feedback_logs_created_at_id_idx` ON `customer_feedback_logs`(`created_at`, `id`)'
       }
     ]
+  },
+  {
+    id: '20261221_021_asset_audit_time',
+    description: '资产审计按时间和主键倒序分页',
+    indexes: [
+      {
+        table: 'asset_audit_logs',
+        indexName: 'asset_audit_logs_created_at_id_idx',
+        createSql: 'CREATE INDEX `asset_audit_logs_created_at_id_idx` ON `asset_audit_logs`(`created_at`, `id`)'
+      }
+    ]
   }
 ]
