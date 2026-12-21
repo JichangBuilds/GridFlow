@@ -8,6 +8,7 @@ import Fastify from 'fastify'
 import ExcelJS from 'exceljs'
 import { registerErrorHandler } from '../src/lib/errors.ts'
 import { sprintRoutes } from '../src/modules/sprints/routes.ts'
+import { attentionFeedback } from '../src/modules/workbench/routes.ts'
 import { personalCards, personalOpenStats } from '../src/modules/workbench/personal.ts'
 import { excelRoutes } from '../src/modules/excel/routes.ts'
 import { workItemRoutes } from '../src/modules/work-items/routes.ts'
@@ -481,4 +482,18 @@ scenario('截止日双向排序跨页稳定、空值沉底，汇总和月份选�
   assert.equal(empty.summary.total, 0)
   assert.equal(empty.summary.overdue, 0)
   assert.deepEqual(empty.summary.byOwner, [])
+})
+
+scenario('工作台关注反馈按完整优先级取前六，旧客户 P0 不被最近更新挤掉', async ({ tx, board, feedback, key }) => {
+  const b = await board('attention')
+  const top = await feedback(b.id, 1, { status: 'PENDING', source: 'PUBLIC_FORM', priority: 'P0',
+    reportedAt: new Date('9999-12-31'), updatedAt: new Date('2000-01-01') })
+  await tx.customerFeedbackItem.createMany({ data: Array.from({ length: 30 }, (_, i) => ({
+    boardId: b.id, seqNo: i + 2, content: key, reportedAt: new Date(), status: 'PENDING', priority: 'P1'
+  })) })
+  const rows = await attentionFeedback(tx)
+  assert.equal(rows.length, 6)
+  assert.equal(rows[0].id, top.id)
+  await tx.customerFeedbackBoard.update({ where: { id: b.id }, data: { isArchived: true } })
+  assert.ok((await attentionFeedback(tx)).every(row => row.boardId !== b.id))
 })

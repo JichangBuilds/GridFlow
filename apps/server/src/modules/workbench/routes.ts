@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import type { FastifyInstance } from 'fastify'
 import dayjs from 'dayjs'
 import {
@@ -593,6 +594,28 @@ async function loadWorkItemsSection(
   }
 }
 
+export async function attentionFeedback(db: Prisma.TransactionClient) {
+  // 排序优先级必须覆盖全部候选项，不能先按更新时间截断。
+  const ids = await db.$queryRaw<Array<{ id: number }>>`
+    SELECT f.id FROM customer_feedback_items f
+    JOIN customer_feedback_boards b ON b.id = f.board_id
+    WHERE b.is_archived = 0 AND f.status IN ('PENDING', 'CONFIRMED')
+    ORDER BY (f.status = 'PENDING') DESC, (f.source = 'PUBLIC_FORM') DESC,
+      FIELD(f.priority, 'P0', 'P1', 'P2'), f.reported_at DESC, f.id DESC LIMIT 6`
+  if (!ids.length) return []
+  const rows = await db.customerFeedbackItem.findMany({
+    where: { id: { in: ids.map(r => r.id) }, board: { isArchived: false }, status: { in: ['PENDING', 'CONFIRMED'] } },
+    select: {
+      id: true, boardId: true, seqNo: true, type: true, priority: true, status: true,
+      source: true, reporterName: true, reportedAt: true, content: true,
+      board: { select: { name: true, code: true, color: true } },
+      _count: { select: { workItemLinks: true } }
+    }
+  })
+  const byId = new Map(rows.map(row => [row.id, row]))
+  return ids.flatMap(({ id }) => byId.get(id) ?? [])
+}
+
 async function loadFeedbackSection(): Promise<WorkbenchFeedbackSectionDTO> {
   const [totalBoards, pendingCount, confirmedUnlinkedCount, inProgressCount, publicFormPendingCount, attentionRaw] =
     await Promise.all([
@@ -619,37 +642,8 @@ async function loadFeedbackSection(): Promise<WorkbenchFeedbackSectionDTO> {
           board: { isArchived: false }
         }
       }),
-      prisma.customerFeedbackItem.findMany({
-        where: {
-          board: { isArchived: false },
-          status: { in: ['PENDING', 'CONFIRMED'] }
-        },
-        include: {
-          board: { select: { id: true, name: true, code: true, color: true } },
-          _count: { select: { workItemLinks: true } }
-        },
-        orderBy: [{ updatedAt: 'desc' }],
-        take: 24
-      })
+      attentionFeedback(prisma)
     ])
-
-  const sortedAttention = [...attentionRaw]
-    .sort((a, b) => {
-      // PENDING before CONFIRMED, PUBLIC_FORM first, P0 first, newest first
-      const stA = a.status === 'PENDING' ? 0 : 1
-      const stB = b.status === 'PENDING' ? 0 : 1
-      if (stA !== stB) return stA - stB
-
-      const srcA = a.source === 'PUBLIC_FORM' ? 0 : 1
-      const srcB = b.source === 'PUBLIC_FORM' ? 0 : 1
-      if (srcA !== srcB) return srcA - srcB
-
-      const pDiff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
-      if (pDiff !== 0) return pDiff
-
-      return b.reportedAt.getTime() - a.reportedAt.getTime() || b.id - a.id
-    })
-    .slice(0, 6)
 
   return {
     totalBoards,
@@ -657,7 +651,7 @@ async function loadFeedbackSection(): Promise<WorkbenchFeedbackSectionDTO> {
     confirmedUnlinkedCount,
     inProgressCount,
     publicFormPendingCount,
-    attentionItems: sortedAttention.map((item) => ({
+    attentionItems: attentionRaw.map((item) => ({
       id: item.id,
       boardId: item.boardId,
       boardName: item.board.name,
