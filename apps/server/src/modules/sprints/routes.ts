@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import type { FastifyInstance } from 'fastify'
 import dayjs from 'dayjs'
 import { z } from 'zod'
@@ -142,62 +143,37 @@ export async function sprintRoutes(app: FastifyInstance, prisma = defaultPrisma)
 
     const matchedIds = matchedSprints.map((s) => s.id)
     const statsMap = new Map<number, SprintStatsDTO>()
-    const projectSets = new Map<number, Set<number>>()
-    const ownerSets = new Map<number, Set<number>>()
-
     if (matchedIds.length > 0) {
-      const [workItems, carriedCounts] = await Promise.all([
-        prisma.workItem.findMany({
-          where: { sprintId: { in: matchedIds } },
-          select: {
-            sprintId: true,
-            status: true,
-            projectId: true,
-            ownerId: true,
-            carryOverCount: true
-          }
-        }),
+      const [groups, carriedCounts] = await Promise.all([
+        prisma.$queryRaw<Array<{
+          sprintId: number; total: bigint; released: bigint; completed: bigint; pendingRelease: bigint
+          inProgress: bigint; notStarted: bigint; carriedIn: bigint; projectCount: bigint; ownerCount: bigint
+        }>>`
+          SELECT sprint_id AS sprintId, COUNT(*) AS total,
+            COUNT(IF(status = 'RELEASED', 1, NULL)) AS released,
+            COUNT(IF(status = 'COMPLETED', 1, NULL)) AS completed,
+            COUNT(IF(status = 'PENDING_RELEASE', 1, NULL)) AS pendingRelease,
+            COUNT(IF(status IN ('IN_PROGRESS', 'INTEGRATING'), 1, NULL)) AS inProgress,
+            COUNT(IF(status IN ('UNSCHEDULED', 'NOT_STARTED'), 1, NULL)) AS notStarted,
+            COUNT(IF(carry_over_count > 0, 1, NULL)) AS carriedIn,
+            COUNT(DISTINCT project_id) AS projectCount, COUNT(DISTINCT owner_id) AS ownerCount
+          FROM work_items WHERE sprint_id IN (${Prisma.join(matchedIds)}) GROUP BY sprint_id`,
         prisma.sprintCarryOverRecord.groupBy({
-          by: ['fromSprintId'],
-          where: { fromSprintId: { in: matchedIds } },
-          _count: { _all: true }
+          by: ['fromSprintId'], where: { fromSprintId: { in: matchedIds } }, _count: { _all: true }
         })
       ])
-
-      const carriedMap = new Map<number, number>()
-      for (const row of carriedCounts) {
-        carriedMap.set(row.fromSprintId, row._count._all)
-      }
-
-      for (const id of matchedIds) {
-        statsMap.set(id, emptySprintStats(carriedMap.get(id) ?? 0))
-        projectSets.set(id, new Set())
-        ownerSets.set(id, new Set())
-      }
-
-      for (const item of workItems) {
-        if (!item.sprintId) continue
-        const stat = statsMap.get(item.sprintId)
-        if (!stat) continue
-        stat.total += 1
-        if (item.status === 'RELEASED') stat.released += 1
-        else if (item.status === 'COMPLETED') stat.completed += 1
-        else if (item.status === 'PENDING_RELEASE') stat.pendingRelease += 1
-        else if (item.status === 'IN_PROGRESS' || item.status === 'INTEGRATING') stat.inProgress += 1
-        else stat.notStarted += 1
-
-        if (item.carryOverCount > 0) stat.carriedIn += 1
-        projectSets.get(item.sprintId)?.add(item.projectId)
-        if (item.ownerId !== null) ownerSets.get(item.sprintId)?.add(item.ownerId)
-      }
-
-      for (const id of matchedIds) {
-        const stat = statsMap.get(id)!
-        stat.done = stat.completed + stat.released
-        stat.completionRate = stat.total > 0 ? Math.round((stat.done / stat.total) * 100) : 0
-        stat.releaseRate = stat.total > 0 ? Math.round((stat.released / stat.total) * 100) : 0
-        stat.projectCount = projectSets.get(id)?.size ?? 0
-        stat.ownerCount = ownerSets.get(id)?.size ?? 0
+      for (const row of carriedCounts) statsMap.set(row.fromSprintId, emptySprintStats(row._count._all))
+      for (const row of groups) {
+        const total = Number(row.total)
+        const released = Number(row.released), completed = Number(row.completed)
+        const done = released + completed
+        statsMap.set(row.sprintId, {
+          ...emptySprintStats(statsMap.get(row.sprintId)?.carriedOut),
+          total, released, completed, done, pendingRelease: Number(row.pendingRelease),
+          inProgress: Number(row.inProgress), notStarted: Number(row.notStarted), carriedIn: Number(row.carriedIn),
+          projectCount: Number(row.projectCount), ownerCount: Number(row.ownerCount),
+          completionRate: Math.round((done / total) * 100), releaseRate: Math.round((released / total) * 100)
+        })
       }
     }
 

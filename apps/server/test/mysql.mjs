@@ -543,3 +543,15 @@ scenario('反馈本汇总按专题聚合，归档本不进入全局统计', asyn
   assert.deepEqual(archived.globalStats, before.globalStats)
   assert.deepEqual(archived.items.find(x => x.id === b.id).stats, row.stats)
 })
+
+scenario('迭代聚合保留空迭代、未分配去重和完成率口径', async ({ request, key, sprint, item, user }) => {
+  const a = await sprint('a'), b = await sprint('b')
+  for (const [i, status] of ['COMPLETED', 'RELEASED', 'INTEGRATING', 'NOT_STARTED'].entries()) {
+    await item(String(i), { sprintId: a.id, status, ownerId: i ? user.id : null, carryOverCount: i === 1 ? 2 : 0 })
+  }
+  const { items } = await request('GET', 'sprints?keyword=' + key)
+  assert.equal(items.find(x => x.id === b.id).stats.total, 0)
+  const stats = items.find(x => x.id === a.id).stats
+  assert.deepEqual([stats.total, stats.ownerCount, stats.projectCount, stats.inProgress, stats.carriedIn,
+    stats.notStarted, stats.completionRate, stats.releaseRate], [4, 1, 1, 1, 1, 1, 50, 25])
+})
