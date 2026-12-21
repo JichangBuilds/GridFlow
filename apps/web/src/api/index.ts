@@ -416,6 +416,9 @@ export interface WorkItemPagedResponse {
   }
 }
 
+type WorkItemPage = Pick<WorkItemPagedResponse, 'items' | 'pagination'> &
+  Partial<Pick<WorkItemPagedResponse, 'summary' | 'facets'>>
+
 export interface CreateWorkItemPayload {
   projectId: number
   moduleName?: string
@@ -463,14 +466,11 @@ export const workItemApi = {
     const { data } = await apiClient.get<{ items: WorkItemDTO[] }>('/work-items', { params: query })
     return data.items
   },
-  async listPaged(params: WorkItemQueryParams = {}) {
+  async listPaged(params: WorkItemQueryParams = {}, options = { includeSummary: true, includeFacets: true }) {
     const query = {
-      ...serializeWorkItemParams(params),
-      page: params.page ?? 1,
-      pageSize: params.pageSize ?? 50,
-      includeSummary: true
+      ...serializeWorkItemParams(params), page: params.page ?? 1, pageSize: params.pageSize ?? 50, ...options
     }
-    const { data } = await apiClient.get<WorkItemPagedResponse>('/work-items', { params: query })
+    const { data } = await apiClient.get<WorkItemPage>('/work-items', { params: query })
     return data
   },
   async create(payload: CreateWorkItemPayload) {

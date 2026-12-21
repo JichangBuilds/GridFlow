@@ -477,6 +477,13 @@ scenario('截止日双向排序跨页稳定、空值沉底，汇总和月份选�
     }
     assert.deepEqual(pages, ordered)
   }
+  const pageOnly = await request('GET', path + '&page=2&pageSize=10&includeSummary=false&includeFacets=false')
+  assert.equal(pageOnly.pagination.total, 23)
+  assert.equal(pageOnly.items.length, 10)
+  assert.ok(!('summary' in pageOnly) && !('facets' in pageOnly))
+  const filtered = await request('GET', path + '&page=1&statuses=COMPLETED&includeFacets=false')
+  assert.equal(filtered.summary.total, 3)
+  assert.ok(!('facets' in filtered))
   const empty = await request('GET', path + '&page=1&statuses=NOT_STARTED')
   assert.deepEqual(empty.items, [])
   assert.equal(empty.summary.total, 0)

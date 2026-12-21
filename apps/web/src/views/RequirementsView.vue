@@ -243,21 +243,43 @@ const exportSprintScope = computed<number | 'unscheduled' | 'all'>(() => {
   return 'all'
 })
 
-async function loadData() {
+let requestSeq = 0
+let summaryKey = ''
+let summaryAt = 0
+let facetsAt = 0
+async function loadData(force = false) {
+  const seq = ++requestSeq
+  const { sortBy, sortDir, ...scope } = filters
+  const key = JSON.stringify(scope)
+  const now = Date.now()
+  const includeSummary = force || key !== summaryKey || now - summaryAt > 60_000
+  const includeFacets = force || now - facetsAt > 300_000
   loading.value = true
   try {
     const res = await workItemApi.listPaged({
       ...filters,
       page: pagination.page,
       pageSize: pagination.pageSize
-    })
+    }, { includeSummary, includeFacets })
+    if (seq !== requestSeq) return
+    if (!res.summary && res.pagination.total !== summary.value.total) {
+      await loadData(true)
+      return
+    }
     items.value = res.items
     pagination.total = res.pagination.total
     pagination.totalPages = res.pagination.totalPages
-    summary.value = res.summary
-    facets.value = res.facets
+    if (res.summary) {
+      summary.value = res.summary
+      summaryKey = key
+      summaryAt = now
+    }
+    if (res.facets) {
+      facets.value = res.facets
+      facetsAt = now
+    }
   } finally {
-    loading.value = false
+    if (seq === requestSeq) loading.value = false
   }
 }
 
@@ -292,7 +314,8 @@ watch(
   () => {
     pagination.page = 1
     if (timer) clearTimeout(timer)
-    timer = setTimeout(loadData, 120)
+    requestSeq++
+    timer = setTimeout(() => void loadData(), 120)
   }
 )
 
@@ -368,7 +391,7 @@ function openDetail(item: WorkItemDTO) {
 async function handleImported() {
   await workspace.refreshAll()
   pagination.page = 1
-  await loadData()
+  await loadData(true)
 }
 
 function formatShortTime(iso: string) {

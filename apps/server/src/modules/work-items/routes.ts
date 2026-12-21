@@ -165,6 +165,7 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
       sortBy?: string
       sortDir?: string
       includeSummary?: string
+      includeFacets?: string
     }
 
     const where = buildWorkItemWhere(workItemFilterSchema.parse(q), request.user.id)
@@ -217,15 +218,15 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
     const page = Math.max(1, Number(q.page) || 1)
     const pageSize = Math.min(200, Math.max(10, Number(q.pageSize) || 50))
 
-    const [items, summary, facets] = await Promise.all([
+    const [items, stats, facets] = await Promise.all([
       prisma.workItem.findMany({
         where, include: WORK_ITEM_INCLUDE, orderBy,
         skip: (page - 1) * pageSize, take: pageSize
       }),
-      workItemSummary(prisma, where),
-      workItemFacets(prisma)
+      q.includeSummary === 'false' ? prisma.workItem.count({ where }) : workItemSummary(prisma, where),
+      q.includeFacets === 'false' ? undefined : workItemFacets(prisma)
     ])
-    const { total } = summary
+    const total = typeof stats === 'number' ? stats : stats.total
     return {
       items: items.map(formatWorkItem),
       pagination: {
@@ -234,7 +235,7 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         total,
         totalPages: Math.max(1, Math.ceil(total / pageSize))
       },
-      summary,
+      summary: typeof stats === 'number' ? undefined : stats,
       facets
     }
   })
