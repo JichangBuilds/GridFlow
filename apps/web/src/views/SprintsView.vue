@@ -181,7 +181,6 @@ const advancedFilterCount = computed(
     filters.moduleNames.length +
     filters.types.length +
     filters.priorities.length +
-    filters.ownerIds.length +
     (filters.dueState ? 1 : 0) +
     (filters.onlyCarriedOver ? 1 : 0)
 )
@@ -244,7 +243,6 @@ function clearAdvancedFilters() {
   filters.moduleNames = []
   filters.types = []
   filters.priorities = []
-  filters.ownerIds = []
   filters.dueState = ''
   filters.onlyCarriedOver = false
 }
@@ -719,6 +717,21 @@ function clearFilters() {
             <el-option v-for="p in workspace.projects" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
           <el-select
+            v-model="filters.ownerIds"
+            size="small"
+            multiple
+            filterable
+            :reserve-keyword="false"
+            collapse-tags
+            collapse-tags-tooltip
+            clearable
+            placeholder="负责人"
+            class="filter-owner"
+          >
+            <el-option label="未分配" value="unassigned" />
+            <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
+          </el-select>
+          <el-select
             v-model="filters.statuses"
             size="small"
             multiple
@@ -774,13 +787,6 @@ function clearFilters() {
                   <span>优先级</span>
                   <el-select v-model="filters.priorities" size="small" multiple collapse-tags clearable placeholder="全部优先级">
                     <el-option v-for="p in WORK_ITEM_PRIORITY_LIST" :key="p.value" :label="p.label" :value="p.value" />
-                  </el-select>
-                </label>
-                <label class="filter-field">
-                  <span>负责人</span>
-                  <el-select v-model="filters.ownerIds" size="small" multiple filterable collapse-tags clearable placeholder="全部负责人">
-                    <el-option label="未分配" value="unassigned" />
-                    <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
                   </el-select>
                 </label>
                 <label class="filter-field">
@@ -1256,16 +1262,18 @@ function clearFilters() {
 }
 
 .toolbar-left {
-  flex: 1;
+  flex: 1 1 780px;
 }
 
 .sprint-search {
-  width: 238px;
+  flex: 1 1 160px;
+  max-width: 238px;
 }
 
 .filter-project,
+.filter-owner,
 .filter-status {
-  width: 126px;
+  width: 116px;
 }
 
 .group-select {

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import mysql, { type Connection, type RowDataPacket } from 'mysql2/promise'
+import mysql, { type Connection, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise'
 import { env } from '../config/env.js'
 import {
   CREATE_MIGRATION_TABLE_SQL,
@@ -327,9 +327,12 @@ export async function ensureDatabaseSchema(options?: {
 
       // 4.4.5 一次性幂等数据回填 SQL（仅在当前迁移尚未记录时执行）
       if (migration.postMigrateSql?.length && !recordedMigrations.has(migration.id)) {
+        let affectedRows = 0
         for (const sql of migration.postMigrateSql) {
-          await conn.query(sql)
+          const [result] = await conn.query<ResultSetHeader>(sql)
+          affectedRows += result.affectedRows
         }
+        console.log(`[DB Bootstrap] 数据回填 ${migration.id} 执行完成，影响 ${affectedRows} 行`)
         migrationAppliedChanges = true
       }
 

@@ -2176,5 +2176,41 @@ CREATE TABLE IF NOT EXISTS \`app_release_packages\` (
         createSql: 'CREATE INDEX `customer_feedback_items_board_id_section_id_status_idx` ON `customer_feedback_items`(`board_id`, `section_id`, `status`)'
       }
     ]
+  },
+  {
+    id: '20261221_023_work_item_due_date_from_status_logs',
+    description: '按最近一次写入当前状态的日志补齐已完成、待上线、已上线迭代任务的空截止日期',
+    // 单条更新存中文标签，批量更新存 JSON，Excel 覆盖更新存带状态码的固定文案。
+    // Prisma 日志时间为 UTC，按操作记录在北京时间显示的自然日写入 DATE。
+    postMigrateSql: [
+      `UPDATE work_items AS w
+JOIN (
+  SELECT work_item_id,
+    CASE
+      WHEN action = 'UPDATE_STATUS' THEN
+        CASE new_value
+          WHEN '已完成' THEN 'COMPLETED'
+          WHEN '待上线' THEN 'PENDING_RELEASE'
+          WHEN '已上线' THEN 'RELEASED'
+        END
+      WHEN action = 'BATCH_UPDATE' AND JSON_VALID(new_value) THEN
+        JSON_UNQUOTE(JSON_EXTRACT(new_value, '$.status'))
+      WHEN action = 'IMPORT_OVERWRITE' THEN
+        CASE new_value
+          WHEN '从 Excel 覆盖更新（状态：COMPLETED）' THEN 'COMPLETED'
+          WHEN '从 Excel 覆盖更新（状态：PENDING_RELEASE）' THEN 'PENDING_RELEASE'
+          WHEN '从 Excel 覆盖更新（状态：RELEASED）' THEN 'RELEASED'
+        END
+    END AS logged_status,
+    MAX(created_at) AS status_at
+  FROM work_item_logs
+  WHERE action IN ('UPDATE_STATUS', 'BATCH_UPDATE', 'IMPORT_OVERWRITE')
+  GROUP BY work_item_id, logged_status
+) AS history ON history.work_item_id = w.id AND history.logged_status = w.status
+SET w.due_date = DATE(DATE_ADD(history.status_at, INTERVAL 8 HOUR))
+WHERE w.due_date IS NULL
+  AND w.sprint_id IS NOT NULL
+  AND w.status IN ('COMPLETED', 'PENDING_RELEASE', 'RELEASED')`
+    ]
   }
 ]
