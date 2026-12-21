@@ -2165,5 +2165,16 @@ CREATE TABLE IF NOT EXISTS \`app_release_packages\` (
         createSql: 'CREATE INDEX `asset_audit_logs_created_at_id_idx` ON `asset_audit_logs`(`created_at`, `id`)'
       }
     ]
+  },
+  {
+    id: '20261221_022_feedback_board_section_status',
+    description: '按反馈本和专题汇总状态的覆盖索引',
+    indexes: [
+      {
+        table: 'customer_feedback_items',
+        indexName: 'customer_feedback_items_board_id_section_id_status_idx',
+        createSql: 'CREATE INDEX `customer_feedback_items_board_id_section_id_status_idx` ON `customer_feedback_items`(`board_id`, `section_id`, `status`)'
+      }
+    ]
   }
 ]

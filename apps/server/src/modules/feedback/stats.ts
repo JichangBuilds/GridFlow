@@ -86,8 +86,8 @@ export async function activeFeedbackCounts(db: Prisma.TransactionClient) {
   return counts
 }
 
-export async function boardStats(db: Prisma.TransactionClient, includeArchived: boolean) {
-  const where = includeArchived ? {} : { board: { isArchived: false } }
+export async function boardStats(db: Prisma.TransactionClient, boardIds: number[]) {
+  const where = { boardId: { in: boardIds } }
   const [groups, unlinked] = await Promise.all([
     db.customerFeedbackItem.groupBy({ by: ['boardId', 'sectionId', 'status'], where, _count: { _all: true } }),
     db.customerFeedbackItem.groupBy({

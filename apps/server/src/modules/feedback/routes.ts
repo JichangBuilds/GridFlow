@@ -574,25 +574,22 @@ export async function feedbackRoutes(
     const canManageShareCfg = hasPermission(request.user, 'feedback:share:manage')
     const includeArchived = q.includeArchived === 'true' && canManageBoard
 
-    const [boards, itemRows] = await Promise.all([
-      prisma.customerFeedbackBoard.findMany({
-        where: includeArchived ? undefined : { isArchived: false },
-        orderBy: [{ isArchived: 'asc' }, { sortOrder: 'asc' }, { id: 'asc' }],
-        include: {
-          defaultProject: { select: { id: true, name: true, color: true } },
-          owner: { select: { id: true, realName: true, username: true } },
-          sections: {
-            orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-            include: {
-              defaultProject: { select: { id: true, name: true, color: true } }
-            }
-          },
-          _count: { select: { releases: true } }
-        }
-      }),
-      boardStats(prisma, includeArchived)
-    ])
-    const { itemsByBoard, sectionCounts } = itemRows
+    const boards = await prisma.customerFeedbackBoard.findMany({
+      where: includeArchived ? undefined : { isArchived: false },
+      orderBy: [{ isArchived: 'asc' }, { sortOrder: 'asc' }, { id: 'asc' }],
+      include: {
+        defaultProject: { select: { id: true, name: true, color: true } },
+        owner: { select: { id: true, realName: true, username: true } },
+        sections: {
+          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+          include: {
+            defaultProject: { select: { id: true, name: true, color: true } }
+          }
+        },
+        _count: { select: { releases: true } }
+      }
+    })
+    const { itemsByBoard, sectionCounts } = await boardStats(prisma, boards.map(b => b.id))
 
     const dtoList: CustomerFeedbackBoardDTO[] = boards.map((b) => ({
       id: b.id,

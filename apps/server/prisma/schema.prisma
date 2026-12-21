@@ -730,6 +730,7 @@ model CustomerFeedbackItem {
 
   @@unique([boardId, seqNo])
   @@index([boardId, status])
+  @@index([boardId, sectionId, status])
   @@index([sectionId])
   @@index([status])
   @@index([releaseId])
