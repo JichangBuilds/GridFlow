@@ -457,6 +457,10 @@ function serializeWorkItemParams(params: WorkItemQueryParams) {
 }
 
 export const workItemApi = {
+  async quickSearch(keyword: string) {
+    const { data } = await apiClient.get<{ items: WorkItemDTO[] }>('/work-items', { params: { keyword, quickSearch: true } })
+    return data.items
+  },
   async get(id: number) {
     const { data } = await apiClient.get<{ item: WorkItemDTO }>(`/work-items/${id}`)
     return data.item

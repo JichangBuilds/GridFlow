@@ -333,8 +333,10 @@ watch(
       activeIdx.value = 0
       await nextTick()
       inputRef.value?.focus()
-    } else if (searchTimer) {
-      clearTimeout(searchTimer)
+    } else {
+      searchSeq++
+      searchingItems.value = false
+      if (searchTimer) clearTimeout(searchTimer)
       searchTimer = null
     }
   }
@@ -346,6 +348,7 @@ watch(query, (val) => {
     clearTimeout(searchTimer)
     searchTimer = null
   }
+  const seq = ++searchSeq
   const trimmed = val.trim()
   if (trimmed.length < 2 || !auth.canAny(WORK_ITEM_READ_PERMISSIONS)) {
     matchedItems.value = []
@@ -353,12 +356,11 @@ watch(query, (val) => {
     return
   }
   searchingItems.value = true
-  const seq = ++searchSeq
   searchTimer = setTimeout(async () => {
     try {
-      const res = await workItemApi.list({ keyword: trimmed })
+      const res = await workItemApi.quickSearch(trimmed)
       if (seq === searchSeq) {
-        matchedItems.value = res.slice(0, 6)
+        matchedItems.value = res
       }
     } catch {
       if (seq === searchSeq) matchedItems.value = []

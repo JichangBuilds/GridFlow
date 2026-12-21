@@ -359,6 +359,7 @@ function clearFilters() {
       <div class="filter-bar">
         <el-input
           v-model="filters.keyword"
+          title="输入关键词搜索正文，使用「编号:REQ-」按标准编号或前缀查找"
           size="small"
           clearable
           :prefix-icon="Search"

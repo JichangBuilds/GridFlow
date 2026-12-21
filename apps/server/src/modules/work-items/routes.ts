@@ -28,7 +28,7 @@ import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/for
 import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 import { lockSprints } from '../sprints/locks.js'
 import { Prisma, type WorkItem } from '@prisma/client'
-import { buildWorkItemWhere, workItemFilterSchema } from './query.js'
+import { buildWorkItemWhere, codeLookup, workItemFilterSchema } from './query.js'
 
 const dueDateSchema = z
   .string()
@@ -173,9 +173,25 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
       sortDir?: string
       includeSummary?: string
       includeFacets?: string
+      quickSearch?: string
     }
 
-    const where = buildWorkItemWhere(workItemFilterSchema.parse(q), request.user.id)
+    const filters = workItemFilterSchema.parse(q)
+    const where = buildWorkItemWhere(filters, request.user.id)
+    if (q.quickSearch === 'true' && filters.keyword?.trim()) {
+      // 全局跳转只展示六条；优先精确或前缀定位编号，未命中再查正文。
+      const byCode = codeLookup(filters.keyword)
+      const options = { include: WORK_ITEM_INCLUDE, take: 6 }
+      if (byCode) {
+        const scope = buildWorkItemWhere({ ...filters, keyword: undefined }, request.user.id)
+        const hits = await prisma.workItem.findMany({ ...options, where: { AND: [scope, byCode] }, orderBy: { code: 'asc' } })
+        if (hits.length) return { items: hits.map(formatWorkItem) }
+      }
+      const matches = await prisma.workItem.findMany({
+        ...options, where, orderBy: [{ project: { sortOrder: 'asc' } }, { sortOrder: 'asc' }, { id: 'asc' }]
+      })
+      return { items: matches.map(formatWorkItem) }
+    }
 
     const dir: Prisma.SortOrder = q.sortDir === 'asc' ? 'asc' : 'desc'
     let orderBy: Prisma.WorkItemOrderByWithRelationInput[] = [

@@ -40,6 +40,14 @@ function parseCsvStrings(raw?: string): string[] {
     .filter(Boolean)
 }
 
+/** 只有符合标准编号形态的输入才走编号索引；历史自定义编号仍支持普通关键词搜索。 */
+export function codeLookup(keyword: string): Prisma.WorkItemWhereInput | null {
+  const code = keyword.trim().toUpperCase()
+  if (/^(REQ|BUG|OTH)-\d{8}-\d{6}$/.test(code)) return { code }
+  if (/^(REQ|BUG|OTH)-(?:\d{0,8}|\d{8}-\d{0,5})$/.test(code)) return { code: { startsWith: code } }
+  return null
+}
+
 export function buildWorkItemWhere(q: WorkItemQuery, userId: number): Prisma.WorkItemWhereInput {
   const andConditions: Prisma.WorkItemWhereInput[] = []
 
@@ -156,7 +164,10 @@ export function buildWorkItemWhere(q: WorkItemQuery, userId: number): Prisma.Wor
 
   if (q.keyword?.trim()) {
     const kw = q.keyword.trim()
-    andConditions.push({
+    // 列表和导出保留正文引用编号的包含搜索，显式「编号:」仅查编号。
+    const code = kw.match(/^编号[:：]\s*(.+)$/)?.[1]
+    const lookup = code ? codeLookup(code) : null
+    andConditions.push(lookup ?? {
       OR: [
         { code: { contains: kw } },
         { description: { contains: kw } },

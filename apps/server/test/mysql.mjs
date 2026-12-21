@@ -694,3 +694,20 @@ scenario('域名同步批量新增、差异更新与失效确认，保留手动�
   await sync([dns[0]], [])
   assert.equal((await first()).syncStatus, 'ACTIVE')
 })
+
+scenario('快速搜索先按编号精确或前缀匹配，保留普通包含搜索及筛选、导出一致性', async ({ tx, request, key, projectId }) => {
+  const prefix = 'OTH-20991231-'
+  const code = prefix + '123456'
+  await tx.workItem.createMany({ data: Array.from({ length: 9 }, (_, i) => ({
+    code: i === 0 ? code : prefix + '90000' + i, description: '模糊测试 ' + code + ' BUG-21000101-123456', projectId
+  })) })
+  const lookup = (keyword, quickSearch = true) => request('GET', 'work-items?' + new URLSearchParams({ keyword, quickSearch, projectIds: projectId }))
+  assert.equal((await lookup(code.toLowerCase())).items.length, 1)
+  assert.equal((await lookup(prefix)).items.length, 6)
+  assert.equal((await lookup('模糊测试')).items.length, 6)
+  assert.equal((await lookup('BUG-21000101-123456')).items.length, 6)
+  assert.equal((await lookup(code, false)).items.length, 9)
+  const keyword = '编号：' + code
+  assert.equal((await lookup(keyword, false)).items.length, 1)
+  assert.equal((await request('POST', 'excel/export-report', { keyword, projectIds: [projectId] })).count, 1)
+})
