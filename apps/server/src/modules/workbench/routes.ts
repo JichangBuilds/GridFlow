@@ -34,6 +34,7 @@ import {
   type WorkbenchWorkItemsSectionDTO
 } from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
+import { activeFeedbackCounts } from '../feedback/stats.js'
 import { personalCards, personalOpenStats } from './personal.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { domainExpiry, isWarning, miniExpiry, serverExpiry } from '../assets/formatters.js'
@@ -617,40 +618,9 @@ export async function attentionFeedback(db: Prisma.TransactionClient) {
 }
 
 async function loadFeedbackSection(): Promise<WorkbenchFeedbackSectionDTO> {
-  const [totalBoards, pendingCount, confirmedUnlinkedCount, inProgressCount, publicFormPendingCount, attentionRaw] =
-    await Promise.all([
-      prisma.customerFeedbackBoard.count({ where: { isArchived: false } }),
-      prisma.customerFeedbackItem.count({
-        where: { status: 'PENDING', board: { isArchived: false } }
-      }),
-      prisma.customerFeedbackItem.count({
-        where: {
-          status: 'CONFIRMED',
-          board: { isArchived: false }
-        }
-      }),
-      prisma.customerFeedbackItem.count({
-        where: {
-          status: { in: ['SCHEDULED', 'IN_PROGRESS'] },
-          board: { isArchived: false }
-        }
-      }),
-      prisma.customerFeedbackItem.count({
-        where: {
-          status: 'PENDING',
-          source: 'PUBLIC_FORM',
-          board: { isArchived: false }
-        }
-      }),
-      attentionFeedback(prisma)
-    ])
-
+  const [counts, attentionRaw] = await Promise.all([activeFeedbackCounts(prisma), attentionFeedback(prisma)])
   return {
-    totalBoards,
-    pendingCount,
-    confirmedUnlinkedCount,
-    inProgressCount,
-    publicFormPendingCount,
+    ...counts,
     attentionItems: attentionRaw.map((item) => ({
       id: item.id,
       boardId: item.boardId,

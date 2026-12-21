@@ -16,7 +16,6 @@ import {
   mergeAttachmentsIntoRichText,
   parseRichContent,
   type CustomerFeedbackBoardDTO,
-  type CustomerFeedbackBoardStatsDTO,
   type CustomerFeedbackItemDTO,
   type CustomerReleaseDTO,
   type FeedbackStatus,
@@ -31,6 +30,7 @@ import {
   type WorkItemPriority,
   type WorkItemStatus
 } from '@proj-manager/shared'
+import { computeStats, feedbackSummary, activeFeedbackCounts } from './stats.js'
 import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { allocateWorkItemCodes } from '../../lib/code-gen.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
@@ -444,61 +444,6 @@ function toPublicFeedbackItem(item: FeedbackItemWithRel): PublicFeedbackItemDTO 
   }
 }
 
-function computeStats(
-  rows: Array<{ status: FeedbackStatus; linkCount: number }>
-): CustomerFeedbackBoardStatsDTO {
-  const stats: CustomerFeedbackBoardStatsDTO = {
-    total: rows.length,
-    pending: 0,
-    confirmed: 0,
-    confirmedUnlinked: 0,
-    scheduled: 0,
-    inProgress: 0,
-    completed: 0,
-    released: 0,
-    deferred: 0,
-    rejected: 0,
-    resolutionRate: 0
-  }
-
-  for (const r of rows) {
-    switch (r.status) {
-      case 'PENDING':
-        stats.pending++
-        break
-      case 'CONFIRMED':
-        stats.confirmed++
-        if (r.linkCount === 0) stats.confirmedUnlinked++
-        break
-      case 'SCHEDULED':
-        stats.scheduled++
-        break
-      case 'IN_PROGRESS':
-        stats.inProgress++
-        break
-      case 'COMPLETED':
-        stats.completed++
-        break
-      case 'RELEASED':
-        stats.released++
-        break
-      case 'DEFERRED':
-        stats.deferred++
-        break
-      case 'REJECTED':
-        stats.rejected++
-        break
-    }
-  }
-
-  const effectiveDenominator = stats.total - stats.rejected
-  const resolved = stats.released + stats.completed
-  stats.resolutionRate =
-    effectiveDenominator > 0 ? Math.round((resolved / effectiveDenominator) * 100) : 0
-
-  return stats
-}
-
 function parseCsvInts(raw?: string): number[] {
   if (!raw) return []
   return raw
@@ -616,29 +561,8 @@ export async function feedbackRoutes(
 
   // ==================== Summary (Sidebar Badge) ====================
   app.get('/api/feedback/summary', canViewFeedback, async () => {
-    const [boardsCount, rows] = await Promise.all([
-      prisma.customerFeedbackBoard.count({ where: { isArchived: false } }),
-      prisma.customerFeedbackItem.findMany({
-        where: { board: { isArchived: false }, status: { in: ['PENDING', 'CONFIRMED'] } },
-        select: {
-          status: true,
-          _count: { select: { workItemLinks: true } }
-        }
-      })
-    ])
-
-    let pendingCount = 0
-    let confirmedUnlinkedCount = 0
-    for (const r of rows) {
-      if (r.status === 'PENDING') pendingCount++
-      else if (r.status === 'CONFIRMED') confirmedUnlinkedCount++
-    }
-
-    return {
-      totalBoards: boardsCount,
-      pendingCount,
-      confirmedUnlinkedCount
-    }
+    const { totalBoards, pendingCount, confirmedUnlinkedCount } = await activeFeedbackCounts(prisma)
+    return { totalBoards, pendingCount, confirmedUnlinkedCount }
   })
 
   // ==================== Boards ====================
@@ -1210,7 +1134,7 @@ export async function feedbackRoutes(
     const page = Math.max(1, Number(q.page) || 1)
     const pageSize = Math.min(200, Math.max(10, Number(q.pageSize) || 50))
 
-    const [items, allSummaryRows] = await Promise.all([
+    const [items, summary] = await Promise.all([
       prisma.customerFeedbackItem.findMany({
         where,
         include: FEEDBACK_ITEM_INCLUDE,
@@ -1218,19 +1142,9 @@ export async function feedbackRoutes(
         skip: (page - 1) * pageSize,
         take: pageSize
       }),
-      prisma.customerFeedbackItem.findMany({
-        where,
-        select: {
-          status: true,
-          _count: { select: { workItemLinks: true } }
-        }
-      })
+      feedbackSummary(prisma, where)
     ])
-
-    const total = allSummaryRows.length
-    const summary = computeStats(
-      allSummaryRows.map((r) => ({ status: r.status, linkCount: r._count.workItemLinks }))
-    )
+    const { total } = summary
 
     return {
       items: items.map(formatFeedbackItem),

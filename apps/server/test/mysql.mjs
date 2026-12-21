@@ -497,3 +497,22 @@ scenario('工作台关注反馈按完整优先级取前六，旧客户 P0 不被
   await tx.customerFeedbackBoard.update({ where: { id: b.id }, data: { isArchived: true } })
   assert.ok((await attentionFeedback(tx)).every(row => row.boardId !== b.id))
 })
+
+scenario('反馈统计保留待排期和未关联两种口径，跨页汇总不重复计算多条关联', async ({ request, board, feedback, item }) => {
+  const before = await request('GET', 'feedback/summary')
+  const b = await board('stats'), w1 = await item('a'), w2 = await item('b')
+  await feedback(b.id, 1, { status: 'CONFIRMED', workItemLinks: { create: [w1, w2].map(w => ({ workItemId: w.id })) } })
+  await feedback(b.id, 2, { status: 'CONFIRMED' })
+  await feedback(b.id, 3, { status: 'REJECTED' })
+  await feedback(b.id, 4, { status: 'RELEASED' })
+  for (let i = 5; i <= 11; i++) await feedback(b.id, i)
+  const path = `feedback/items?boardId=${b.id}&pageSize=10`
+  const page = await request('GET', path + '&page=2')
+  assert.equal(page.items.length, 1)
+  assert.equal(page.summary.total, 11)
+  assert.equal(page.summary.resolutionRate, 10)
+  assert.equal(page.summary.confirmedUnlinked, 1)
+  assert.equal(page.summary.confirmed, 2)
+  assert.equal((await request('GET', path + '&statuses=PENDING')).summary.confirmedUnlinked, 0)
+  assert.equal((await request('GET', 'feedback/summary')).confirmedUnlinkedCount, before.confirmedUnlinkedCount + 2)
+})
