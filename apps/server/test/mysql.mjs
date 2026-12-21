@@ -10,6 +10,7 @@ import { registerErrorHandler } from '../src/lib/errors.ts'
 import { sprintRoutes } from '../src/modules/sprints/routes.ts'
 import { helpRoutes } from '../src/modules/help/routes.ts'
 import { publicBundle } from '../src/modules/help/public-bundle.ts'
+import { projectRoutes } from '../src/modules/projects/routes.ts'
 import { analyticsRoutes } from '../src/modules/analytics/routes.ts'
 import { attentionFeedback } from '../src/modules/workbench/routes.ts'
 import { personalCards, personalOpenStats } from '../src/modules/workbench/personal.ts'
@@ -57,6 +58,7 @@ function scenario(name, run) {
       try {
         await sprintRoutes(app, scoped)
         await analyticsRoutes(app, scoped)
+        await projectRoutes(app, scoped)
         await helpRoutes(app, scoped, { skipBackgroundWorkers: true })
         await workItemRoutes(app, scoped)
         await excelRoutes(app, scoped)
@@ -597,4 +599,12 @@ scenario('公开帮助目录无正文，详情按继承优先级只加载命中�
   const path = `public/help/${a.shareToken}/docs/`
   assert.equal((await request('GET', path + key)).content, 'own')
   await request('GET', path + key + 'hidden', undefined, 404)
+})
+
+scenario('模块字典在数据库精确去重，保留大小写和末尾空格', async ({ request, projectId, item }) => {
+  for (const [i, moduleName] of ['', 'ERP', 'erp', 'ERP', 'ERP ', '排期', '排期'].entries()) {
+    await item(String(i), { moduleName })
+  }
+  const { modulesByProject } = await request('GET', 'projects/modules')
+  assert.deepEqual(modulesByProject[projectId].sort(), ['ERP', 'erp', 'ERP ', '排期'].sort())
 })

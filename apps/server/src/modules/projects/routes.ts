@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { hasPermission } from '@proj-manager/shared'
-import { prisma } from '../../lib/prisma.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
 
 const createProjectSchema = z.object({
   name: z.string().trim().min(1, '请输入项目名称').max(100),
@@ -22,7 +22,7 @@ const updateProjectSchema = z.object({
   dingtalkSecret: z.string().trim().max(255).nullable().optional()
 })
 
-export async function projectRoutes(app: FastifyInstance) {
+export async function projectRoutes(app: FastifyInstance, prisma = defaultPrisma) {
   app.get('/api/projects', { preHandler: [app.authenticate] }, async (request) => {
     const query = request.query as { includeArchived?: string }
     const canManage = hasPermission(request.user, 'system:project:manage')
@@ -49,12 +49,12 @@ export async function projectRoutes(app: FastifyInstance) {
   })
 
   app.get('/api/projects/modules', { preHandler: [app.authenticate] }, async () => {
-    const rows = await prisma.workItem.findMany({
-      where: { moduleName: { not: '' } },
-      select: { projectId: true, moduleName: true },
-      distinct: ['projectId', 'moduleName'],
-      orderBy: { moduleName: 'asc' }
-    })
+    // Prisma distinct 在 MySQL 上会取回所有记录。附加二进制分组键，保留大小写和尾部空格差异。
+    const rows = await prisma.$queryRaw<Array<{ projectId: number; moduleName: string }>>`
+      SELECT project_id AS projectId, module_name AS moduleName
+      FROM work_items WHERE module_name <> ''
+      GROUP BY project_id, module_name, BINARY module_name
+      ORDER BY module_name, BINARY module_name`
 
     const map: Record<number, string[]> = {}
     for (const row of rows) {
