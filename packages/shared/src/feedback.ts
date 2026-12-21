@@ -396,6 +396,8 @@ export interface PublicFeedbackItemDTO {
   priority: WorkItemPriority
   status: FeedbackStatus
   plannedReleaseHint: string | null
+  /** 已排入的研发迭代名称列表（去重，仅公开迭代名称，不泄露内部需求号/负责人/备注） */
+  sprintNames: string[]
   customerReply: string | null
   releaseId: number | null
   releaseVersion: string | null

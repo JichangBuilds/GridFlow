@@ -582,7 +582,7 @@ async function save() {
               <div>
                 <div class="text-xs font-semibold text-slate-800">开启免登录对外分享页</div>
                 <div class="text-[11px] text-slate-500 mt-0.5">
-                  客户通过专属链接查看本客户的需求反馈进度与版本发布记录，自动隐藏内部评估备注、研发负责人与迭代名。
+                  客户通过专属链接查看本客户的需求反馈进度、排期迭代与版本发布记录，自动隐藏内部评估备注、研发负责人与内部任务详情。
                 </div>
               </div>
               <el-switch v-model="form.shareEnabled" />

@@ -919,3 +919,248 @@ test('缺口③真实组件回归: AttachmentPreviewModal 拦截 46 字节假交
     globalThis.fetch = origFetch
   }
 })
+
+test('真实组件回归: PublicFeedbackView 排期/版本列与详情抽屉正确回显排期迭代名称并去重提示文案', async () => {
+  const { default: PublicFeedbackView } = await viteServer.ssrLoadModule('/src/views/PublicFeedbackView.vue')
+  const { publicFeedbackApi } = await viteServer.ssrLoadModule('/src/api/feedback.ts')
+
+  const ssStore = new Map()
+  const prevSessionStorage = globalThis.sessionStorage
+  globalThis.sessionStorage = {
+    getItem: (k) => (ssStore.has(k) ? ssStore.get(k) : null),
+    setItem: (k, v) => ssStore.set(k, String(v)),
+    removeItem: (k) => ssStore.delete(k),
+    clear: () => ssStore.clear()
+  }
+
+  const origFetchPortal = publicFeedbackApi.fetchPortal
+  const portalPayload = {
+    requiresPasscode: false,
+    board: {
+      name: '示例客户',
+      code: 'DEMO',
+      color: '#2563eb',
+      allowPublicSubmit: false,
+      imageUploadEnabled: false,
+      sections: [],
+      stats: {
+        total: 5,
+        pending: 1,
+        confirmed: 1,
+        scheduled: 2,
+        inProgress: 0,
+        completed: 0,
+        released: 1,
+        deferred: 0,
+        rejected: 0,
+        resolutionRate: 20
+      }
+    },
+    items: [
+      {
+        id: 1,
+        seqNo: 5,
+        displayCode: 'DEMO-005',
+        sectionId: null,
+        sectionName: null,
+        moduleName: '台账管理',
+        reporterName: '反馈人甲',
+        reportedAt: '2026-12-18',
+        type: 'REQ',
+        content: '仅排入单迭代无手动提示',
+        priority: 'P1',
+        status: 'SCHEDULED',
+        plannedReleaseHint: null,
+        sprintNames: ['2026-12 Sprint-2'],
+        customerReply: null,
+        releaseId: null,
+        releaseVersion: null,
+        createdAt: '2026-12-18T00:00:00.000Z',
+        updatedAt: '2026-12-18T00:00:00.000Z'
+      },
+      {
+        id: 2,
+        seqNo: 4,
+        displayCode: 'DEMO-004',
+        sectionId: null,
+        sectionName: null,
+        moduleName: '采购审批',
+        reporterName: '反馈人乙',
+        reportedAt: '2026-12-17',
+        type: 'REQ',
+        content: '跨两期迭代且手动提示与迭代名重复',
+        priority: 'P0',
+        status: 'SCHEDULED',
+        plannedReleaseHint: '2026-12 Sprint-2',
+        sprintNames: ['2026-12 Sprint-1', '2026-12 Sprint-2'],
+        customerReply: null,
+        releaseId: null,
+        releaseVersion: null,
+        createdAt: '2026-12-17T00:00:00.000Z',
+        updatedAt: '2026-12-17T00:00:00.000Z'
+      },
+      {
+        id: 3,
+        seqNo: 3,
+        displayCode: 'DEMO-003',
+        sectionId: null,
+        sectionName: null,
+        moduleName: '报表统计',
+        reporterName: '反馈人丙',
+        reportedAt: '2026-12-16',
+        type: 'OPT',
+        content: '迭代名称与补充预计排期提示并存',
+        priority: 'P1',
+        status: 'SCHEDULED',
+        plannedReleaseHint: '预计12月下旬上线',
+        sprintNames: ['2026-12 Sprint-1'],
+        customerReply: null,
+        releaseId: null,
+        releaseVersion: null,
+        createdAt: '2026-12-16T00:00:00.000Z',
+        updatedAt: '2026-12-16T00:00:00.000Z'
+      },
+      {
+        id: 4,
+        seqNo: 2,
+        displayCode: 'DEMO-002',
+        sectionId: null,
+        sectionName: null,
+        moduleName: '维修工单',
+        reporterName: '反馈人丁',
+        reportedAt: '2026-12-15',
+        type: 'BUG',
+        content: '已发版同时保留原排期迭代',
+        priority: 'P1',
+        status: 'RELEASED',
+        plannedReleaseHint: '旧预计提示应被隐藏',
+        sprintNames: ['2026-11 Sprint-2'],
+        customerReply: null,
+        releaseId: 9,
+        releaseVersion: 'v2.3.0',
+        createdAt: '2026-12-15T00:00:00.000Z',
+        updatedAt: '2026-12-15T00:00:00.000Z'
+      },
+      {
+        id: 5,
+        seqNo: 1,
+        displayCode: 'DEMO-001',
+        sectionId: null,
+        sectionName: null,
+        moduleName: '库存预警',
+        reporterName: '反馈人戊',
+        reportedAt: '2026-12-14',
+        type: 'REQ',
+        content: '未进迭代但有手工预计排期',
+        priority: 'P2',
+        status: 'CONFIRMED',
+        plannedReleaseHint: '明年Q1评估',
+        sprintNames: [],
+        customerReply: null,
+        releaseId: null,
+        releaseVersion: null,
+        createdAt: '2026-12-14T00:00:00.000Z',
+        updatedAt: '2026-12-14T00:00:00.000Z'
+      }
+    ],
+    releases: []
+  }
+
+  publicFeedbackApi.fetchPortal = async () => portalPayload
+
+  const router = routerMod.createRouter({
+    history: routerMod.createMemoryHistory(),
+    routes: [{ path: '/share/feedback/:token', component: PublicFeedbackView }]
+  })
+  await router.push('/share/feedback/tok-ui-test-12345678')
+  await router.isReady()
+
+  const { defineComponent, h, nextTick } = vueMod
+  const ConditionalDrawer = defineComponent({
+    name: 'ElDrawer',
+    props: { modelValue: Boolean },
+    emits: ['update:modelValue'],
+    setup(props, { slots }) {
+      return () =>
+        props.modelValue
+          ? h('div', { class: 'test-drawer-open' }, [
+              slots.header?.({ titleId: 't', titleClass: 'tc', close: () => {} }),
+              slots.default?.(),
+              slots.footer?.()
+            ])
+          : null
+    }
+  })
+
+  const container = new VNodeElement('div')
+  const app = renderer.createApp(PublicFeedbackView)
+  app.use(router)
+  for (const [k, comp] of Object.entries(elStubs)) {
+    if (k !== 'ElDrawer') app.component(k, comp)
+  }
+  app.component('ElDrawer', ConditionalDrawer)
+  app.directive('loading', {})
+  app.mount(container)
+
+  try {
+    await flushPromises(20)
+    await nextTick()
+
+    const rows = container.findAll((el) => el.tag === 'tr' && el.props.class?.includes('pm-grid-row'))
+    assert.equal(rows.length, 5, '应渲染全部 5 条公开反馈行')
+
+    const scheduleCellText = (row) => {
+      const cells = row.findAll((el) => el.tag === 'td')
+      return cells[7]?.textContent() || ''
+    }
+
+    // 行 1：仅排入单迭代 -> 直接回显迭代名称，不再显示空横杠
+    assert.equal(scheduleCellText(rows[0]).trim(), '2026-12 Sprint-2')
+
+    // 行 2：跨两期迭代且 plannedReleaseHint 与迭代名相同 -> 两个迭代均展示，且不重复输出
+    const row2Schedule = scheduleCellText(rows[1])
+    assert.ok(row2Schedule.includes('2026-12 Sprint-1'))
+    assert.equal(row2Schedule.split('2026-12 Sprint-2').length - 1, 1, '重复的预计排期提示不得重复展示')
+
+    // 行 3：迭代名称与不同预计排期提示并存
+    const row3Schedule = scheduleCellText(rows[2])
+    assert.ok(row3Schedule.includes('2026-12 Sprint-1'))
+    assert.ok(row3Schedule.includes('预计12月下旬上线'))
+
+    // 行 4：已上线版本号 + 排期迭代同时展示，不展示旧预计提示
+    const row4Schedule = scheduleCellText(rows[3])
+    assert.ok(row4Schedule.includes('v2.3.0'))
+    assert.ok(row4Schedule.includes('2026-11 Sprint-2'))
+    assert.equal(row4Schedule.includes('旧预计提示应被隐藏'), false)
+
+    // 行 5：无迭代名称时回退展示手工预计排期
+    assert.equal(scheduleCellText(rows[4]).trim(), '明年Q1评估')
+
+    const findOpenDrawer = () =>
+      container.findAll((el) => typeof el.props.class === 'string' && el.props.class.includes('test-drawer-open'))[0]
+
+    // 点击行 1 -> 详情抽屉展示「排期迭代：2026-12 Sprint-2」
+    rows[0].click()
+    await nextTick()
+    const drawer1 = findOpenDrawer()
+    assert.ok(drawer1, '点击行后应打开详情抽屉')
+    assert.ok(drawer1.textContent().includes('排期迭代：2026-12 Sprint-2'))
+
+    // 点击行 3 -> 详情抽屉同时展示排期迭代与不同的预计排期
+    rows[2].click()
+    await nextTick()
+    const drawer3 = findOpenDrawer()
+    assert.ok(drawer3.textContent().includes('排期迭代：2026-12 Sprint-1'))
+    assert.ok(drawer3.textContent().includes('预计排期：预计12月下旬上线'))
+
+    // 点击行 5 -> 无迭代名称时详情抽屉回退展示「预计排期：明年Q1评估」
+    rows[4].click()
+    await nextTick()
+    const drawer5 = findOpenDrawer()
+    assert.ok(drawer5.textContent().includes('预计排期：明年Q1评估'))
+  } finally {
+    app.unmount()
+    publicFeedbackApi.fetchPortal = origFetchPortal
+    globalThis.sessionStorage = prevSessionStorage
+  }
+})

@@ -1103,3 +1103,224 @@ test('P1-2 & P2-2: 公开反馈接口绝不泄露内部备注与内部附件；�
     '省略拆分子任务 remark 时不应重复附加内部附件'
   )
 })
+
+test('公开反馈分享接口回显关联需求排期迭代名称（去重保序且过滤待办），且不泄露内部研发任务敏感字段', async t => {
+  const app = Fastify()
+  t.after(() => app.close())
+  registerErrorHandler(app)
+
+  const auth = async () => {}
+  app.decorate('authenticate', auth)
+  app.decorate('requirePermission', () => auth)
+  app.decorate('requireAnyPermission', () => auth)
+
+  const now = new Date('2026-12-18T08:00:00Z')
+  const board = {
+    id: 2,
+    name: '示例客户反馈表',
+    code: 'DEMO',
+    color: '#0d9488',
+    shareToken: 'tok-sprint-names-public-1234',
+    shareEnabled: true,
+    sharePasscode: null,
+    allowPublicSubmit: false,
+    sections: []
+  }
+
+  const makeFeedbackRow = (overrides) => ({
+    id: 1,
+    boardId: board.id,
+    board,
+    sectionId: null,
+    section: null,
+    seqNo: 1,
+    moduleName: '设备台账',
+    reporterName: '反馈人丙',
+    reporterContact: 'private-contact-fixture',
+    reportedAt: now,
+    type: 'REQ',
+    content: '支持批量导出设备台账',
+    priority: 'P1',
+    status: 'SCHEDULED',
+    autoSyncStatus: true,
+    plannedReleaseHint: null,
+    estimatedDays: 3.5,
+    customerReply: '已安排研发排期',
+    internalNote: '内部评估：需要重构导出接口',
+    releaseId: null,
+    release: null,
+    source: 'INTERNAL',
+    closedAt: null,
+    sortOrder: 10,
+    createdById: 1,
+    createdBy: { id: 1, realName: '管理员' },
+    createdAt: now,
+    updatedAt: now,
+    workItemLinks: [],
+    ...overrides
+  })
+
+  const rows = [
+    makeFeedbackRow({
+      id: 101,
+      seqNo: 3,
+      workItemLinks: [
+        {
+          id: 1,
+          workItem: {
+            id: 201,
+            code: 'REQ-20261218-000001',
+            projectId: 1,
+            project: { name: '内部示例项目', color: '#2563eb' },
+            moduleName: '导出引擎',
+            type: 'REQ',
+            description: '内部改造细节-导出异步化',
+            priority: 'P1',
+            status: 'IN_PROGRESS',
+            sprintId: 11,
+            sprint: { name: '2026-12 Sprint-1' },
+            ownerId: 9,
+            owner: { realName: '开发成员甲' }
+          }
+        },
+        {
+          id: 2,
+          workItem: {
+            id: 202,
+            code: 'REQ-20261218-000002',
+            projectId: 1,
+            project: { name: '内部示例项目', color: '#2563eb' },
+            moduleName: '导出引擎',
+            type: 'REQ',
+            description: '待办池未排期子任务',
+            priority: 'P1',
+            status: 'UNSCHEDULED',
+            sprintId: null,
+            sprint: null,
+            ownerId: null,
+            owner: null
+          }
+        },
+        {
+          id: 3,
+          workItem: {
+            id: 203,
+            code: 'REQ-20261218-000003',
+            projectId: 1,
+            project: { name: '内部示例项目', color: '#2563eb' },
+            moduleName: '前端表格',
+            type: 'REQ',
+            description: '同迭代重复任务',
+            priority: 'P1',
+            status: 'NOT_STARTED',
+            sprintId: 11,
+            sprint: { name: '  2026-12 Sprint-1  ' },
+            ownerId: 10,
+            owner: { realName: '开发成员乙' }
+          }
+        },
+        {
+          id: 4,
+          workItem: {
+            id: 204,
+            code: 'REQ-20261218-000004',
+            projectId: 1,
+            project: { name: '内部示例项目', color: '#2563eb' },
+            moduleName: '报表下载',
+            type: 'REQ',
+            description: '跨迭代二期任务',
+            priority: 'P1',
+            status: 'NOT_STARTED',
+            sprintId: 12,
+            sprint: { name: '2026-12 Sprint-2' },
+            ownerId: 10,
+            owner: { realName: '开发成员乙' }
+          }
+        }
+      ]
+    }),
+    makeFeedbackRow({
+      id: 102,
+      seqNo: 2,
+      status: 'CONFIRMED',
+      plannedReleaseHint: '下月版本',
+      workItemLinks: [
+        {
+          id: 5,
+          workItem: {
+            id: 205,
+            code: 'REQ-20261218-000005',
+            projectId: 1,
+            project: { name: '内部示例项目', color: '#2563eb' },
+            moduleName: '待办池',
+            type: 'REQ',
+            description: '未排期任务',
+            priority: 'P2',
+            status: 'UNSCHEDULED',
+            sprintId: null,
+            sprint: null,
+            ownerId: null,
+            owner: null
+          }
+        }
+      ]
+    }),
+    makeFeedbackRow({
+      id: 103,
+      seqNo: 1,
+      status: 'PENDING',
+      workItemLinks: []
+    })
+  ]
+
+  const mockDb = {
+    customerFeedbackBoard: {
+      async findFirst() {
+        return board
+      }
+    },
+    customerFeedbackItem: {
+      async findMany() {
+        return rows
+      }
+    },
+    customerRelease: {
+      async findMany() {
+        return []
+      }
+    }
+  }
+
+  await feedbackRoutes(app, mockDb, async () => false)
+
+  const res = await app.inject({
+    method: 'GET',
+    url: '/api/public/feedback/tok-sprint-names-public-1234'
+  })
+  assert.equal(res.statusCode, 200)
+  const body = res.json()
+
+  assert.deepEqual(body.items[0].sprintNames, ['2026-12 Sprint-1', '2026-12 Sprint-2'])
+  assert.deepEqual(body.items[1].sprintNames, [])
+  assert.equal(body.items[1].plannedReleaseHint, '下月版本')
+  assert.deepEqual(body.items[2].sprintNames, [])
+
+  // 严格白名单：不暴露关联研发需求对象及任何内部敏感字段
+  assert.equal('workItemLinks' in body.items[0], false)
+  assert.equal('linkedWorkItems' in body.items[0], false)
+  assert.equal('internalNote' in body.items[0], false)
+  assert.equal('estimatedDays' in body.items[0], false)
+  assert.equal('reporterContact' in body.items[0], false)
+
+  const rawJson = JSON.stringify(body)
+  for (const secret of [
+    'REQ-20261218-000001',
+    '开发成员甲',
+    '内部示例项目',
+    '内部改造细节-导出异步化',
+    '内部评估：需要重构导出接口',
+    'private-contact-fixture'
+  ]) {
+    assert.equal(rawJson.includes(secret), false, `公开接口不得泄露内部信息：${secret}`)
+  }
+})

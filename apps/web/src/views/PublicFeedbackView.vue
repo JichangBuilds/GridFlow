@@ -178,13 +178,32 @@ function selectStatusChip(status: FeedbackStatus | '') {
   statusFilter.value = !switchingTab && statusFilter.value === status ? '' : status
 }
 
+function getPublicSprintNames(item: PublicFeedbackItemDTO): string[] {
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const raw of item.sprintNames ?? []) {
+    const name = raw.trim()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    names.push(name)
+  }
+  return names
+}
+
+function getDistinctPlannedHint(item: PublicFeedbackItemDTO): string | null {
+  const hint = item.plannedReleaseHint?.trim() || ''
+  if (!hint) return null
+  if (getPublicSprintNames(item).includes(hint)) return null
+  return hint
+}
+
 const filteredItems = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   return items.value.filter((it) => {
     if (selectedSectionId.value !== 'all' && it.sectionId !== selectedSectionId.value) return false
     if (statusFilter.value && it.status !== statusFilter.value) return false
     if (kw) {
-      const hay = `${it.displayCode} ${it.sectionName || ''} ${it.moduleName} ${it.reporterName} ${it.content} ${it.customerReply || ''}`.toLowerCase()
+      const hay = `${it.displayCode} ${it.sectionName || ''} ${it.moduleName} ${it.reporterName} ${it.content} ${it.customerReply || ''} ${getPublicSprintNames(it).join(' ')} ${it.plannedReleaseHint || ''} ${it.releaseVersion || ''}`.toLowerCase()
       if (!hay.includes(kw)) return false
     }
     return true
@@ -441,11 +460,11 @@ onMounted(() => {
               <col style="width: 102px" />
               <col style="width: 120px" />
               <col style="width: 106px" />
-              <col style="width: 340px" />
+              <col style="width: 312px" />
               <col style="width: 72px" />
               <col style="width: 72px" />
               <col style="width: 104px" />
-              <col style="width: 118px" />
+              <col style="width: 146px" />
               <col style="width: 190px" />
             </colgroup>
             <thead>
@@ -527,12 +546,34 @@ onMounted(() => {
                   </span>
                 </td>
                 <td class="pm-grid-cell">
-                  <span v-if="item.releaseVersion" class="text-xs font-mono-code px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    {{ item.releaseVersion }}
-                  </span>
-                  <span v-else-if="item.plannedReleaseHint" class="text-xs text-indigo-600">
-                    {{ item.plannedReleaseHint }}
-                  </span>
+                  <div
+                    v-if="item.releaseVersion || getPublicSprintNames(item).length > 0 || getDistinctPlannedHint(item)"
+                    class="flex flex-col items-start gap-1"
+                  >
+                    <span
+                      v-if="item.releaseVersion"
+                      class="pub-version-tag font-mono-code"
+                      :title="`上线版本：${item.releaseVersion}`"
+                    >
+                      {{ item.releaseVersion }}
+                    </span>
+                    <span
+                      v-for="sprintName in getPublicSprintNames(item)"
+                      :key="sprintName"
+                      class="pub-sprint-tag"
+                      :title="`排期迭代：${sprintName}`"
+                    >
+                      {{ sprintName }}
+                    </span>
+                    <span
+                      v-if="!item.releaseVersion && getDistinctPlannedHint(item)"
+                      class="leading-tight max-w-full truncate"
+                      :class="getPublicSprintNames(item).length > 0 ? 'text-[11px] text-slate-500' : 'text-xs text-indigo-600'"
+                      :title="getDistinctPlannedHint(item) || undefined"
+                    >
+                      {{ getDistinctPlannedHint(item) }}
+                    </span>
+                  </div>
                   <span v-else class="text-xs text-slate-300">—</span>
                 </td>
                 <td class="pm-grid-cell">
@@ -619,7 +660,18 @@ onMounted(() => {
           <div>提出人：<b>{{ detailItem.reporterName || '—' }}</b></div>
           <div>提交日期：<b class="font-mono-code">{{ detailItem.reportedAt }}</b></div>
           <div>专题/模块：<b>{{ [detailItem.sectionName, detailItem.moduleName].filter(Boolean).join(' / ') || '—' }}</b></div>
-          <div>预计排期：<b>{{ detailItem.plannedReleaseHint || '—' }}</b></div>
+          <div v-if="getPublicSprintNames(detailItem).length > 0">
+            排期迭代：<b>{{ getPublicSprintNames(detailItem).join('、') }}</b>
+          </div>
+          <div v-else>
+            预计排期：<b>{{ detailItem.plannedReleaseHint || '—' }}</b>
+          </div>
+          <div
+            v-if="getPublicSprintNames(detailItem).length > 0 && getDistinctPlannedHint(detailItem)"
+            class="col-span-2"
+          >
+            预计排期：<b>{{ getDistinctPlannedHint(detailItem) }}</b>
+          </div>
         </div>
 
         <div>
@@ -827,6 +879,36 @@ onMounted(() => {
   border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+.pub-version-tag {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  line-height: 1.35;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.pub-sprint-tag {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  line-height: 1.35;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #c7d2fe;
 }
 
 .pub-footer {

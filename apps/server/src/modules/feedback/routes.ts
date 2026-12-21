@@ -421,6 +421,18 @@ function formatFeedbackItem(item: FeedbackItemWithRel): CustomerFeedbackItemDTO 
   }
 }
 
+function extractPublicSprintNames(item: FeedbackItemWithRel): string[] {
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const link of item.workItemLinks ?? []) {
+    const sprintName = link.workItem?.sprint?.name?.trim()
+    if (!sprintName || seen.has(sprintName)) continue
+    seen.add(sprintName)
+    names.push(sprintName)
+  }
+  return names
+}
+
 function toPublicFeedbackItem(item: FeedbackItemWithRel): PublicFeedbackItemDTO {
   return {
     id: item.id,
@@ -436,6 +448,7 @@ function toPublicFeedbackItem(item: FeedbackItemWithRel): PublicFeedbackItemDTO 
     priority: item.priority,
     status: item.status,
     plannedReleaseHint: item.plannedReleaseHint,
+    sprintNames: extractPublicSprintNames(item),
     customerReply: sanitizePublicCustomerReply(item.customerReply, item.internalNote),
     releaseId: item.release?.boardId === item.boardId ? item.release.id : null,
     releaseVersion: item.release?.boardId === item.boardId ? item.release.version : null,
