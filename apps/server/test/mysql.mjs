@@ -608,3 +608,22 @@ scenario('模块字典在数据库精确去重，保留大小写和末尾空格'
   const { modulesByProject } = await request('GET', 'projects/modules')
   assert.deepEqual(modulesByProject[projectId].sort(), ['ERP', 'erp', 'ERP ', '排期'].sort())
 })
+
+scenario('分组批改保留完成时间差异，排序重复 ID 末次生效且缺失 ID 整批拒绝', async ({ tx, request, item, sprint }) => {
+  const a = await item('a'), old = new Date('2025-01-01')
+  const b = await item('b', { status: 'COMPLETED', completedAt: old })
+  const ids = [a.id, b.id, b.id]
+  const batch = data => request('POST', 'work-items/batch-update', { ids, data })
+  const moved = await batch({ sprintId: (await sprint('m')).id, dueDate: '2026-12-23' })
+  assert.equal(moved.count, 2)
+  assert.deepEqual(moved.items.map(x => x.status), ['NOT_STARTED', 'COMPLETED'])
+  const result = await batch({ status: 'RELEASED' })
+  assert.ok(result.items.every(x => x.releasedAt && x.completedAt))
+  assert.equal(result.items[1].completedAt, old.toISOString())
+  assert.equal(await tx.workItemLog.count({ where: { workItemId: { in: ids }, action: 'BATCH_UPDATE' } }), 4)
+  const reorder = (items, status) => request('POST', 'work-items/reorder', { items }, status)
+  await reorder([{ id: a.id, sortOrder: 1 }, { id: b.id, sortOrder: 2 }, { id: a.id, sortOrder: 3 }])
+  await reorder([{ id: b.id, sortOrder: 6 }, { id: 2147483647, sortOrder: 5 }], 404)
+  const rows = await tx.workItem.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })
+  assert.deepEqual(rows.map(x => x.sortOrder), [3, 2])
+})

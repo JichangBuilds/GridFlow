@@ -27,7 +27,7 @@ import {
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 import { lockSprints } from '../sprints/locks.js'
-import type { Prisma } from '@prisma/client'
+import { Prisma, type WorkItem } from '@prisma/client'
 import { buildWorkItemWhere, workItemFilterSchema } from './query.js'
 
 const dueDateSchema = z
@@ -148,6 +148,13 @@ async function lockAndCheckSprints(
   }
 
   return byId
+}
+
+async function lockBatchRows(tx: Prisma.TransactionClient, ids: number[]) {
+  return tx.$queryRaw<Array<Pick<WorkItem, 'id' | 'ownerId' | 'createdById' | 'sprintId' | 'status' | 'completedAt' | 'releasedAt'>>>`
+    SELECT id, owner_id AS ownerId, created_by_id AS createdById, sprint_id AS sprintId,
+           status, completed_at AS completedAt, released_at AS releasedAt
+    FROM work_items WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`
 }
 
 export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrisma) {
@@ -479,16 +486,16 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
           targetActionLabel: '将需求批量排入该迭代'
         })
 
-        const existingItems = await tx.workItem.findMany({
-          where: { id: { in: ids } },
-          include: WORK_ITEM_INCLUDE
-        })
+        const existingItems = await lockBatchRows(tx, ids)
+        if (existingItems.some(i => i.sprintId !== null && !lockedSprints.has(i.sprintId))) {
+          throw new HttpError(409, 'SPRINT_CHANGED', '需求排期已变更，请刷新后重试')
+        }
 
         if (!manageAll) {
           const withStatus = existingItems.map((i) => ({
             ownerId: i.ownerId,
             createdById: i.createdById,
-            sprintStatus: i.sprintId ? (lockedSprints.get(i.sprintId)?.status ?? i.sprint?.status ?? null) : null
+            sprintStatus: i.sprintId ? (lockedSprints.get(i.sprintId)?.status ?? null) : null
           }))
           const inClosed = withStatus.filter((i) => isWorkItemInClosedSprint(i))
           if (inClosed.length > 0) {
@@ -524,9 +531,11 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
           }
         }
 
-        const results = []
+        if (!existingItems.length) return []
+        const now = new Date()
+        const groups = new Map<string, { ids: number[]; patch: Prisma.WorkItemUncheckedUpdateManyInput }>()
         for (const item of existingItems) {
-          const itemPatch: Prisma.WorkItemUncheckedUpdateInput = {
+          const itemPatch: Prisma.WorkItemUncheckedUpdateManyInput = {
             ...data,
             ...(data.dueDate !== undefined ? { dueDate: toDbDateOnly(data.dueDate) } : {})
           }
@@ -542,46 +551,32 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
               item.status,
               itemPatch.status as WorkItemStatus,
               item.completedAt,
-              item.releasedAt
+              item.releasedAt, now
             )
             Object.assign(itemPatch, lifecycle)
           }
 
-          const next = await tx.workItem.update({
-            where: { id: item.id },
-            data: itemPatch,
-            include: WORK_ITEM_INCLUDE
-          })
-
-          await tx.workItemLog.create({
-            data: {
-              workItemId: item.id,
-              operatorId: request.user.id,
-              action: 'BATCH_UPDATE',
-              fieldName: Object.keys(data).join(','),
-              newValue: JSON.stringify(data)
-            }
-          })
-
-          results.push(formatWorkItem(next))
+          const key = JSON.stringify(itemPatch)
+          const group = groups.get(key) ?? { ids: [], patch: itemPatch }
+          group.ids.push(item.id)
+          groups.set(key, group)
         }
+        for (const group of groups.values()) {
+          await tx.workItem.updateMany({ where: { id: { in: group.ids } }, data: group.patch })
+        }
+        const changedIds = existingItems.map(row => row.id)
+        const fieldName = Object.keys(data).join(',')
+        const newValue = JSON.stringify(data)
+        await tx.workItemLog.createMany({ data: changedIds.map(workItemId => ({
+          workItemId, operatorId: request.user.id, action: 'BATCH_UPDATE', fieldName, newValue
+        })) })
         if (data.status !== undefined || data.sprintId !== undefined) {
-          const changed = await syncFeedbackStatusesByWorkItems(
-            tx,
-            existingItems.map((i) => i.id),
-            request.user.id,
-            request.user.realName
-          )
-          if (changed) {
-            const refreshed = await tx.workItem.findMany({ where: { id: { in: ids } }, include: WORK_ITEM_INCLUDE })
-            const byId = new Map(refreshed.map(row => [row.id, row]))
-            return results.map(row => {
-              const latest = byId.get(row.id)
-              return latest ? formatWorkItem(latest) : row
-            })
-          }
+          await syncFeedbackStatusesByWorkItems(tx, changedIds, request.user.id, request.user.realName)
         }
-        return results
+        const refreshed = await tx.workItem.findMany({
+          where: { id: { in: changedIds } }, include: WORK_ITEM_INCLUDE, orderBy: { id: 'asc' }
+        })
+        return refreshed.map(formatWorkItem)
       })
 
       return { items: updated, count: updated.length }
@@ -596,32 +591,31 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
 
     const manageAll = canManageAllWorkItems(request.user)
     await prisma.$transaction(async (tx) => {
-      if (!manageAll && parsed.data.items.length > 0) {
-        const ids = parsed.data.items.map((it) => it.id)
+      const orders = new Map(parsed.data.items.map(it => [it.id, it.sortOrder]))
+      const ids = [...orders.keys()].sort((a, b) => a - b)
+      if (!ids.length) return
+      let lockedSprints = new Map<number, { status: 'PLANNED' | 'ACTIVE' | 'CLOSED' }>()
+      if (!manageAll) {
         const preItems = await tx.workItem.findMany({
           where: { id: { in: ids } },
           select: { id: true, sprintId: true }
         })
-        const lockedSprints = await lockAndCheckSprints(tx, {
+        lockedSprints = await lockAndCheckSprints(tx, {
           sourceSprintIds: preItems.map((i) => i.sprintId),
           manageAll,
           sourceClosedMessage: () => '包含已归档迭代的需求，无权调整排序'
         })
-        const targetItems = await tx.workItem.findMany({
-          where: { id: { in: ids } },
-          select: {
-            id: true,
-            ownerId: true,
-            createdById: true,
-            sprintId: true,
-            sprint: { select: { status: true } }
-          }
-        })
-
+      }
+      const targetItems = await lockBatchRows(tx, ids)
+      if (targetItems.length !== ids.length) throw new HttpError(404, 'ITEM_NOT_FOUND', '部分需求已不存在，请刷新后重试')
+      if (!manageAll) {
+        if (targetItems.some(i => i.sprintId !== null && !lockedSprints.has(i.sprintId))) {
+          throw new HttpError(409, 'SPRINT_CHANGED', '需求排期已变更，请刷新后重试')
+        }
         const withStatus = targetItems.map((i) => ({
           ownerId: i.ownerId,
           createdById: i.createdById,
-          sprintStatus: i.sprintId ? (lockedSprints.get(i.sprintId)?.status ?? i.sprint?.status ?? null) : null
+          sprintStatus: i.sprintId ? (lockedSprints.get(i.sprintId)?.status ?? null) : null
         }))
         if (withStatus.some((i) => isWorkItemInClosedSprint(i))) {
           throw new HttpError(403, 'SPRINT_CLOSED', '包含已归档迭代的需求，无权调整排序')
@@ -631,8 +625,12 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         }
       }
 
-      for (const it of parsed.data.items) {
-        await tx.workItem.update({ where: { id: it.id }, data: { sortOrder: it.sortOrder } })
+      const now = new Date()
+      for (let start = 0; start < ids.length; start += 300) {
+        const batch = ids.slice(start, start + 300)
+        const cases = batch.map(id => Prisma.sql`WHEN ${id} THEN ${orders.get(id)!}`)
+        await tx.$executeRaw`UPDATE work_items SET sort_order = CASE id ${Prisma.join(cases, ' ')} END,
+          updated_at = ${now} WHERE id IN (${Prisma.join(batch)})`
       }
     })
     return { message: '排序已保存' }
