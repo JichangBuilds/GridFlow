@@ -234,6 +234,14 @@ test('POST /api/work-items/return-to-feedback 区分反馈转化单与手动关�
       }
     },
     customerFeedbackItem: {
+      async findMany({ where }) {
+        return Promise.all(where.id.in.map(id => this.findUnique({ where: { id } })))
+      },
+      async updateMany({ where, data }) {
+        const matched = where.id.in.filter(id => feedbacks.get(id).status === where.status && feedbacks.get(id).autoSyncStatus)
+        for (const id of matched) Object.assign(feedbacks.get(id), data)
+        return { count: matched.length }
+      },
       async findUnique({ where }) {
         const fb = feedbacks.get(where.id)
         if (!fb) return null
@@ -429,6 +437,14 @@ test('ensureBacklogFeedbackItemsRepaired 支持 dry-run、一次性幂等执行�
       }
     },
     customerFeedbackItem: {
+      async findMany({ where }) {
+        return Promise.all(where.id.in.map(id => this.findUnique({ where: { id } })))
+      },
+      async updateMany({ where, data }) {
+        const matched = where.id.in.filter(id => feedbacks.get(id).status === where.status && feedbacks.get(id).autoSyncStatus)
+        for (const id of matched) Object.assign(feedbacks.get(id), data)
+        return { count: matched.length }
+      },
       async findUnique({ where }) {
         const fb = feedbacks.get(where.id)
         if (!fb) return null

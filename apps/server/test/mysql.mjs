@@ -16,6 +16,7 @@ import { attentionFeedback } from '../src/modules/workbench/routes.ts'
 import { personalCards, personalOpenStats } from '../src/modules/workbench/personal.ts'
 import { excelRoutes } from '../src/modules/excel/routes.ts'
 import { workItemRoutes } from '../src/modules/work-items/routes.ts'
+import { syncFeedbackByIds } from '../src/modules/feedback/sync.ts'
 import { feedbackRoutes } from '../src/modules/feedback/routes.ts'
 import { ensureBacklogFeedbackItemsRepaired } from '../src/modules/feedback/repair.ts'
 import { registerDomainRoutes } from '../src/modules/assets/domains-routes.ts'
@@ -626,4 +627,20 @@ scenario('分组批改保留完成时间差异，排序重复 ID 末次生效且
   await reorder([{ id: b.id, sortOrder: 6 }, { id: 2147483647, sortOrder: 5 }], 404)
   const rows = await tx.workItem.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })
   assert.deepEqual(rows.map(x => x.sortOrder), [3, 2])
+})
+
+scenario('批量反馈联动去重、跳过人工终态和关闭自动同步的反馈，日志与变更一致', async ({ tx, board, feedback, item, user }) => {
+  const b = await board('sync')
+  await tx.customerFeedbackBoard.update({ where: { id: b.id }, data: { autoReleaseOnWorkItemsDone: true } })
+  const w = await item('release', { status: 'RELEASED' })
+  const ids = []
+  for (const [i, status] of ['CONFIRMED', 'CONFIRMED', 'IN_PROGRESS', 'DEFERRED', 'REJECTED', 'SCHEDULED'].entries()) {
+    const f = await feedback(b.id, i + 1, { status, autoSyncStatus: i !== 5, workItemLinks: { create: { workItemId: w.id } } })
+    ids.push(f.id)
+  }
+  const sync = () => syncFeedbackByIds(tx, [...ids, ids[0]], user.id, '测试')
+  assert.equal(await sync(), 3)
+  assert.equal(await sync(), 0)
+  assert.equal(await tx.customerFeedbackLog.count({ where: { feedbackId: { in: ids }, action: 'AUTO_SYNC_STATUS' } }), 3)
+  assert.equal(await tx.customerFeedbackItem.count({ where: { boardId: b.id, status: 'RELEASED', closedAt: { not: null } } }), 3)
 })

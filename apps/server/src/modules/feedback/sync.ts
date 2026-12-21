@@ -1,3 +1,4 @@
+import { HttpError } from '../../lib/errors.js'
 import type { Prisma } from '@prisma/client'
 import {
   getFeedbackStatusMeta,
@@ -52,36 +53,26 @@ export function deriveFeedbackStatusFromWorkItems(
   return 'CONFIRMED'
 }
 
-/**
- * 同步单条客户反馈的状态（当绑定/解绑需求或关联需求状态/排期变更时调用）。
- */
-export async function syncFeedbackStatusById(
-  tx: DbClient,
-  feedbackId: number,
-  operatorId: number | null,
-  operatorLabel: string,
-  reason = '关联研发需求进展联动'
-): Promise<boolean> {
-  const feedback = await tx.customerFeedbackItem.findUnique({
-    where: { id: feedbackId },
+const syncSelect = {
+  id: true,
+  status: true,
+  autoSyncStatus: true,
+  closedAt: true,
+  board: { select: { autoReleaseOnWorkItemsDone: true } },
+  workItemLinks: {
     select: {
-      id: true,
-      status: true,
-      autoSyncStatus: true,
-      closedAt: true,
-      board: { select: { autoReleaseOnWorkItemsDone: true } },
-      workItemLinks: {
-        select: {
-          workItem: { select: { status: true, sprintId: true } }
-        }
-      }
+      workItem: { select: { status: true, sprintId: true } }
     }
-  })
+  }
+} as const
 
-  if (!feedback || !feedback.autoSyncStatus) return false
+type SyncRow = Prisma.CustomerFeedbackItemGetPayload<{ select: typeof syncSelect }>
+
+function statusChange(feedback: SyncRow) {
+  if (!feedback.autoSyncStatus) return null
   // 人工置为终态（已上线 / 暂缓 / 不处理）时不再被自动覆写
   if (feedback.status === 'DEFERRED' || feedback.status === 'REJECTED' || feedback.status === 'RELEASED') {
-    return false
+    return null
   }
 
   const linkedStates = feedback.workItemLinks.map((l) => l.workItem)
@@ -97,8 +88,37 @@ export async function syncFeedbackStatusById(
   ) {
     nextStatus = 'CONFIRMED'
   }
-  if (!nextStatus || nextStatus === feedback.status) return false
+  if (!nextStatus || nextStatus === feedback.status) return null
 
+  return nextStatus
+}
+
+function syncLog(feedback: SyncRow, nextStatus: FeedbackStatus, operatorId: number | null, operatorLabel: string, reason: string) {
+  return {
+    feedbackId: feedback.id,
+    operatorId,
+    operatorLabel: operatorLabel || '系统自动联动',
+    action: 'AUTO_SYNC_STATUS',
+    fieldName: '反馈状态',
+    oldValue: getFeedbackStatusMeta(feedback.status).label,
+    newValue: `${getFeedbackStatusMeta(nextStatus).label}（${reason}）`
+  }
+}
+
+/**
+ * 同步单条客户反馈的状态（当绑定/解绑需求或关联需求状态/排期变更时调用）。
+ */
+export async function syncFeedbackStatusById(
+  tx: DbClient,
+  feedbackId: number,
+  operatorId: number | null,
+  operatorLabel: string,
+  reason = '关联研发需求进展联动'
+): Promise<boolean> {
+  const feedback = await tx.customerFeedbackItem.findUnique({ where: { id: feedbackId }, select: syncSelect })
+  if (!feedback) return false
+  const nextStatus = statusChange(feedback)
+  if (!nextStatus) return false
   await tx.customerFeedbackItem.update({
     where: { id: feedback.id },
     data: {
@@ -107,18 +127,7 @@ export async function syncFeedbackStatusById(
     }
   })
 
-  await tx.customerFeedbackLog.create({
-    data: {
-      feedbackId: feedback.id,
-      operatorId,
-      operatorLabel: operatorLabel || '系统自动联动',
-      action: 'AUTO_SYNC_STATUS',
-      fieldName: '反馈状态',
-      oldValue: getFeedbackStatusMeta(feedback.status).label,
-      newValue: `${getFeedbackStatusMeta(nextStatus).label}（${reason}）`
-    }
-  })
-
+  await tx.customerFeedbackLog.create({ data: syncLog(feedback, nextStatus, operatorId, operatorLabel, reason) })
   return true
 }
 
@@ -150,12 +159,37 @@ export async function syncFeedbackByIds(
   feedbackIds: number[],
   operatorId: number | null,
   operatorLabel: string,
-  reason?: string
+  reason = '关联研发需求进展联动'
 ) {
+  const ids = [...new Set(feedbackIds)].sort((a, b) => a - b)
+  if (!ids.length) return 0
+  if (ids.length === 1) return Number(await syncFeedbackStatusById(tx, ids[0], operatorId, operatorLabel, reason))
+  const now = new Date()
   let updatedCount = 0
-  for (const id of feedbackIds) {
-    const changed = await syncFeedbackStatusById(tx, id, operatorId, operatorLabel, reason)
-    if (changed) updatedCount++
+  for (let start = 0; start < ids.length; start += 500) {
+    const rows = await tx.customerFeedbackItem.findMany({
+      where: { id: { in: ids.slice(start, start + 500) } }, select: syncSelect, orderBy: { id: 'asc' }
+    })
+    const groups = new Map<string, { from: FeedbackStatus; to: FeedbackStatus; ids: number[] }>()
+    const logs: Prisma.CustomerFeedbackLogCreateManyInput[] = []
+    for (const row of rows) {
+      const to = statusChange(row)
+      if (!to) continue
+      const key = `${row.status}:${to}`
+      const group = groups.get(key) ?? { from: row.status, to, ids: [] }
+      group.ids.push(row.id)
+      groups.set(key, group)
+      logs.push(syncLog(row, to, operatorId, operatorLabel, reason))
+    }
+    for (const { from, to, ids: targets } of groups.values()) {
+      const result = await tx.customerFeedbackItem.updateMany({
+        where: { id: { in: targets }, status: from, autoSyncStatus: true },
+        data: { status: to, ...(to === 'RELEASED' ? { closedAt: now } : {}) }
+      })
+      if (result.count !== targets.length) throw new HttpError(409, 'FEEDBACK_CHANGED', '反馈状态已变化，请刷新后重试')
+      updatedCount += result.count
+    }
+    if (logs.length) await tx.customerFeedbackLog.createMany({ data: logs })
   }
   return updatedCount
 }

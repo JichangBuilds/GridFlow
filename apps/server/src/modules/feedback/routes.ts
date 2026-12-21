@@ -56,7 +56,7 @@ import { lockSprints } from '../sprints/locks.js'
 import { projectSortAllocator, toDbDateOnly } from '../work-items/service.js'
 import { assertFeedbackReferences, loadReleaseItems } from './ownership.js'
 import { findLeakedInternalAttachments, sanitizePublicCustomerReply } from './attachment-guard.js'
-import { syncFeedbackStatusById } from './sync.js'
+import { syncFeedbackByIds, syncFeedbackStatusById } from './sync.js'
 import {
   clearTencentDocsToken,
   extractTencentDocFileId,
@@ -1933,15 +1933,9 @@ export async function feedbackRoutes(
             }
           })
 
-          await syncFeedbackStatusById(
-            tx,
-            fb.id,
-            request.user.id,
-            request.user.realName,
-            '批量转入研发排期'
-          )
           count++
         }
+        await syncFeedbackByIds(tx, targets.map(fb => fb.id), request.user.id, request.user.realName, '批量转入研发排期')
         return {
           createdCount: count,
           skippedCount: feedbackRows.length - targets.length
