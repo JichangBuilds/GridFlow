@@ -10,6 +10,7 @@ import { registerErrorHandler } from '../src/lib/errors.ts'
 import { sprintRoutes } from '../src/modules/sprints/routes.ts'
 import { helpRoutes } from '../src/modules/help/routes.ts'
 import { publicBundle } from '../src/modules/help/public-bundle.ts'
+import { applyDomainSync } from '../src/modules/assets/domain-sync.ts'
 import { assetSummary } from '../src/modules/assets/summary.ts'
 import { projectRoutes } from '../src/modules/projects/routes.ts'
 import { analyticsRoutes } from '../src/modules/analytics/routes.ts'
@@ -666,4 +667,30 @@ scenario('资产聚合按权限裁剪，并保留临期边界、废弃及已移�
   assert.deepEqual(limited.domains, after.domains)
   assert.equal(limited.servers.total, 0)
   assert.equal(limited.cloudAccounts, null)
+})
+
+scenario('域名同步批量新增、差异更新与失效确认，保留手动数据和部分成功时的历史字段', async ({ tx, key, projectId }) => {
+  const account = await tx.assetCloudAccount.create({ data: { account: key, entityName: key, provider: '阿里云' } })
+  const where = { cloudAccountId: account.id }
+  const domain = i => `${key}-${i}.example`
+  const dns = Array.from({ length: 105 }, (_, i) => ({ domainName: domain(i), domainId: String(i),
+    recordCount: i, dnsServers: [], remark: null, punycode: null, versionCode: null }))
+  const reg = [{ domainName: domain(0), instanceId: key, expireAt: '2027-01-01', remark: '云端' }]
+  const sync = (d, r) => applyDomainSync(tx, account, d, r, [])
+  assert.deepEqual(await sync(dns, reg), { created: 105, updated: 0, removed: 0 })
+  await tx.assetDomain.updateMany({ where: { ...where, domainName: domain(0) }, data: { remark: '本地', projectId, isReadOnly: true } })
+  await tx.assetDomain.create({ data: { ...where, domainName: domain(999), source: 'MANUAL' } })
+  const changed = dns.map(d => ({ ...d, recordCount: d.recordCount + 5, versionCode: '新版本' }))
+  assert.equal((await sync(changed, null)).updated, 105)
+  const first = () => tx.assetDomain.findFirst({ where: { ...where, domainName: domain(0) } })
+  const row = await first()
+  assert.deepEqual([row.source, row.recordCount, row.remark, row.isReadOnly, row.projectId], ['BOTH', 5, '本地', true, projectId])
+  assert.equal(row.expireAt.toISOString().slice(0, 10), '2027-01-01')
+  assert.equal((await sync(changed, [{ ...reg[0], expireAt: '2027-02-02' }])).updated, 105)
+  assert.equal((await first()).expireAt.toISOString().slice(0, 10), '2027-02-02')
+  assert.equal((await sync([], null)).removed, 104)
+  assert.equal((await sync([], [])).removed, 1)
+  assert.equal(await tx.assetDomain.count({ where: { ...where, syncStatus: 'ACTIVE' } }), 1)
+  await sync([dns[0]], [])
+  assert.equal((await first()).syncStatus, 'ACTIVE')
 })
