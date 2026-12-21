@@ -1,3 +1,4 @@
+import { assetSummary, assetWindow } from '../assets/summary.js'
 import type { Prisma } from '@prisma/client'
 import type { FastifyInstance } from 'fastify'
 import dayjs from 'dayjs'
@@ -644,49 +645,27 @@ async function loadFeedbackSection(): Promise<WorkbenchFeedbackSectionDTO> {
 async function loadAssetsSection(
   user: Parameters<typeof hasPermission>[0]
 ): Promise<WorkbenchAssetsSectionDTO> {
-  const canViewServers = hasPermission(user, 'asset:server:view')
-  const canViewServices = hasPermission(user, 'asset:service:view')
-  const canViewMinis = hasPermission(user, 'asset:miniprogram:view')
-  const canViewDomains = hasPermission(user, 'asset:domain:view')
-  const canViewClouds = hasPermission(user, 'asset:cloud_account:view')
-
-  const [servers, services, minis, domains, clouds] = await Promise.all([
-    canViewServers
-      ? prisma.assetServer.findMany({
-          select: { id: true, name: true, ip: true, env: true, status: true, expireAt: true }
-        })
-      : [],
-    canViewServices ? prisma.assetService.findMany({ select: { hostIp: true } }) : [],
-    canViewMinis
-      ? prisma.assetMiniProgram.findMany({
-          select: { id: true, name: true, customerName: true, appId: true, annualReviewDate: true }
-        })
-      : [],
-    canViewDomains
-      ? prisma.assetDomain.findMany({
-          select: {
-            id: true,
-            domainName: true,
-            provider: true,
-            syncStatus: true,
-            expireAt: true,
-            cloudAccountId: true
-          }
-        })
-      : [],
-    canViewClouds ? prisma.assetCloudAccount.count() : null
+  const window = assetWindow()
+  const [summary, servers, minis, domains] = await Promise.all([
+    assetSummary(prisma, user, window),
+    hasPermission(user, 'asset:server:view') ? prisma.assetServer.findMany({
+      where: { status: { not: 'DEPRECATED' }, expireAt: { lte: new Date(window.expiry) } },
+      select: { id: true, name: true, ip: true, status: true, expireAt: true }
+    }) : [],
+    hasPermission(user, 'asset:miniprogram:view') ? prisma.assetMiniProgram.findMany({
+      where: { annualReviewDate: { lte: new Date(window.review) } },
+      select: { id: true, name: true, customerName: true, appId: true, annualReviewDate: true }
+    }) : [],
+    hasPermission(user, 'asset:domain:view') ? prisma.assetDomain.findMany({
+      where: { syncStatus: { not: 'REMOVED' }, expireAt: { lte: new Date(window.expiry) } },
+      select: { id: true, domainName: true, provider: true, syncStatus: true, expireAt: true }
+    }) : []
   ])
 
   const alerts: WorkbenchAssetAlertDTO[] = []
 
-  let serverExpiring = 0
-  let serverExpired = 0
-  let deprecated = 0
   for (const s of servers) {
-    if (s.status === 'DEPRECATED') deprecated++
     const { daysToExpire, expireUrgency } = serverExpiry(s)
-    if (expireUrgency === 'EXPIRED') serverExpired++
-    else if (expireUrgency === 'URGENT' || expireUrgency === 'WARNING') serverExpiring++
     if (isWarning(expireUrgency)) {
       alerts.push({
         kind: 'server',
@@ -701,12 +680,8 @@ async function loadAssetsSection(
     }
   }
 
-  let miniExpiring = 0
-  let miniExpired = 0
   for (const m of minis) {
     const { daysToReview, reviewUrgency } = miniExpiry(m)
-    if (reviewUrgency === 'EXPIRED') miniExpired++
-    else if (reviewUrgency === 'EXPIRING') miniExpiring++
     if (isWarning(reviewUrgency)) {
       alerts.push({
         kind: 'miniProgram',
@@ -721,16 +696,8 @@ async function loadAssetsSection(
     }
   }
 
-  let domainExpiring = 0
-  let domainExpired = 0
-  let activeDomains = 0
-  const domainAccounts = new Set<number>()
   for (const d of domains) {
-    if (d.syncStatus === 'ACTIVE') activeDomains++
-    if (d.cloudAccountId != null) domainAccounts.add(d.cloudAccountId)
     const { daysToExpire, expireUrgency } = domainExpiry(d)
-    if (expireUrgency === 'EXPIRED') domainExpired++
-    else if (expireUrgency === 'URGENT' || expireUrgency === 'WARNING') domainExpiring++
     if (isWarning(expireUrgency)) {
       alerts.push({
         kind: 'domain',
@@ -745,36 +712,11 @@ async function loadAssetsSection(
     }
   }
 
-  const totalExpiredCount = serverExpired + miniExpired + domainExpired
-  const totalWarningCount = totalExpiredCount + serverExpiring + miniExpiring + domainExpiring
-
+  const totals = [summary.servers, summary.domains, summary.miniPrograms]
+  const totalExpiredCount = totals.reduce((sum, r) => sum + r.expiredCount, 0)
+  const totalWarningCount = totals.reduce((sum, r) => sum + r.expiringCount, totalExpiredCount)
   return {
-    summary: {
-      servers: {
-        total: servers.length,
-        active: servers.length - deprecated,
-        deprecated,
-        expiringCount: serverExpiring,
-        expiredCount: serverExpired
-      },
-      services: {
-        total: services.length,
-        hostCount: new Set(services.map((s) => s.hostIp)).size
-      },
-      miniPrograms: {
-        total: minis.length,
-        expiringCount: miniExpiring,
-        expiredCount: miniExpired
-      },
-      domains: {
-        total: domains.length,
-        active: activeDomains,
-        expiringCount: domainExpiring,
-        expiredCount: domainExpired,
-        accountCount: domainAccounts.size
-      },
-      cloudAccounts: clouds === null ? null : { total: clouds }
-    },
+    summary,
     totalWarningCount,
     totalExpiredCount,
     alerts: sortAssetAlerts(alerts).slice(0, 10)

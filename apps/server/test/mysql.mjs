@@ -10,6 +10,7 @@ import { registerErrorHandler } from '../src/lib/errors.ts'
 import { sprintRoutes } from '../src/modules/sprints/routes.ts'
 import { helpRoutes } from '../src/modules/help/routes.ts'
 import { publicBundle } from '../src/modules/help/public-bundle.ts'
+import { assetSummary } from '../src/modules/assets/summary.ts'
 import { projectRoutes } from '../src/modules/projects/routes.ts'
 import { analyticsRoutes } from '../src/modules/analytics/routes.ts'
 import { attentionFeedback } from '../src/modules/workbench/routes.ts'
@@ -643,4 +644,26 @@ scenario('批量反馈联动去重、跳过人工终态和关闭自动同步的�
   assert.equal(await sync(), 0)
   assert.equal(await tx.customerFeedbackLog.count({ where: { feedbackId: { in: ids }, action: 'AUTO_SYNC_STATUS' } }), 3)
   assert.equal(await tx.customerFeedbackItem.count({ where: { boardId: b.id, status: 'RELEASED', closedAt: { not: null } } }), 3)
+})
+
+scenario('资产聚合按权限裁剪，并保留临期边界、废弃及已移除排除规则', async ({ tx, user, key }) => {
+  const window = { today: '2026-12-21', review: '2027-01-20', expiry: '2027-02-19' }
+  const admin = { ...user, isSuperAdmin: true }
+  const before = await assetSummary(tx, admin, window)
+  for (const [i, date] of ['2026-12-20', '2026-12-21', window.review, window.expiry, null, '2020-01-01'].entries()) {
+    const expireAt = date ? new Date(date) : null
+    await tx.assetServer.create({ data: { name: key, ip: key + i, provider: key, expireAt, status: i === 5 ? 'DEPRECATED' : 'ACTIVE' } })
+    await tx.assetDomain.create({ data: { domainName: key + i, expireAt, syncStatus: i === 5 ? 'REMOVED' : 'ACTIVE' } })
+    await tx.assetMiniProgram.create({ data: { name: key, appId: key + i, customerName: key, annualReviewDate: expireAt } })
+  }
+  const after = await assetSummary(tx, admin, window)
+  for (const type of ['servers', 'domains', 'miniPrograms']) {
+    assert.equal(after[type].total - before[type].total, 6)
+    assert.equal(after[type].expiredCount - before[type].expiredCount, type === 'miniPrograms' ? 2 : 1)
+    assert.equal(after[type].expiringCount - before[type].expiringCount, type === 'miniPrograms' ? 2 : 3)
+  }
+  const limited = await assetSummary(tx, { permissions: ['asset:domain:view'] }, window)
+  assert.deepEqual(limited.domains, after.domains)
+  assert.equal(limited.servers.total, 0)
+  assert.equal(limited.cloudAccounts, null)
 })

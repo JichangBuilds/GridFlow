@@ -1,3 +1,4 @@
+import { assetSummary } from './summary.js'
 import type { FastifyInstance } from 'fastify'
 import { Prisma } from '@prisma/client'
 import dayjs from 'dayjs'
@@ -26,16 +27,13 @@ import {
 import {
   cloudDTO,
   cloudInclude,
-  domainExpiry,
   iso,
   isWarning,
   miniDTO,
-  miniExpiry,
   project,
   recordAssetAudit,
   redisMap,
   serverDTO,
-  serverExpiry,
   serverInclude,
   serviceInclude
 } from './formatters.js'
@@ -96,52 +94,7 @@ export async function assetRoutes(root: FastifyInstance) {
         }
         throw error // 交由全局处理参数、数据库与鉴权依赖异常
       })
-      app.get('/summary', canReadAnyAsset, async (req) => {
-        const canViewServers = hasPermission(req.user, 'asset:server:view')
-        const canViewServices = hasPermission(req.user, 'asset:service:view')
-        const canViewMinis = hasPermission(req.user, 'asset:miniprogram:view')
-        const canViewDomains = hasPermission(req.user, 'asset:domain:view')
-        const canViewClouds = hasPermission(req.user, 'asset:cloud_account:view')
-        const [servers, services, minis, domains, clouds] = await Promise.all([
-          canViewServers ? prisma.assetServer.findMany({ select: { status: true, expireAt: true } }) : [],
-          canViewServices ? prisma.assetService.findMany({ select: { hostIp: true } }) : [],
-          canViewMinis ? prisma.assetMiniProgram.findMany({ select: { annualReviewDate: true } }) : [],
-          canViewDomains
-            ? prisma.assetDomain.findMany({ select: { syncStatus: true, expireAt: true, cloudAccountId: true } })
-            : [],
-          canViewClouds ? prisma.assetCloudAccount.count() : null
-        ])
-        const expiry = servers.map((s) => serverExpiry(s).expireUrgency)
-        const review = minis.map((s) => miniExpiry(s).reviewUrgency)
-        const domainExp = domains.map((d) => domainExpiry(d).expireUrgency)
-        const deprecated = servers.filter((s) => s.status === 'DEPRECATED').length
-        const activeDomains = domains.filter((d) => d.syncStatus === 'ACTIVE').length
-        const domainAccountCount = new Set(domains.map((d) => d.cloudAccountId).filter((v): v is number => v != null))
-          .size
-        return {
-          servers: {
-            total: servers.length,
-            active: servers.length - deprecated,
-            deprecated,
-            expiringCount: expiry.filter((s) => s === 'URGENT' || s === 'WARNING').length,
-            expiredCount: expiry.filter((s) => s === 'EXPIRED').length
-          },
-          services: { total: services.length, hostCount: new Set(services.map((s) => s.hostIp)).size },
-          miniPrograms: {
-            total: minis.length,
-            expiringCount: review.filter((s) => s === 'EXPIRING').length,
-            expiredCount: review.filter((s) => s === 'EXPIRED').length
-          },
-          domains: {
-            total: domains.length,
-            active: activeDomains,
-            expiringCount: domainExp.filter((s) => s === 'URGENT' || s === 'WARNING').length,
-            expiredCount: domainExp.filter((s) => s === 'EXPIRED').length,
-            accountCount: domainAccountCount
-          },
-          cloudAccounts: clouds === null ? null : { total: clouds }
-        }
-      })
+      app.get('/summary', canReadAnyAsset, async (req) => assetSummary(prisma, req.user))
       app.get('/servers', permAny(['asset:server:view', 'asset:service:manage'], '服务器'), async (req) => {
         const q = z
           .object({
