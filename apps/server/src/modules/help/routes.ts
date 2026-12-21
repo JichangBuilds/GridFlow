@@ -1,3 +1,4 @@
+import { publicBundle, publicSiteIds } from './public-bundle.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -47,7 +48,6 @@ import {
 } from './export-worker.js'
 import {
   analyzeSiteCascadeCategories,
-  buildPublicDocTree,
   buildSearchSnippet,
   computeCategoryAllowedSiteIds,
   docCategoryMatchesScope,
@@ -2017,23 +2017,11 @@ export async function helpRoutes(
     return site
   }
 
-  async function loadPublicSiteBundle(site: Awaited<ReturnType<typeof resolveActivePublicSite>>) {
-    const [allSites, allCategories, allDocs] = await Promise.all([
-      prisma.helpSite.findMany(),
-      prisma.helpDocCategory.findMany(),
-      prisma.helpDoc.findMany({ where: { status: 'PUBLISHED' } })
-    ])
-    const generalMap = getGeneralSiteMap(allSites)
-    const sharedSiteIds = getSharedSiteIds(site, generalMap)
-    const { tree, flatDocs } = buildPublicDocTree(site.id, sharedSiteIds, allCategories, allDocs)
-    return { sharedSiteIds, tree, flatDocs }
-  }
-
   app.get('/api/public/help/:token/portal', async (request) => {
     const token = (request.params as { token: string }).token
     const site = await resolveActivePublicSite(token)
     const [{ sharedSiteIds, tree, flatDocs }, releaseCount] = await Promise.all([
-      loadPublicSiteBundle(site),
+      publicBundle(prisma, site, 'nav'),
       prisma.helpRelease.count({
         where: {
           status: 'PUBLISHED',
@@ -2067,12 +2055,18 @@ export async function helpRoutes(
   app.get('/api/public/help/:token/docs/:slug', async (request) => {
     const { token, slug } = request.params as { token: string; slug: string }
     const site = await resolveActivePublicSite(token)
-    const { flatDocs } = await loadPublicSiteBundle(site)
+    const { flatDocs } = await publicBundle(prisma, site, 'nav')
 
     const idx = flatDocs.findIndex((d) => d.slug.toLowerCase() === slug.trim().toLowerCase())
     if (idx < 0) throw helpError(404, '未找到该篇帮助文档')
 
-    const current = flatDocs[idx]
+    const meta = flatDocs[idx]
+    const body = await prisma.helpDoc.findFirst({
+      where: { id: meta.id, siteId: meta.siteId, categoryId: meta.categoryId, slug: meta.slug, status: 'PUBLISHED', updatedAt: meta.updatedAt },
+      select: { content: true }
+    })
+    if (!body) throw helpError(404, '文档已变更，请刷新后重试')
+    const current = { ...meta, content: body.content }
     const prev = idx > 0 ? flatDocs[idx - 1] : null
     const next = idx < flatDocs.length - 1 ? flatDocs[idx + 1] : null
 
@@ -2100,8 +2094,7 @@ export async function helpRoutes(
     const keyword = (qObj.q || '').trim().toLowerCase()
 
     const site = await resolveActivePublicSite(token)
-    const allSites = await prisma.helpSite.findMany()
-    const sharedSiteIds = getSharedSiteIds(site, getGeneralSiteMap(allSites))
+    const sharedSiteIds = await publicSiteIds(prisma, site)
 
     const rows = await prisma.helpRelease.findMany({
       where: {
@@ -2144,7 +2137,7 @@ export async function helpRoutes(
     }
 
     const qLower = q.toLowerCase()
-    const { sharedSiteIds, flatDocs } = await loadPublicSiteBundle(site)
+    const { sharedSiteIds, flatDocs } = await publicBundle(prisma, site, 'full')
 
     const docHits: Array<PublicHelpSearchDocHitDTO & { _score: number }> = []
     for (const d of flatDocs) {
@@ -2407,7 +2400,7 @@ export async function helpRoutes(
   app.get('/api/public/help/:token/export.md', async (request, reply) => {
     const { token } = request.params as { token: string }
     const site = await resolveActivePublicSite(token)
-    const { tree } = await loadPublicSiteBundle(site)
+    const { tree } = await publicBundle(prisma, site, 'full')
     const { buffer, filename } = buildHelpMarkdownExport(site, tree)
     reply.header('Content-Type', 'text/markdown; charset=utf-8')
     reply.header(
@@ -2420,7 +2413,7 @@ export async function helpRoutes(
   app.get('/api/public/help/:token/export.pdf', async (request, reply) => {
     const { token } = request.params as { token: string }
     const site = await resolveActivePublicSite(token)
-    const { tree } = await loadPublicSiteBundle(site)
+    const { tree } = await publicBundle(prisma, site, 'full')
     const { buffer, filename } = await buildHelpPdfExport(site, tree)
     reply.header('Content-Type', 'application/pdf')
     reply.header(

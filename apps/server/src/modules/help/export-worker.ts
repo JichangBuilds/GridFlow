@@ -7,7 +7,7 @@ import { env } from '../../config/env.js'
 import { prisma } from '../../lib/prisma.js'
 import { buildHelpMarkdownExport } from './export-md.js'
 import { buildHelpPdfExport } from './export-pdf.js'
-import { buildPublicDocTree, getGeneralSiteMap, getSharedSiteIds } from './scope.js'
+import { publicBundle } from './public-bundle.js'
 
 export const HELP_EXPORT_RETENTION_DAYS = 7
 const MAX_ATTEMPTS = 2
@@ -207,14 +207,7 @@ async function executeExportJob(
       return
     }
 
-    const [allSites, allCategories, allDocs] = await Promise.all([
-      prisma.helpSite.findMany(),
-      prisma.helpDocCategory.findMany(),
-      prisma.helpDoc.findMany({ where: { status: 'PUBLISHED' } })
-    ])
-    const generalMap = getGeneralSiteMap(allSites)
-    const sharedSiteIds = getSharedSiteIds(site, generalMap)
-    const { tree } = buildPublicDocTree(site.id, sharedSiteIds, allCategories, allDocs)
+    const { tree } = await publicBundle(prisma, site, 'full')
 
     reportProgress(5)
 

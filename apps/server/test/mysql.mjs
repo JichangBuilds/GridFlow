@@ -8,6 +8,8 @@ import Fastify from 'fastify'
 import ExcelJS from 'exceljs'
 import { registerErrorHandler } from '../src/lib/errors.ts'
 import { sprintRoutes } from '../src/modules/sprints/routes.ts'
+import { helpRoutes } from '../src/modules/help/routes.ts'
+import { publicBundle } from '../src/modules/help/public-bundle.ts'
 import { analyticsRoutes } from '../src/modules/analytics/routes.ts'
 import { attentionFeedback } from '../src/modules/workbench/routes.ts'
 import { personalCards, personalOpenStats } from '../src/modules/workbench/personal.ts'
@@ -55,6 +57,7 @@ function scenario(name, run) {
       try {
         await sprintRoutes(app, scoped)
         await analyticsRoutes(app, scoped)
+        await helpRoutes(app, scoped, { skipBackgroundWorkers: true })
         await workItemRoutes(app, scoped)
         await excelRoutes(app, scoped)
         await feedbackRoutes(app, scoped, async () => false)
@@ -572,4 +575,26 @@ scenario('研发分析按聚合数量计算项目、人员和状态，空迭代�
   assert.equal(result.memberWorkload.find(m => m.ownerId === user.id).released, 2)
   assert.equal(result.memberWorkload.find(m => m.ownerId === null).total, 3)
   assert.equal(result.statusDistribution.find(m => m.status === 'RELEASED').count, 2)
+})
+
+scenario('公开帮助目录无正文，详情按继承优先级只加载命中正文，完整模式排除其他客户', async ({ tx, key, request }) => {
+  const site = suffix => tx.helpSite.create({ data: { name: key, productLine: key, customerName: suffix,
+    slug: key + suffix, shareToken: key + suffix, isGeneral: suffix === 'general', description: '' } })
+  const a = await site('a'), b = await site('b'), general = await site('general')
+  const cat = await tx.helpDocCategory.create({ data: { name: key, slug: key } })
+  const doc = (siteId, slug, content) => tx.helpDoc.create({ data: {
+    siteId, slug, content, categoryId: cat.id, title: key, summary: key, status: 'PUBLISHED'
+  } })
+  await doc(null, key, 'global')
+  await doc(general.id, key, 'general')
+  await doc(a.id, key, 'own')
+  await doc(b.id, key + 'hidden', 'other')
+  const nav = await publicBundle(tx, a, 'nav')
+  assert.ok(nav.flatDocs.every(d => d.content === ''))
+  const full = await publicBundle(tx, a, 'full')
+  assert.equal(full.flatDocs.find(d => d.slug === key).content, 'own')
+  assert.ok(!full.flatDocs.some(d => d.siteId === b.id))
+  const path = `public/help/${a.shareToken}/docs/`
+  assert.equal((await request('GET', path + key)).content, 'own')
+  await request('GET', path + key + 'hidden', undefined, 404)
 })
