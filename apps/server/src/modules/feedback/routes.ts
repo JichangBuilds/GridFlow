@@ -30,7 +30,7 @@ import {
   type WorkItemPriority,
   type WorkItemStatus
 } from '@proj-manager/shared'
-import { computeStats, feedbackSummary, activeFeedbackCounts } from './stats.js'
+import { boardStats, computeStats, feedbackSummary, activeFeedbackCounts } from './stats.js'
 import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { allocateWorkItemCodes } from '../../lib/code-gen.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
@@ -590,34 +590,9 @@ export async function feedbackRoutes(
           _count: { select: { releases: true } }
         }
       }),
-      prisma.customerFeedbackItem.findMany({
-        select: {
-          boardId: true,
-          sectionId: true,
-          status: true,
-          _count: { select: { workItemLinks: true } }
-        }
-      })
+      boardStats(prisma, includeArchived)
     ])
-
-    const itemsByBoard = new Map<number, Array<{ status: FeedbackStatus; linkCount: number }>>()
-    const sectionCounts = new Map<number, { total: number; pending: number }>()
-
-    for (const r of itemRows) {
-      let arr = itemsByBoard.get(r.boardId)
-      if (!arr) {
-        arr = []
-        itemsByBoard.set(r.boardId, arr)
-      }
-      arr.push({ status: r.status, linkCount: r._count.workItemLinks })
-
-      if (r.sectionId) {
-        const sc = sectionCounts.get(r.sectionId) ?? { total: 0, pending: 0 }
-        sc.total++
-        if (r.status === 'PENDING') sc.pending++
-        sectionCounts.set(r.sectionId, sc)
-      }
-    }
+    const { itemsByBoard, sectionCounts } = itemRows
 
     const dtoList: CustomerFeedbackBoardDTO[] = boards.map((b) => ({
       id: b.id,
@@ -653,10 +628,7 @@ export async function feedbackRoutes(
       releaseCount: b._count.releases
     }))
 
-    const activeBoardIds = new Set(boards.filter((b) => !b.isArchived).map((b) => b.id))
-    const globalActiveItems = itemRows
-      .filter((r) => activeBoardIds.has(r.boardId))
-      .map((r) => ({ status: r.status, linkCount: r._count.workItemLinks }))
+    const globalActiveItems = boards.filter(b => !b.isArchived).flatMap(b => itemsByBoard.get(b.id) ?? [])
 
     return {
       items: dtoList,

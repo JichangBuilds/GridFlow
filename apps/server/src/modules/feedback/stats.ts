@@ -85,3 +85,29 @@ export async function activeFeedbackCounts(db: Prisma.TransactionClient) {
   }
   return counts
 }
+
+export async function boardStats(db: Prisma.TransactionClient, includeArchived: boolean) {
+  const where = includeArchived ? {} : { board: { isArchived: false } }
+  const [groups, unlinked] = await Promise.all([
+    db.customerFeedbackItem.groupBy({ by: ['boardId', 'sectionId', 'status'], where, _count: { _all: true } }),
+    db.customerFeedbackItem.groupBy({
+      by: ['boardId', 'sectionId'], _count: { _all: true },
+      where: { ...where, status: 'CONFIRMED', workItemLinks: { none: {} } }
+    })
+  ])
+  const unlinkedCounts = new Map(unlinked.map(row => [`${row.boardId}:${row.sectionId}`, row._count._all]))
+  const itemsByBoard = new Map<number, Array<{ status: FeedbackStatus; count: number; unlinked: number }>>()
+  const sectionCounts = new Map<number, { total: number; pending: number }>()
+  for (const { boardId, sectionId, status, _count } of groups) {
+    const items = itemsByBoard.get(boardId) ?? []
+    items.push({ status, count: _count._all, unlinked: unlinkedCounts.get(`${boardId}:${sectionId}`) ?? 0 })
+    itemsByBoard.set(boardId, items)
+    if (sectionId !== null) {
+      const sc = sectionCounts.get(sectionId) ?? { total: 0, pending: 0 }
+      sc.total += _count._all
+      if (status === 'PENDING') sc.pending += _count._all
+      sectionCounts.set(sectionId, sc)
+    }
+  }
+  return { itemsByBoard, sectionCounts }
+}
