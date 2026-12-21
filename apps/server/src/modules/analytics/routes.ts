@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify'
 import { WORK_ITEM_STATUS_LIST, type WorkItemStatus } from '@proj-manager/shared'
-import { prisma } from '../../lib/prisma.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { formatDateOnly } from '../../lib/formatters.js'
 import type { Prisma } from '@prisma/client'
 
-export async function analyticsRoutes(app: FastifyInstance) {
+export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPrisma) {
   app.get('/api/analytics/overview', { preHandler: [app.requirePermission('project:analytics:view')] }, async (request) => {
     const q = request.query as { sprintId?: string }
     const where: Prisma.WorkItemWhereInput = {}
@@ -15,30 +15,32 @@ export async function analyticsRoutes(app: FastifyInstance) {
       where.sprintId = selectedSprintId
     }
 
-    const items = await prisma.workItem.findMany({
-      where,
-      include: {
-        project: { select: { id: true, name: true, color: true, sortOrder: true } },
-        owner: { select: { id: true, realName: true } }
-      }
-    })
-
-    const total = items.length
-    const released = items.filter((i) => i.status === 'RELEASED').length
-    const completed = items.filter((i) => i.status === 'COMPLETED').length
-    const pendingRelease = items.filter((i) => i.status === 'PENDING_RELEASE').length
-    const inProgress = items.filter((i) => ['IN_PROGRESS', 'INTEGRATING'].includes(i.status)).length
-    const notStarted = items.filter((i) => ['NOT_STARTED', 'UNSCHEDULED'].includes(i.status)).length
-    const carriedOver = items.filter((i) => i.carryOverCount > 0).length
-    const doneTotal = released + completed
-    const completionRate = total > 0 ? Math.round((doneTotal / total) * 100) : 0
+    const [groups, carriedOver] = await Promise.all([
+      prisma.workItem.groupBy({ by: ['projectId', 'ownerId', 'status'], where, _count: { _all: true } }),
+      prisma.workItem.count({ where: { ...where, carryOverCount: { gt: 0 } } })
+    ])
+    const projectIds = [...new Set(groups.map(g => g.projectId))]
+    const ownerIds = [...new Set(groups.flatMap(g => g.ownerId === null ? [] : [g.ownerId]))]
+    const [projects, owners] = await Promise.all([
+      prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true, color: true, sortOrder: true } }),
+      prisma.user.findMany({ where: { id: { in: ownerIds } }, select: { id: true, realName: true } })
+    ])
+    const projectById = new Map(projects.map(p => [p.id, p]))
+    const ownerById = new Map(owners.map(u => [u.id, u.realName]))
+    const statusCounts = new Map<WorkItemStatus, number>()
+    let total = 0
+    for (const { status, _count } of groups) {
+      total += _count._all
+      statusCounts.set(status, (statusCounts.get(status) ?? 0) + _count._all)
+    }
+    const count = (status: WorkItemStatus) => statusCounts.get(status) ?? 0
+    const released = count('RELEASED'), completed = count('COMPLETED')
+    const pendingRelease = count('PENDING_RELEASE')
+    const inProgress = count('IN_PROGRESS') + count('INTEGRATING')
+    const notStarted = count('NOT_STARTED') + count('UNSCHEDULED')
+    const completionRate = total > 0 ? Math.round(((released + completed) / total) * 100) : 0
     const releaseRate = total > 0 ? Math.round((released / total) * 100) : 0
 
-    // Status breakdown
-    const statusCounts = new Map<WorkItemStatus, number>()
-    for (const i of items) {
-      statusCounts.set(i.status, (statusCounts.get(i.status) ?? 0) + 1)
-    }
     const statusDistribution = WORK_ITEM_STATUS_LIST.map((m) => ({
       status: m.value,
       label: m.label,
@@ -61,13 +63,16 @@ export async function analyticsRoutes(app: FastifyInstance) {
         pending: number
       }
     >()
-    for (const i of items) {
+    for (const i of groups) {
+      const n = i._count._all
       if (!projectMap.has(i.projectId)) {
+        const project = projectById.get(i.projectId)
+        if (!project) continue
         projectMap.set(i.projectId, {
           projectId: i.projectId,
-          projectName: i.project.name,
-          color: i.project.color,
-          sortOrder: i.project.sortOrder,
+          projectName: project.name,
+          color: project.color,
+          sortOrder: project.sortOrder,
           total: 0,
           done: 0,
           released: 0,
@@ -76,16 +81,16 @@ export async function analyticsRoutes(app: FastifyInstance) {
         })
       }
       const p = projectMap.get(i.projectId)!
-      p.total++
+      p.total += n
       if (i.status === 'RELEASED') {
-        p.released++
-        p.done++
+        p.released += n
+        p.done += n
       } else if (i.status === 'COMPLETED') {
-        p.done++
+        p.done += n
       } else if (i.status === 'IN_PROGRESS' || i.status === 'INTEGRATING') {
-        p.inProgress++
+        p.inProgress += n
       } else {
-        p.pending++
+        p.pending += n
       }
     }
     const projectBreakdown = Array.from(projectMap.values()).sort(
@@ -106,12 +111,13 @@ export async function analyticsRoutes(app: FastifyInstance) {
         notStarted: number
       }
     >()
-    for (const i of items) {
+    for (const i of groups) {
+      const n = i._count._all
       const key = i.ownerId ? String(i.ownerId) : 'unassigned'
       if (!memberMap.has(key)) {
         memberMap.set(key, {
           ownerId: i.ownerId,
-          ownerName: i.owner?.realName || '未分配',
+          ownerName: (i.ownerId && ownerById.get(i.ownerId)) || '未分配',
           total: 0,
           released: 0,
           completed: 0,
@@ -121,18 +127,19 @@ export async function analyticsRoutes(app: FastifyInstance) {
         })
       }
       const m = memberMap.get(key)!
-      m.total++
-      if (i.status === 'RELEASED') m.released++
-      else if (i.status === 'COMPLETED') m.completed++
-      else if (i.status === 'PENDING_RELEASE') m.pendingRelease++
-      else if (i.status === 'IN_PROGRESS' || i.status === 'INTEGRATING') m.inProgress++
-      else m.notStarted++
+      m.total += n
+      if (i.status === 'RELEASED') m.released += n
+      else if (i.status === 'COMPLETED') m.completed += n
+      else if (i.status === 'PENDING_RELEASE') m.pendingRelease += n
+      else if (i.status === 'IN_PROGRESS' || i.status === 'INTEGRATING') m.inProgress += n
+      else m.notStarted += n
     }
     const memberWorkload = Array.from(memberMap.values()).sort((a, b) => b.total - a.total)
 
     // Multi-sprint velocity trend (last 6 sprints ascending)
     const recentSprints = await prisma.sprint.findMany({
       orderBy: [{ startDate: 'desc' }, { id: 'desc' }],
+      select: { id: true, name: true, startDate: true, endDate: true },
       take: 6
     })
     const sprintIds = recentSprints.map((s) => s.id)

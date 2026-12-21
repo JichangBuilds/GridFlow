@@ -8,6 +8,7 @@ import Fastify from 'fastify'
 import ExcelJS from 'exceljs'
 import { registerErrorHandler } from '../src/lib/errors.ts'
 import { sprintRoutes } from '../src/modules/sprints/routes.ts'
+import { analyticsRoutes } from '../src/modules/analytics/routes.ts'
 import { attentionFeedback } from '../src/modules/workbench/routes.ts'
 import { personalCards, personalOpenStats } from '../src/modules/workbench/personal.ts'
 import { excelRoutes } from '../src/modules/excel/routes.ts'
@@ -53,6 +54,7 @@ function scenario(name, run) {
       }
       try {
         await sprintRoutes(app, scoped)
+        await analyticsRoutes(app, scoped)
         await workItemRoutes(app, scoped)
         await excelRoutes(app, scoped)
         await feedbackRoutes(app, scoped, async () => false)
@@ -554,4 +556,20 @@ scenario('迭代聚合保留空迭代、未分配去重和完成率口径', asyn
   const stats = items.find(x => x.id === a.id).stats
   assert.deepEqual([stats.total, stats.ownerCount, stats.projectCount, stats.inProgress, stats.carriedIn,
     stats.notStarted, stats.completionRate, stats.releaseRate], [4, 1, 1, 1, 1, 1, 50, 25])
+})
+
+scenario('研发分析按聚合数量计算项目、人员和状态，空迭代不产生虚假数据', async ({ request, sprint, item, user }) => {
+  const a = await sprint('analysis')
+  const path = 'analytics/overview?sprintId=' + a.id
+  assert.equal((await request('GET', path)).kpi.total, 0)
+  for (const [i, status] of ['RELEASED', 'RELEASED', 'COMPLETED', 'INTEGRATING', 'PENDING_RELEASE', 'UNSCHEDULED'].entries()) {
+    await item(String(i), { sprintId: a.id, status, ownerId: i < 3 ? user.id : null, carryOverCount: i < 2 ? 1 : 0 })
+  }
+  const result = await request('GET', path)
+  assert.deepEqual(result.kpi, { total: 6, released: 2, completed: 1, inProgress: 1, notStarted: 1,
+    pendingRelease: 1, carriedOver: 2, completionRate: 50, releaseRate: 33 })
+  assert.equal(result.projectBreakdown[0].done, 3)
+  assert.equal(result.memberWorkload.find(m => m.ownerId === user.id).released, 2)
+  assert.equal(result.memberWorkload.find(m => m.ownerId === null).total, 3)
+  assert.equal(result.statusDistribution.find(m => m.status === 'RELEASED').count, 2)
 })
