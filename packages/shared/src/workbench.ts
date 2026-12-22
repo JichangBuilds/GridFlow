@@ -48,7 +48,6 @@ export interface WorkbenchSprintSummaryDTO {
   elapsedDays: number
   total: number
   released: number
-  completed: number
   pendingRelease: number
   inProgress: number
   notStarted: number
@@ -93,7 +92,6 @@ export interface WorkbenchProjectProgressDTO {
   color: string
   total: number
   released: number
-  completed: number
   inProgress: number
   pendingRelease: number
   notStarted: number
@@ -108,7 +106,6 @@ export interface WorkbenchMemberLoadDTO {
   ownerName: string
   total: number
   released: number
-  completed: number
   pendingRelease: number
   inProgress: number
   notStarted: number

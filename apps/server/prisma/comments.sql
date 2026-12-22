@@ -204,7 +204,7 @@ ALTER TABLE `work_items`
   MODIFY COLUMN `priority` ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1' COMMENT '优先级（P0=最高/紧急, P1=中/重要, P2=低/一般）',
   MODIFY COLUMN `owner_id` INTEGER NULL COMMENT '负责人用户ID（关联 users.id；未指派时为 NULL）',
   MODIFY COLUMN `sprint_id` INTEGER NULL COMMENT '所属迭代ID（关联 sprints.id；NULL 表示位于产品待办池未排期）',
-  MODIFY COLUMN `status` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'UNSCHEDULED' COMMENT '当前流转状态（UNSCHEDULED=未排期, NOT_STARTED=未开始, IN_PROGRESS=开发中, INTEGRATING=联调中, COMPLETED=已完成, PENDING_RELEASE=待上线, RELEASED=已上线）',
+  MODIFY COLUMN `status` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'UNSCHEDULED' COMMENT '当前流转状态（UNSCHEDULED=未排期, NOT_STARTED=未开始, IN_PROGRESS=开发中, INTEGRATING=联调中, PENDING_RELEASE=待上线, RELEASED=已上线）',
   MODIFY COLUMN `carry_over_count` INTEGER NOT NULL DEFAULT 0 COMMENT '跨迭代累计延期结转次数',
   MODIFY COLUMN `remark` TEXT NULL COMMENT '补充备注（支持内嵌 Markdown 截图链接）',
   MODIFY COLUMN `sort_order` INTEGER NOT NULL DEFAULT 0 COMMENT '项目内列表排序号（升序排列，步长10）',
@@ -214,7 +214,7 @@ ALTER TABLE `work_items`
   MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL COMMENT '最后更新时间',
   MODIFY COLUMN `due_date` DATE NULL COMMENT '计划完成截止日期（YYYY-MM-DD，可选；NULL 表示未单独设定，活跃迭代内默认以迭代结束日兜底参考）',
-  MODIFY COLUMN `completed_at` DATETIME(3) NULL COMMENT '实际进入已完成/已上线状态的时间（自动记录；回退未完成态时清空）',
+  MODIFY COLUMN `completed_at` DATETIME(3) NULL COMMENT '实际进入已上线状态的时间（自动记录；回退未上线态时清空）',
   COMMENT = '研发需求与任务明细表（项目管理核心工作项，支持待办池与迭代排期）';
 
 -- 表：work_item_logs（研发工作项变更审计日志表（记录创建、字段修改、状态流转与结转轨迹））
@@ -235,7 +235,7 @@ ALTER TABLE `sprint_carry_over_records`
   MODIFY COLUMN `work_item_id` INTEGER NOT NULL COMMENT '被结转的工作项ID（关联 work_items.id，级联删除）',
   MODIFY COLUMN `from_sprint_id` INTEGER NOT NULL COMMENT '源迭代ID（关联 sprints.id，级联删除）',
   MODIFY COLUMN `to_sprint_id` INTEGER NOT NULL COMMENT '目标迭代ID（关联 sprints.id，级联删除）',
-  MODIFY COLUMN `status_at_carry` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL COMMENT '结转发生瞬间的工作项状态快照（枚举同 work_items.status）',
+  MODIFY COLUMN `status_at_carry` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'PENDING_RELEASE', 'RELEASED') NOT NULL COMMENT '结转发生瞬间的工作项状态快照（枚举同 work_items.status）',
   MODIFY COLUMN `operator_id` INTEGER NULL COMMENT '执行结转的操作人用户ID（关联 users.id）',
   MODIFY COLUMN `carried_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '结转执行时间',
   COMMENT = '迭代未完成需求结转快照记录表（留存跨期结转历史用于效能统计）';
@@ -399,7 +399,7 @@ ALTER TABLE `customer_feedback_boards`
   MODIFY COLUMN `owner_id` INTEGER NULL COMMENT '反馈本负责人用户ID（关联 users.id）',
   MODIFY COLUMN `color` VARCHAR(20) NOT NULL DEFAULT '#2563eb' COMMENT '反馈本主题标签颜色（十六进制色值）',
   MODIFY COLUMN `external_doc_url` VARCHAR(512) NULL COMMENT '关联的外部在线文档地址（如历史腾讯文档链接）',
-  MODIFY COLUMN `auto_release_on_work_items_done` BOOLEAN NOT NULL DEFAULT true COMMENT '关联研发需求全部上线时是否自动将反馈置为已上线（1=自动置为RELEASED, 0=仅置为COMPLETED）',
+  MODIFY COLUMN `auto_release_on_work_items_done` BOOLEAN NOT NULL DEFAULT true COMMENT '关联研发需求全部上线时是否自动将反馈置为已上线（1=自动置为RELEASED, 0=保持处理中待私有化发版）',
   MODIFY COLUMN `share_enabled` BOOLEAN NOT NULL DEFAULT false COMMENT '是否开启对外公开分享门户（1=开启, 0=关闭）',
   MODIFY COLUMN `share_token` VARCHAR(64) NULL COMMENT '公开分享访问令牌（全局唯一，用于构造公开门户 URL）',
   MODIFY COLUMN `share_passcode` VARCHAR(32) NULL COMMENT '公开分享门户访问口令（可选，为空表示免密访问）',
@@ -446,7 +446,7 @@ ALTER TABLE `customer_feedback_items`
   MODIFY COLUMN `type` ENUM('REQ', 'BUG', 'OPT', 'CONSULT') NOT NULL DEFAULT 'REQ' COMMENT '反馈类型（REQ=需求, BUG=缺陷, OPT=优化, CONSULT=咨询）',
   MODIFY COLUMN `content` TEXT NOT NULL COMMENT '客户反馈具体描述内容（支持内嵌 Markdown 截图）',
   MODIFY COLUMN `priority` ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1' COMMENT '评估优先级（P0=高, P1=中, P2=低）',
-  MODIFY COLUMN `status` ENUM('PENDING', 'CONFIRMED', 'SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'RELEASED', 'DEFERRED', 'REJECTED') NOT NULL DEFAULT 'PENDING' COMMENT '处理状态（PENDING=待确认, CONFIRMED=已确认, SCHEDULED=已排期, IN_PROGRESS=处理中, COMPLETED=已完成, RELEASED=已上线, DEFERRED=暂缓处理, REJECTED=不处理）',
+  MODIFY COLUMN `status` ENUM('PENDING', 'CONFIRMED', 'SCHEDULED', 'IN_PROGRESS', 'RELEASED', 'DEFERRED', 'REJECTED') NOT NULL DEFAULT 'PENDING' COMMENT '处理状态（PENDING=待确认, CONFIRMED=已确认, SCHEDULED=已排期, IN_PROGRESS=处理中, RELEASED=已上线, DEFERRED=暂缓处理, REJECTED=不处理）',
   MODIFY COLUMN `auto_sync_status` BOOLEAN NOT NULL DEFAULT true COMMENT '是否根据关联研发需求进展自动联动更新状态（1=自动联动, 0=仅人工维护）',
   MODIFY COLUMN `planned_release_hint` VARCHAR(120) NULL COMMENT '计划发布时间或版本提示（对外展示给客户，如 12月底版本）',
   MODIFY COLUMN `estimated_days` DECIMAL(6, 1) NULL COMMENT '内部评估预估工作量（人天，保留1位小数）',
@@ -755,7 +755,7 @@ ALTER TABLE `performance_task_scores`
   MODIFY COLUMN `description` TEXT NOT NULL COMMENT '需求详细描述快照',
   MODIFY COLUMN `sprint_id` INTEGER NULL COMMENT '所属迭代ID快照',
   MODIFY COLUMN `sprint_name` VARCHAR(100) NOT NULL DEFAULT '' COMMENT '所属迭代名称快照',
-  MODIFY COLUMN `status_snapshot` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'NOT_STARTED' COMMENT '任务状态快照（跨月结转项记录结转时状态）',
+  MODIFY COLUMN `status_snapshot` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'NOT_STARTED' COMMENT '任务状态快照（跨月结转项记录结转时状态）',
   MODIFY COLUMN `due_date_snapshot` DATE NULL COMMENT '计划截止日期快照',
   MODIFY COLUMN `completed_at_snapshot` DATETIME(3) NULL COMMENT '实际完成时间快照',
   MODIFY COLUMN `carry_over_count_snapshot` INTEGER NOT NULL DEFAULT 0 COMMENT '历史结转次数快照',

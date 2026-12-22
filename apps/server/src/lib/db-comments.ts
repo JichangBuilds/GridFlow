@@ -311,10 +311,10 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       owner_id: '负责人用户ID（关联 users.id；未指派时为 NULL）',
       sprint_id: '所属迭代ID（关联 sprints.id；NULL 表示位于产品待办池未排期）',
       status:
-        '当前流转状态（UNSCHEDULED=未排期, NOT_STARTED=未开始, IN_PROGRESS=开发中, INTEGRATING=联调中, COMPLETED=已完成, PENDING_RELEASE=待上线, RELEASED=已上线）',
+        '当前流转状态（UNSCHEDULED=未排期, NOT_STARTED=未开始, IN_PROGRESS=开发中, INTEGRATING=联调中, PENDING_RELEASE=待上线, RELEASED=已上线）',
       carry_over_count: '跨迭代累计延期结转次数',
       due_date: '计划完成截止日期（YYYY-MM-DD，可选；NULL 表示未单独设定，活跃迭代内默认以迭代结束日兜底参考）',
-      completed_at: '实际进入已完成/已上线状态的时间（自动记录；回退未完成态时清空）',
+      completed_at: '实际进入已上线状态的时间（自动记录；回退未上线态时清空）',
       remark: '补充备注（支持内嵌 Markdown 截图链接）',
       sort_order: '项目内列表排序号（升序排列，步长10）',
       release_version: '实际发版/上线版本号（可选）',
@@ -531,7 +531,7 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       color: '反馈本主题标签颜色（十六进制色值）',
       external_doc_url: '关联的外部在线文档地址（如历史腾讯文档链接）',
       auto_release_on_work_items_done:
-        '关联研发需求全部上线时是否自动将反馈置为已上线（1=自动置为RELEASED, 0=仅置为COMPLETED）',
+        '关联研发需求全部上线时是否自动将反馈置为已上线（1=自动置为RELEASED, 0=保持处理中待私有化发版）',
       share_enabled: '是否开启对外公开分享门户（1=开启, 0=关闭）',
       share_token: '公开分享访问令牌（全局唯一，用于构造公开门户 URL）',
       share_passcode: '公开分享门户访问口令（可选，为空表示免密访问）',
@@ -585,7 +585,7 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       content: '客户反馈具体描述内容（支持内嵌 Markdown 截图）',
       priority: '评估优先级（P0=高, P1=中, P2=低）',
       status:
-        '处理状态（PENDING=待确认, CONFIRMED=已确认, SCHEDULED=已排期, IN_PROGRESS=处理中, COMPLETED=已完成, RELEASED=已上线, DEFERRED=暂缓处理, REJECTED=不处理）',
+        '处理状态（PENDING=待确认, CONFIRMED=已确认, SCHEDULED=已排期, IN_PROGRESS=处理中, RELEASED=已上线, DEFERRED=暂缓处理, REJECTED=不处理）',
       auto_sync_status: '是否根据关联研发需求进展自动联动更新状态（1=自动联动, 0=仅人工维护）',
       planned_release_hint: '计划发布时间或版本提示（对外展示给客户，如 12月底版本）',
       estimated_days: '内部评估预估工作量（人天，保留1位小数）',
@@ -1224,6 +1224,17 @@ function collectCanonicalTableColumns(): Map<string, Array<{ name: string; defin
       const existing = cols.find((c) => c.name === modSpec.column)
       if (existing) {
         existing.definitionSql = match[1].trim()
+      }
+    }
+    for (const sql of migration.postMigrateSql ?? []) {
+      const match = sql.match(/^ALTER\s+TABLE\s+`([^`]+)`\s+MODIFY\s+COLUMN\s+`([^`]+)`\s+(.+)$/i)
+      if (!match) continue
+      const [, tableName, colName, defSql] = match
+      const cols = tables.get(tableName)
+      if (!cols) continue
+      const existing = cols.find((c) => c.name === colName)
+      if (existing) {
+        existing.definitionSql = defSql.trim()
       }
     }
   }

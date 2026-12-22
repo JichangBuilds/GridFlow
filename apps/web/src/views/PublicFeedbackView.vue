@@ -140,7 +140,6 @@ const statusKpiChips = computed<StatusKpiChip[]>(() => {
     { status: 'CONFIRMED', label: '已确认', count: stats.confirmed, countClass: 'text-blue-600' },
     { status: 'SCHEDULED', label: '已排期', count: stats.scheduled, countClass: 'text-indigo-600' },
     { status: 'IN_PROGRESS', label: '处理中', count: stats.inProgress, countClass: 'text-sky-700' },
-    { status: 'COMPLETED', label: '已完成', count: stats.completed, countClass: 'text-teal-700' },
     { status: 'RELEASED', label: '已上线', count: stats.released, countClass: 'text-emerald-700' }
   ]
 

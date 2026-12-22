@@ -418,7 +418,7 @@ function goToViewAll() {
               </span>
               <CarryOverBadge v-if="item.carryOverCount > 0" :count="item.carryOverCount" />
               <DueDateBadge
-                v-if="item.dueDate && !['COMPLETED', 'RELEASED'].includes(item.status)"
+                v-if="item.dueDate && item.status !== 'RELEASED'"
                 :item="item"
                 compact
               />

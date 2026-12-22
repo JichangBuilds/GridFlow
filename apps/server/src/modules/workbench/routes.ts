@@ -40,7 +40,7 @@ import { personalCards, personalOpenStats } from './personal.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { domainExpiry, isWarning, miniExpiry, serverExpiry } from '../assets/formatters.js'
 
-const DONE_STATUS_SET = new Set<WorkItemStatus>(['COMPLETED', 'RELEASED'])
+const DONE_STATUS_SET = new Set<WorkItemStatus>(['RELEASED'])
 
 const PRIORITY_RANK: Record<WorkItemPriority, number> = {
   P0: 0,
@@ -61,8 +61,7 @@ const OPEN_STATUS_RANK: Record<WorkItemStatus, number> = {
   PENDING_RELEASE: 2,
   NOT_STARTED: 3,
   UNSCHEDULED: 4,
-  COMPLETED: 5,
-  RELEASED: 6
+  RELEASED: 5
 }
 
 const WORK_ITEM_FIELD_LABELS: Record<string, string> = {
@@ -162,7 +161,6 @@ function translateFeedbackStatusValue(raw: string | null): string {
     'CONFIRMED',
     'SCHEDULED',
     'IN_PROGRESS',
-    'COMPLETED',
     'RELEASED',
     'DEFERRED',
     'REJECTED'
@@ -389,14 +387,13 @@ async function loadWorkItemsSection(
 
     const total = sprintItems.length
     const released = sprintItems.filter((i) => i.status === 'RELEASED').length
-    const completed = sprintItems.filter((i) => i.status === 'COMPLETED').length
     const pendingRelease = sprintItems.filter((i) => i.status === 'PENDING_RELEASE').length
     const inProgress = sprintItems.filter((i) => i.status === 'IN_PROGRESS' || i.status === 'INTEGRATING').length
     const notStarted = sprintItems.filter((i) => i.status === 'NOT_STARTED' || i.status === 'UNSCHEDULED').length
     const carriedOver = sprintItems.filter((i) => i.carryOverCount > 0 && !DONE_STATUS_SET.has(i.status)).length
     const unassigned = sprintItems.filter((i) => i.ownerId === null && !DONE_STATUS_SET.has(i.status)).length
     const p0Open = sprintItems.filter((i) => i.priority === 'P0' && !DONE_STATUS_SET.has(i.status)).length
-    const doneTotal = released + completed
+    const doneTotal = released
 
     sprintSummary = {
       id: targetSprint.id,
@@ -410,7 +407,6 @@ async function loadWorkItemsSection(
       elapsedDays,
       total,
       released,
-      completed,
       pendingRelease,
       inProgress,
       notStarted,
@@ -426,8 +422,7 @@ async function loadWorkItemsSection(
   const myActiveSprintItems = sprintItems.filter((i) => i.ownerId === userId)
   const myActiveTotal = myActiveSprintItems.length
   const myActiveReleased = myActiveSprintItems.filter((i) => i.status === 'RELEASED').length
-  const myActiveCompleted = myActiveSprintItems.filter((i) => i.status === 'COMPLETED').length
-  const myActiveDone = myActiveReleased + myActiveCompleted
+  const myActiveDone = myActiveReleased
   const myActivePendingRelease = myActiveSprintItems.filter((i) => i.status === 'PENDING_RELEASE').length
   const myActiveInProgress = myActiveSprintItems.filter(
     (i) => i.status === 'IN_PROGRESS' || i.status === 'INTEGRATING'
@@ -494,7 +489,6 @@ async function loadWorkItemsSection(
         color: item.project?.color || '#2563eb',
         total: 0,
         released: 0,
-        completed: 0,
         inProgress: 0,
         pendingRelease: 0,
         notStarted: 0,
@@ -508,9 +502,6 @@ async function loadWorkItemsSection(
     p.total++
     if (item.status === 'RELEASED') {
       p.released++
-      p.done++
-    } else if (item.status === 'COMPLETED') {
-      p.completed++
       p.done++
     } else if (item.status === 'PENDING_RELEASE') {
       p.pendingRelease++
@@ -544,7 +535,6 @@ async function loadWorkItemsSection(
           ownerName: item.owner?.realName || '未分配',
           total: 0,
           released: 0,
-          completed: 0,
           pendingRelease: 0,
           inProgress: 0,
           notStarted: 0,
@@ -555,7 +545,6 @@ async function loadWorkItemsSection(
       const m = memberMap.get(key)!
       m.total++
       if (item.status === 'RELEASED') m.released++
-      else if (item.status === 'COMPLETED') m.completed++
       else if (item.status === 'PENDING_RELEASE') {
         m.pendingRelease++
         m.openCount++

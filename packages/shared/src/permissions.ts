@@ -338,7 +338,7 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
           {
             code: 'feedback:release:manage',
             label: '客户版本发布管理',
-            description: '新建/编辑/删除客户版本发布记录，勾选已完成反馈一键标记已上线并同步客户分享页',
+            description: '新建/编辑/删除客户版本发布记录，勾选待发版或已上线反馈归档至版本记录并同步客户分享页',
             kind: 'action',
             risk: 'medium',
             dependsOn: ['feedback:view']

@@ -466,7 +466,7 @@ async function save() {
                   关联研发需求全部「已上线」时，自动标记客户反馈为「已上线」
                 </div>
                 <div class="text-[11px] text-slate-500 mt-0.5">
-                  SaaS 客户建议开启；私有化部署客户（如医院现场升级）建议关闭，停留在「已完成」待出版本发布单后批量上线。
+                  SaaS 客户建议开启；私有化部署客户（如医院现场升级）建议关闭，停留在「处理中」待出版本发布单后批量上线。
                 </div>
               </div>
               <el-switch v-model="form.autoReleaseOnWorkItemsDone" />

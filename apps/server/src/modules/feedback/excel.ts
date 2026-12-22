@@ -211,9 +211,19 @@ export function parseFlexibleDate(raw: string, fallbackYear: number, fallbackDat
 export function normalizeFeedbackStatus(raw: string): FeedbackStatus {
   const s = raw.trim().replace(/\s+/g, '')
   if (!s || s === '待确认' || s === '待评估' || s === '未确认' || s === '新建' || s === '待处理') return 'PENDING'
-  if (s.includes('已上线') || s.includes('已发布') || s === '发布' || s === '已交付') return 'RELEASED'
-  if (s.includes('已完成') || s === '完成' || s.includes('待上线') || s.includes('待发布') || s.includes('已解决')) {
-    return 'COMPLETED'
+  if (
+    s.includes('已上线') ||
+    s.includes('已发布') ||
+    s === '发布' ||
+    s === '已交付' ||
+    s.includes('已完成') ||
+    s === '完成' ||
+    s.includes('已解决')
+  ) {
+    return 'RELEASED'
+  }
+  if (s.includes('待上线') || s.includes('待发布')) {
+    return 'IN_PROGRESS'
   }
   if (
     s.includes('处理中') ||
@@ -837,7 +847,6 @@ const FEEDBACK_STATUS_ARGB: Record<FeedbackStatus, string> = {
   CONFIRMED: 'FFDBEAFE',
   SCHEDULED: 'FFE0E7FF',
   IN_PROGRESS: 'FFE0F2FE',
-  COMPLETED: 'FFCCFBF1',
   RELEASED: 'FFDCFCE7',
   DEFERRED: 'FFF1F5F9',
   REJECTED: 'FFE2E8F0'

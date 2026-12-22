@@ -7,7 +7,6 @@ export type FeedbackStatus =
   | 'CONFIRMED'
   | 'SCHEDULED'
   | 'IN_PROGRESS'
-  | 'COMPLETED'
   | 'RELEASED'
   | 'DEFERRED'
   | 'REJECTED'
@@ -81,14 +80,6 @@ export const FEEDBACK_STATUS_LIST: EnumMeta<FeedbackStatus>[] = [
     bgColor: '#f0f9ff',
     borderColor: '#bae6fd',
     dotColor: '#0284c7'
-  },
-  {
-    value: 'COMPLETED',
-    label: '已完成',
-    color: '#0f766e',
-    bgColor: '#f0fdfa',
-    borderColor: '#99f6e4',
-    dotColor: '#0d9488'
   },
   {
     value: 'RELEASED',
@@ -211,7 +202,6 @@ export interface CustomerFeedbackBoardStatsDTO {
   confirmedUnlinked: number
   scheduled: number
   inProgress: number
-  completed: number
   released: number
   deferred: number
   rejected: number
@@ -304,7 +294,6 @@ export interface CustomerFeedbackSummaryDTO {
   confirmedUnlinked: number
   scheduled: number
   inProgress: number
-  completed: number
   released: number
   deferred: number
   rejected: number
@@ -374,7 +363,6 @@ export interface PublicFeedbackBoardDTO {
     confirmed: number
     scheduled: number
     inProgress: number
-    completed: number
     released: number
     deferred: number
     rejected: number

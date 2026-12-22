@@ -1276,7 +1276,7 @@ export async function appReleaseRoutes(app: FastifyInstance, prisma = defaultPri
     const workItems = await prisma.workItem.findMany({
       where: {
         ...(targetApp.projectId ? { projectId: targetApp.projectId } : {}),
-        status: { in: ['COMPLETED', 'PENDING_RELEASE', 'RELEASED'] }
+        status: { in: ['PENDING_RELEASE', 'RELEASED'] }
       },
       include: {
         project: { select: { name: true } },

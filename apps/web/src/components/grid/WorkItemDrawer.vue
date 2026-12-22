@@ -246,7 +246,7 @@ async function handleReturnToFeedback() {
       `「${target.code}」为产品标准需求（手动关联客户反馈）。确认解除关联并将客户反馈退回「待排期」吗？原研发需求将保留。`
     )
   }
-  if (['IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE'].includes(target.status)) {
+  if (['IN_PROGRESS', 'INTEGRATING', 'PENDING_RELEASE'].includes(target.status)) {
     notes.push('注意：该需求当前已开始开发或待上线，请确认是否退回。')
   }
 

@@ -23,7 +23,6 @@ const STATUS_ARGB: Record<WorkItemStatus, string> = {
   NOT_STARTED: 'FFF8FAFC',
   IN_PROGRESS: 'FFDBEAFE',
   INTEGRATING: 'FFEDE9FE',
-  COMPLETED: 'FFCCFBF1',
   PENDING_RELEASE: 'FFFEF3C7',
   RELEASED: 'FFDCFCE7'
 }
@@ -135,15 +134,14 @@ export function buildMarkdownReport(
   const todayStr = dayjs().format('YYYY-MM-DD')
   const total = items.length
   const released = items.filter((i) => i.status === 'RELEASED').length
-  const completed = items.filter((i) => i.status === 'COMPLETED').length
   const pendingRelease = items.filter((i) => i.status === 'PENDING_RELEASE').length
   const inProgress = items.filter((i) => ['IN_PROGRESS', 'INTEGRATING'].includes(i.status)).length
   const notStarted = items.filter((i) => ['NOT_STARTED', 'UNSCHEDULED'].includes(i.status)).length
-  const doneRate = total > 0 ? Math.round(((released + completed) / total) * 100) : 0
+  const doneRate = total > 0 ? Math.round((released / total) * 100) : 0
 
   const lines: string[] = [
     `# ${options.title}`,
-    `> 生成日期：${todayStr} ｜ 共 **${total}** 项 ｜ 已上线 **${released}** ｜ 已完成 **${completed}** ｜ 待上线 **${pendingRelease}** ｜ 开发/联调中 **${inProgress}** ｜ 未开始 **${notStarted}** ｜ 完成率 **${doneRate}%**`,
+    `> 生成日期：${todayStr} ｜ 共 **${total}** 项 ｜ 已上线 **${released}** ｜ 待上线 **${pendingRelease}** ｜ 开发/联调中 **${inProgress}** ｜ 未开始 **${notStarted}** ｜ 上线率 **${doneRate}%**`,
     ''
   ]
 
@@ -159,12 +157,12 @@ export function buildMarkdownReport(
 
   let groupIdx = 1
   for (const [groupName, groupItems] of grouped.entries()) {
-    const gDone = groupItems.filter((i) => ['COMPLETED', 'RELEASED'].includes(i.status)).length
-    lines.push(`## ${groupIdx}. ${groupName}（${gDone}/${groupItems.length} 完成）`)
+    const gDone = groupItems.filter((i) => i.status === 'RELEASED').length
+    lines.push(`## ${groupIdx}. ${groupName}（${gDone}/${groupItems.length} 已上线）`)
 
     const buckets: Array<{ label: string; statuses: WorkItemStatus[] }> = [
       { label: '已上线', statuses: ['RELEASED'] },
-      { label: '已完成 / 待上线', statuses: ['COMPLETED', 'PENDING_RELEASE'] },
+      { label: '待上线', statuses: ['PENDING_RELEASE'] },
       { label: '开发中 / 联调中', statuses: ['IN_PROGRESS', 'INTEGRATING'] },
       { label: '未开始 / 未排期', statuses: ['NOT_STARTED', 'UNSCHEDULED'] }
     ]
@@ -197,7 +195,7 @@ export function buildMarkdownReport(
           getLocalTodayDateOnly()
         )
         const dueTag =
-          dueMeta.source === 'EXPLICIT' && dueMeta.date && !['COMPLETED', 'RELEASED'].includes(item.status)
+          dueMeta.source === 'EXPLICIT' && dueMeta.date && item.status !== 'RELEASED'
             ? dueMeta.isOverdue
               ? ` [${dueMeta.label}]`
               : dueMeta.state === 'TODAY'

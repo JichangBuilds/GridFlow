@@ -163,7 +163,6 @@ const globalStats = ref<CustomerFeedbackBoardStatsDTO>({
   confirmedUnlinked: 0,
   scheduled: 0,
   inProgress: 0,
-  completed: 0,
   released: 0,
   deferred: 0,
   rejected: 0,
@@ -186,7 +185,6 @@ type StatusTab =
   | 'pending'
   | 'unlinked_confirmed'
   | 'active'
-  | 'completed'
   | 'released'
   | 'deferred'
   | 'rejected'
@@ -208,7 +206,6 @@ const listSummary = ref<CustomerFeedbackBoardStatsDTO>({
   confirmedUnlinked: 0,
   scheduled: 0,
   inProgress: 0,
-  completed: 0,
   released: 0,
   deferred: 0,
   rejected: 0,
@@ -310,10 +307,10 @@ const macroProgressSegments = computed(() => {
   return [
     {
       key: 'done',
-      label: '已闭环',
-      count: s.released + s.completed,
+      label: '已上线',
+      count: s.released,
       color: '#16a34a',
-      statuses: ['RELEASED', 'COMPLETED'] as FeedbackStatus[]
+      statuses: ['RELEASED'] as FeedbackStatus[]
     },
     {
       key: 'progress',
@@ -339,7 +336,7 @@ const macroProgressSegments = computed(() => {
   ].filter((seg) => seg.count > 0)
 })
 
-// Detailed 8-status breakdown shown on hover popover
+// Detailed 7-status breakdown shown on hover popover
 const detailedStatusBreakdown = computed(() => {
   const s = activeBoardStats.value
   const counts: Record<FeedbackStatus, number> = {
@@ -347,7 +344,6 @@ const detailedStatusBreakdown = computed(() => {
     CONFIRMED: s.confirmed,
     SCHEDULED: s.scheduled,
     IN_PROGRESS: s.inProgress,
-    COMPLETED: s.completed,
     RELEASED: s.released,
     DEFERRED: s.deferred,
     REJECTED: s.rejected
@@ -441,7 +437,6 @@ const statusTabOptions = computed<StatusTabOption[]>(() => {
     { key: 'pending', label: '待确认', count: s.pending, dotColor: '#f59e0b', warn: true },
     { key: 'unlinked_confirmed', label: '待排期', count: s.confirmed, dotColor: '#2563eb' },
     { key: 'active', label: '处理中', count: s.scheduled + s.inProgress, dotColor: '#0284c7' },
-    { key: 'completed', label: '待发版', count: s.completed, dotColor: '#0d9488' },
     { key: 'released', label: '已上线', count: s.released, dotColor: '#16a34a' },
     { key: 'deferred', label: '暂缓', count: s.deferred, dotColor: '#94a3b8' },
     { key: 'rejected', label: '不处理', count: s.rejected, dotColor: '#94a3b8' },
@@ -464,8 +459,6 @@ function resolveStatusTabFilter(tab: StatusTab): {
       return { statuses: ['CONFIRMED'], onlyUnlinked: false }
     case 'active':
       return { statuses: ['SCHEDULED', 'IN_PROGRESS'], onlyUnlinked: false }
-    case 'completed':
-      return { statuses: ['COMPLETED'], onlyUnlinked: false }
     case 'released':
       return { statuses: ['RELEASED'], onlyUnlinked: false }
     case 'deferred':
@@ -482,7 +475,6 @@ function matchStatusesToTab(statuses: FeedbackStatus[]): StatusTab | null {
   if (statuses.length === 1) {
     if (statuses[0] === 'PENDING') return 'pending'
     if (statuses[0] === 'CONFIRMED') return 'unlinked_confirmed'
-    if (statuses[0] === 'COMPLETED') return 'completed'
     if (statuses[0] === 'RELEASED') return 'released'
     if (statuses[0] === 'DEFERRED') return 'deferred'
     if (statuses[0] === 'REJECTED') return 'rejected'
@@ -692,7 +684,6 @@ const VALID_STATUS_TABS: ReadonlySet<StatusTab> = new Set([
   'pending',
   'unlinked_confirmed',
   'active',
-  'completed',
   'released',
   'deferred',
   'rejected',
@@ -703,7 +694,8 @@ async function handleRouteQueryDeepLink() {
   const qBoardId = Number(route.query.boardId)
   const qFeedbackId = Number(route.query.feedbackId)
   const rawTab = Array.isArray(route.query.statusTab) ? route.query.statusTab[0] : route.query.statusTab
-  const qStatusTab = typeof rawTab === 'string' && VALID_STATUS_TABS.has(rawTab as StatusTab) ? (rawTab as StatusTab) : null
+  const normalizedTab = rawTab === 'completed' ? 'released' : rawTab
+  const qStatusTab = typeof normalizedTab === 'string' && VALID_STATUS_TABS.has(normalizedTab as StatusTab) ? (normalizedTab as StatusTab) : null
 
   if (Number.isInteger(qBoardId) && qBoardId > 0 && boards.value.some((b) => b.id === qBoardId)) {
     selectedBoardId.value = qBoardId
@@ -2136,9 +2128,9 @@ async function handleImportedOrPasted() {
                 </div>
                 <div class="hc-metric">
                   <div class="hc-val font-mono-code text-emerald-700">
-                    {{ b.stats.released + b.stats.completed }}
+                    {{ b.stats.released }}
                   </div>
-                  <div class="hc-lbl">已闭环</div>
+                  <div class="hc-lbl">已上线</div>
                 </div>
               </div>
 
@@ -2163,7 +2155,7 @@ async function handleImportedOrPasted() {
         <div class="flex items-center justify-between gap-2">
           <div class="text-xs text-slate-500">
             共 <b class="text-slate-800">{{ releases.length }}</b> 个发布版本；
-            当前有 <b class="text-teal-700 font-mono-code">{{ currentBoard.stats.completed }}</b> 条「已完成」反馈等待归入新版本
+            当前有 <b class="text-sky-700 font-mono-code">{{ currentBoard.stats.inProgress }}</b> 条处理中、<b class="text-emerald-700 font-mono-code">{{ currentBoard.stats.released }}</b> 条已上线反馈
           </div>
         </div>
 
@@ -2171,7 +2163,7 @@ async function handleImportedOrPasted() {
           <div v-if="releases.length === 0" class="pm-card p-10 text-center space-y-2">
             <div class="text-sm font-semibold text-slate-700">暂无版本发布记录</div>
             <p class="text-xs text-slate-400 m-0">
-              点击右上角「发布版本」，系统会自动勾出该客户已完成的反馈并生成版本说明，客户分享页将同步展示。
+              点击右上角「发布版本」，勾选本次随版本上线的反馈并生成版本说明，客户分享页将同步展示。
             </p>
           </div>
 

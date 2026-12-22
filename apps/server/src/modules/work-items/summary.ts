@@ -18,12 +18,11 @@ export async function workItemSummary(db: Prisma.TransactionClient, where: Prism
 
   const projects = new Map<number, { total: number; done: number }>()
   const owners = new Map<number | null, { total: number; done: number }>()
-  const counts = { total: 0, released: 0, completed: 0, pendingRelease: 0, inProgress: 0, notStarted: 0, unscheduled: 0 }
+  const counts = { total: 0, released: 0, pendingRelease: 0, inProgress: 0, notStarted: 0, unscheduled: 0 }
   for (const { projectId, ownerId, status, _count } of groups) {
     const n = _count._all
     counts.total += n
     if (status === 'RELEASED') counts.released += n
-    else if (status === 'COMPLETED') counts.completed += n
     else if (status === 'PENDING_RELEASE') counts.pendingRelease += n
     else if (status === 'IN_PROGRESS' || status === 'INTEGRATING') counts.inProgress += n
     else if (status === 'NOT_STARTED') counts.notStarted += n
@@ -51,7 +50,7 @@ export async function workItemSummary(db: Prisma.TransactionClient, where: Prism
   const rate = (n: number) => counts.total ? Math.round(n * 100 / counts.total) : 0
   return {
     ...counts, carriedOver, overdue, dueSoon,
-    completionRate: rate(counts.released + counts.completed), releaseRate: rate(counts.released),
+    completionRate: rate(counts.released), releaseRate: rate(counts.released),
     byProject: projectRows.map(({ id, name, color }) => ({ projectId: id, name, color, ...projects.get(id)! }))
       .sort((a, b) => b.total - a.total || a.projectId - b.projectId),
     byOwner: [...owners].map(([ownerId, stats]) => ({

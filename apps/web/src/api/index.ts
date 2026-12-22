@@ -397,7 +397,6 @@ export interface WorkItemPagedResponse {
   summary: {
     total: number
     released: number
-    completed: number
     pendingRelease: number
     inProgress: number
     notStarted: number
@@ -654,7 +653,6 @@ export interface AnalyticsOverview {
   kpi: {
     total: number
     released: number
-    completed: number
     pendingRelease: number
     inProgress: number
     notStarted: number
@@ -680,7 +678,6 @@ export interface AnalyticsOverview {
     ownerName: string
     total: number
     released: number
-    completed: number
     pendingRelease: number
     inProgress: number
     notStarted: number

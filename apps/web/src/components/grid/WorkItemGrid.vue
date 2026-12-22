@@ -294,7 +294,7 @@ const displayRows = computed<RenderRow[]>(() => {
       const g = map.get(item.projectId)!
       g.items.push(item)
       g.total++
-      if (item.status === 'COMPLETED' || item.status === 'RELEASED') g.done++
+      if (item.status === 'RELEASED') g.done++
     }
 
     for (const g of map.values()) {
@@ -1158,7 +1158,7 @@ async function handleReturnToFeedback(targets: WorkItemDTO[], totalSelectedCount
   const fromFeedbackCount = targets.filter((t) => t.createdFromFeedback).length
   const standardLinkedCount = targets.length - fromFeedbackCount
   const inProgressCount = targets.filter((t) =>
-    ['IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE'].includes(t.status)
+    ['IN_PROGRESS', 'INTEGRATING', 'PENDING_RELEASE'].includes(t.status)
   ).length
 
   const notes: string[] = []

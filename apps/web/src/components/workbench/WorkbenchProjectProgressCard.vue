@@ -99,11 +99,6 @@ function goToProject(projectId: number) {
               :style="{ width: `${(p.released / p.total) * 100}%`, background: '#16a34a' }"
             />
             <span
-              v-if="p.completed > 0"
-              class="wb-seg"
-              :style="{ width: `${(p.completed / p.total) * 100}%`, background: '#0d9488' }"
-            />
-            <span
               v-if="p.pendingRelease > 0"
               class="wb-seg"
               :style="{ width: `${(p.pendingRelease / p.total) * 100}%`, background: '#d97706' }"
@@ -116,7 +111,7 @@ function goToProject(projectId: number) {
           </div>
 
           <div class="wb-proj-meta font-mono-code">
-            <span>完成 {{ p.done }}/{{ p.total }}</span>
+            <span>已上线 {{ p.done }}/{{ p.total }}</span>
             <span v-if="p.inProgress > 0">进行中 {{ p.inProgress }}</span>
             <span v-if="p.pendingRelease > 0" class="is-pending">待上线 {{ p.pendingRelease }}</span>
           </div>

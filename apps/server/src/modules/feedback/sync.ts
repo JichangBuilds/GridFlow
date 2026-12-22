@@ -24,20 +24,13 @@ export function deriveFeedbackStatusFromWorkItems(
 
   const allReleased = workItems.every((w) => w.status === 'RELEASED')
   if (allReleased) {
-    return autoReleaseOnWorkItemsDone ? 'RELEASED' : 'COMPLETED'
-  }
-
-  const allCompletedOrReleased = workItems.every((w) =>
-    w.status === 'COMPLETED' || w.status === 'PENDING_RELEASE' || w.status === 'RELEASED'
-  )
-  if (allCompletedOrReleased) {
-    return 'COMPLETED'
+    // 私有化/本地部署客户本关闭自动上线时停留在「处理中」，等待现场发版归档
+    return autoReleaseOnWorkItemsDone ? 'RELEASED' : 'IN_PROGRESS'
   }
 
   const anyInProgress = workItems.some((w) =>
     w.status === 'IN_PROGRESS' ||
     w.status === 'INTEGRATING' ||
-    w.status === 'COMPLETED' ||
     w.status === 'PENDING_RELEASE' ||
     w.status === 'RELEASED'
   )
@@ -84,7 +77,7 @@ function statusChange(feedback: SyncRow) {
   if (
     nextStatus === null &&
     linkedStates.length === 0 &&
-    (feedback.status === 'SCHEDULED' || feedback.status === 'IN_PROGRESS' || feedback.status === 'COMPLETED')
+    (feedback.status === 'SCHEDULED' || feedback.status === 'IN_PROGRESS')
   ) {
     nextStatus = 'CONFIRMED'
   }

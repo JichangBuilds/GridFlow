@@ -78,7 +78,6 @@ const feedbackStatusEnum = z.enum([
   'CONFIRMED',
   'SCHEDULED',
   'IN_PROGRESS',
-  'COMPLETED',
   'RELEASED',
   'DEFERRED',
   'REJECTED'
@@ -3025,7 +3024,6 @@ export async function feedbackRoutes(
         confirmed: rawStats.confirmed,
         scheduled: rawStats.scheduled,
         inProgress: rawStats.inProgress,
-        completed: rawStats.completed,
         released: rawStats.released,
         deferred: rawStats.deferred,
         rejected: rawStats.rejected,

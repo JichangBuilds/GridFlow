@@ -970,7 +970,7 @@ async function handleBatch(action: 'publish' | 'archive' | 'delete' | 'update_ty
     </AppDrawer>
 
     <!-- 从研发需求 / 客户反馈引入要点弹窗（抽屉内二级操作） -->
-    <AppDialog v-model="importDialogOpen" title="从已完成研发需求 / 客户反馈引入更新要点" size="sm" mode="form">
+    <AppDialog v-model="importDialogOpen" title="从已上线研发需求 / 客户反馈引入更新要点" size="sm" mode="form">
       <div class="cand-filter-grid">
         <div class="cand-filter-field">
           <span class="cand-filter-label">研发项目</span>
@@ -1066,12 +1066,12 @@ async function handleBatch(action: 'publish' | 'archive' | 'delete' | 'update_ty
 
       <div v-loading="importLoading" class="cand-list">
         <div v-if="!importProjectId && !importBoardId" class="cand-empty">
-          请在上方选择至少一个研发项目或客户反馈本，系统将自动拉取近期已完成/已上线条目
+          请在上方选择至少一个研发项目或客户反馈本，系统将自动拉取近期已上线/待上线条目
         </div>
         <div v-else-if="visibleImportCandidates.length === 0" class="cand-empty">
           {{
             importCandidates.length === 0
-              ? `近 ${importDays} 天内暂无可引入的已完成 / 已上线条目，可尝试扩大时间范围`
+              ? `近 ${importDays} 天内暂无可引入的已上线 / 待上线条目，可尝试扩大时间范围`
               : '当前来源筛选下暂无条目，可切换查看「全部」'
           }}
         </div>

@@ -38,9 +38,9 @@ test('getWorkItemDueMeta 完整兼容历史已完成任务、兜底迭代结束�
   assert.equal(legacyDone.isOverdue, false)
   assert.equal(legacyDone.label, '—')
 
-  // 已完成有 dueDate 但无 completedAt（历史补录/导入）
+  // 已上线有 dueDate 但无 completedAt（历史补录/导入）
   const doneNoCompletedAt = getWorkItemDueMeta(
-    { dueDate: '2026-12-10', completedAt: null, status: 'COMPLETED', sprint: { status: 'CLOSED', endDate: '2026-12-14' } },
+    { dueDate: '2026-12-10', completedAt: null, status: 'RELEASED', sprint: { status: 'CLOSED', endDate: '2026-12-14' } },
     today
   )
   assert.equal(doneNoCompletedAt.state, 'DONE')
@@ -49,7 +49,7 @@ test('getWorkItemDueMeta 完整兼容历史已完成任务、兜底迭代结束�
 
   // 按期完成 vs 晚完成
   const onTime = getWorkItemDueMeta(
-    { dueDate: '2026-12-18', completedAt: '2026-12-18T10:00:00.000Z', status: 'COMPLETED' },
+    { dueDate: '2026-12-18', completedAt: '2026-12-18T10:00:00.000Z', status: 'RELEASED' },
     today
   )
   assert.equal(onTime.state, 'DONE_ON_TIME')
@@ -93,7 +93,7 @@ test('getWorkItemDueMeta 完整兼容历史已完成任务、兜底迭代结束�
   assert.equal(normal.label, '12-30')
 
   assert.equal(isWorkItemOverdue({ dueDate: '2026-12-19', status: 'IN_PROGRESS' }, today), true)
-  assert.equal(isWorkItemOverdue({ dueDate: '2026-12-19', status: 'COMPLETED' }, today), false)
+  assert.equal(isWorkItemOverdue({ dueDate: '2026-12-19', status: 'RELEASED' }, today), false)
   assert.equal(isWorkItemDueSoon({ dueDate: '2026-12-22', status: 'IN_PROGRESS' }, 2, today), true)
   assert.equal(isWorkItemDueSoon({ dueDate: '2026-12-23', status: 'IN_PROGRESS' }, 2, today), false)
 })
@@ -102,16 +102,16 @@ test('computeLifecycleTimestampPatch 正确维护 completedAt 与 releasedAt', (
   const t1 = new Date('2026-12-20T08:00:00.000Z')
   const t2 = new Date('2026-12-21T08:00:00.000Z')
 
-  // 新建即为已完成/已上线
-  assert.deepEqual(computeLifecycleTimestampPatch(null, 'COMPLETED', null, null, t1), { completedAt: t1 })
+  // 新建即为已上线 / 进行中 / 待上线
   assert.deepEqual(computeLifecycleTimestampPatch(null, 'RELEASED', null, null, t1), { completedAt: t1, releasedAt: t1 })
+  assert.deepEqual(computeLifecycleTimestampPatch(null, 'PENDING_RELEASE', null, null, t1), {})
   assert.deepEqual(computeLifecycleTimestampPatch(null, 'IN_PROGRESS', null, null, t1), {})
 
-  // 未完成 -> 已完成 -> 已上线（保留原 completedAt）
-  assert.deepEqual(computeLifecycleTimestampPatch('IN_PROGRESS', 'COMPLETED', null, null, t1), { completedAt: t1 })
-  assert.deepEqual(computeLifecycleTimestampPatch('COMPLETED', 'RELEASED', t1, null, t2), { releasedAt: t2 })
+  // 未完成 -> 已上线（同时补齐 completedAt 与 releasedAt；已有 completedAt 时仅补齐 releasedAt）
+  assert.deepEqual(computeLifecycleTimestampPatch('IN_PROGRESS', 'RELEASED', null, null, t1), { completedAt: t1, releasedAt: t1 })
+  assert.deepEqual(computeLifecycleTimestampPatch('PENDING_RELEASE', 'RELEASED', t1, null, t2), { releasedAt: t2 })
 
-  // 完成态退回未完成态 -> 清空 completedAt，不抹掉已有 releasedAt
+  // 已上线退回未完成态 -> 清空 completedAt，不抹掉已有 releasedAt
   assert.deepEqual(computeLifecycleTimestampPatch('RELEASED', 'IN_PROGRESS', t1, t2, t2), { completedAt: null })
 })
 

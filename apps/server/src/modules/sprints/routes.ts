@@ -36,7 +36,6 @@ function parseSprintStatuses(raw?: string): SprintStatus[] {
 function emptySprintStats(carriedOut = 0): SprintStatsDTO {
   return {
     total: 0,
-    completed: 0,
     released: 0,
     pendingRelease: 0,
     inProgress: 0,
@@ -146,12 +145,11 @@ export async function sprintRoutes(app: FastifyInstance, prisma = defaultPrisma)
     if (matchedIds.length > 0) {
       const [groups, carriedCounts] = await Promise.all([
         prisma.$queryRaw<Array<{
-          sprintId: number; total: bigint; released: bigint; completed: bigint; pendingRelease: bigint
+          sprintId: number; total: bigint; released: bigint; pendingRelease: bigint
           inProgress: bigint; notStarted: bigint; carriedIn: bigint; projectCount: bigint; ownerCount: bigint
         }>>`
           SELECT sprint_id AS sprintId, COUNT(*) AS total,
             COUNT(IF(status = 'RELEASED', 1, NULL)) AS released,
-            COUNT(IF(status = 'COMPLETED', 1, NULL)) AS completed,
             COUNT(IF(status = 'PENDING_RELEASE', 1, NULL)) AS pendingRelease,
             COUNT(IF(status IN ('IN_PROGRESS', 'INTEGRATING'), 1, NULL)) AS inProgress,
             COUNT(IF(status IN ('UNSCHEDULED', 'NOT_STARTED'), 1, NULL)) AS notStarted,
@@ -165,11 +163,11 @@ export async function sprintRoutes(app: FastifyInstance, prisma = defaultPrisma)
       for (const row of carriedCounts) statsMap.set(row.fromSprintId, emptySprintStats(row._count._all))
       for (const row of groups) {
         const total = Number(row.total)
-        const released = Number(row.released), completed = Number(row.completed)
-        const done = released + completed
+        const released = Number(row.released)
+        const done = released
         statsMap.set(row.sprintId, {
           ...emptySprintStats(statsMap.get(row.sprintId)?.carriedOut),
-          total, released, completed, done, pendingRelease: Number(row.pendingRelease),
+          total, released, done, pendingRelease: Number(row.pendingRelease),
           inProgress: Number(row.inProgress), notStarted: Number(row.notStarted), carriedIn: Number(row.carriedIn),
           projectCount: Number(row.projectCount), ownerCount: Number(row.ownerCount),
           completionRate: Math.round((done / total) * 100), releaseRate: Math.round((released / total) * 100)
@@ -225,7 +223,6 @@ export async function sprintRoutes(app: FastifyInstance, prisma = defaultPrisma)
       closedSprints: 0,
       totalItems: 0,
       releasedItems: 0,
-      completedItems: 0,
       pendingReleaseItems: 0,
       inProgressItems: 0,
       notStartedItems: 0,
@@ -243,7 +240,6 @@ export async function sprintRoutes(app: FastifyInstance, prisma = defaultPrisma)
       if (st) {
         summary.totalItems += st.total
         summary.releasedItems += st.released
-        summary.completedItems += st.completed
         summary.pendingReleaseItems += st.pendingRelease
         summary.inProgressItems += st.inProgress
         summary.notStartedItems += st.notStarted
@@ -251,7 +247,7 @@ export async function sprintRoutes(app: FastifyInstance, prisma = defaultPrisma)
       }
     }
 
-    const totalDone = summary.releasedItems + summary.completedItems
+    const totalDone = summary.releasedItems
     summary.completionRate =
       summary.totalItems > 0 ? Math.round((totalDone / summary.totalItems) * 100) : 0
     summary.releaseRate =

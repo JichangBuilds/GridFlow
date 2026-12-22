@@ -97,7 +97,7 @@ scenario('结转复核最新状态、缺失目标、已归档目标及重复请�
   const path = 'sprints/' + a.id + '/carry-over'
   const input = { workItemIds: [first.id,second.id], targetSprintId: b.id }
   assert.equal((await request('GET', path + '-preview')).unfinishedItems.length, 2)
-  await tx.workItem.update({ where: { id: first.id }, data: { status: 'COMPLETED' } })
+  await tx.workItem.update({ where: { id: first.id }, data: { status: 'RELEASED' } })
   await request('POST', path, input, 409)
   await request('POST', path, { ...input, targetSprintId: 2147483647 }, 404)
   await tx.sprint.update({ where: { id: b.id }, data: { status: 'CLOSED' } })
@@ -200,14 +200,14 @@ scenario('单改、批改、迭代退回和导入覆盖同步反馈并返回最�
   await request('DELETE', 'sprints/' + a.id + '?workItemAction=unschedule')
   assert.equal(await status(), 'CONFIRMED')
   const payload = { members: [], sprints: [], items: [{
-    code: work.code, projectName: key, type: 'REQ', description: key, status: 'COMPLETED', priority: 'P1'
+    code: work.code, projectName: key, type: 'REQ', description: key, status: 'RELEASED', priority: 'P1'
   }] }
   const skip = await request('POST', 'excel/import/commit', payload)
   assert.equal(skip.summary.skippedItems, 1)
   assert.ok(!('defaultMemberPassword' in skip.summary))
   assert.equal(await status(), 'CONFIRMED')
   await request('POST', 'excel/import/commit', { ...payload, conflictStrategy: 'overwrite' })
-  assert.equal(await status(), 'COMPLETED')
+  assert.equal(await status(), 'RELEASED')
   assert.equal(await tx.customerFeedbackLog.count({ where: { feedbackId: fb.id, action: 'AUTO_SYNC_STATUS' } }), 5)
 })
 
@@ -397,7 +397,7 @@ scenario('工作台个人统计不受 60/24 条卡片上限影响，排除完成
   const closed = await sprint('closed')
   await tx.sprint.update({ where: { id: closed.id }, data: { status: 'CLOSED' } })
   await item('closed', { ...risk, sprintId: closed.id })
-  await item('done', { ...risk, status: 'COMPLETED' })
+  await item('done', { ...risk, status: 'RELEASED', completedAt: new Date('2026-12-19') })
   await item('released', { ...risk, status: 'RELEASED' })
   await item('created', { createdById: user.id })
   assert.deepEqual(await personalOpenStats(tx, user.id, '2026-12-20'), {
@@ -460,7 +460,7 @@ scenario('截止日双向排序跨页稳定、空值沉底，汇总和月份选�
     projectId, description: key, code: key + '-20240201-' + i,
     dueDate: i < 12 ? new Date(i < 6 ? '2020-01-01' : '2021-02-01') : null,
     sortOrder: i % 2, ownerId: i < 8 ? user.id : null,
-    status: i < 3 ? 'COMPLETED' : i < 5 ? 'RELEASED' : 'INTEGRATING', carryOverCount: i % 2
+    status: i < 5 ? 'RELEASED' : 'INTEGRATING', carryOverCount: i % 2
   }))
   await tx.workItem.createMany({ data })
   const path = `work-items?projectIds=${projectId}&sortBy=dueDate`
@@ -491,8 +491,8 @@ scenario('截止日双向排序跨页稳定、空值沉底，汇总和月份选�
   assert.equal(pageOnly.pagination.total, 23)
   assert.equal(pageOnly.items.length, 10)
   assert.ok(!('summary' in pageOnly) && !('facets' in pageOnly))
-  const filtered = await request('GET', path + '&page=1&statuses=COMPLETED&includeFacets=false')
-  assert.equal(filtered.summary.total, 3)
+  const filtered = await request('GET', path + '&page=1&statuses=RELEASED&includeFacets=false')
+  assert.equal(filtered.summary.total, 5)
   assert.ok(!('facets' in filtered))
   const empty = await request('GET', path + '&page=1&statuses=NOT_STARTED')
   assert.deepEqual(empty.items, [])
@@ -556,30 +556,30 @@ scenario('反馈本汇总按专题聚合，归档本不进入全局统计', asyn
 
 scenario('迭代聚合保留空迭代、未分配去重和完成率口径', async ({ request, key, sprint, item, user }) => {
   const a = await sprint('a'), b = await sprint('b')
-  for (const [i, status] of ['COMPLETED', 'RELEASED', 'INTEGRATING', 'NOT_STARTED'].entries()) {
+  for (const [i, status] of ['RELEASED', 'RELEASED', 'INTEGRATING', 'NOT_STARTED'].entries()) {
     await item(String(i), { sprintId: a.id, status, ownerId: i ? user.id : null, carryOverCount: i === 1 ? 2 : 0 })
   }
   const { items } = await request('GET', 'sprints?keyword=' + key)
   assert.equal(items.find(x => x.id === b.id).stats.total, 0)
   const stats = items.find(x => x.id === a.id).stats
   assert.deepEqual([stats.total, stats.ownerCount, stats.projectCount, stats.inProgress, stats.carriedIn,
-    stats.notStarted, stats.completionRate, stats.releaseRate], [4, 1, 1, 1, 1, 1, 50, 25])
+    stats.notStarted, stats.completionRate, stats.releaseRate], [4, 1, 1, 1, 1, 1, 50, 50])
 })
 
 scenario('研发分析按聚合数量计算项目、人员和状态，空迭代不产生虚假数据', async ({ request, sprint, item, user }) => {
   const a = await sprint('analysis')
   const path = 'analytics/overview?sprintId=' + a.id
   assert.equal((await request('GET', path)).kpi.total, 0)
-  for (const [i, status] of ['RELEASED', 'RELEASED', 'COMPLETED', 'INTEGRATING', 'PENDING_RELEASE', 'UNSCHEDULED'].entries()) {
+  for (const [i, status] of ['RELEASED', 'RELEASED', 'RELEASED', 'INTEGRATING', 'PENDING_RELEASE', 'UNSCHEDULED'].entries()) {
     await item(String(i), { sprintId: a.id, status, ownerId: i < 3 ? user.id : null, carryOverCount: i < 2 ? 1 : 0 })
   }
   const result = await request('GET', path)
-  assert.deepEqual(result.kpi, { total: 6, released: 2, completed: 1, inProgress: 1, notStarted: 1,
-    pendingRelease: 1, carriedOver: 2, completionRate: 50, releaseRate: 33 })
+  assert.deepEqual(result.kpi, { total: 6, released: 3, inProgress: 1, notStarted: 1,
+    pendingRelease: 1, carriedOver: 2, completionRate: 50, releaseRate: 50 })
   assert.equal(result.projectBreakdown[0].done, 3)
-  assert.equal(result.memberWorkload.find(m => m.ownerId === user.id).released, 2)
+  assert.equal(result.memberWorkload.find(m => m.ownerId === user.id).released, 3)
   assert.equal(result.memberWorkload.find(m => m.ownerId === null).total, 3)
-  assert.equal(result.statusDistribution.find(m => m.status === 'RELEASED').count, 2)
+  assert.equal(result.statusDistribution.find(m => m.status === 'RELEASED').count, 3)
 })
 
 scenario('公开帮助目录无正文，详情按继承优先级只加载命中正文，完整模式排除其他客户', async ({ tx, key, request }) => {
@@ -614,12 +614,12 @@ scenario('模块字典在数据库精确去重，保留大小写和末尾空格'
 
 scenario('分组批改保留完成时间差异，排序重复 ID 末次生效且缺失 ID 整批拒绝', async ({ tx, request, item, sprint }) => {
   const a = await item('a'), old = new Date('2025-01-01')
-  const b = await item('b', { status: 'COMPLETED', completedAt: old })
+  const b = await item('b', { status: 'RELEASED', completedAt: old })
   const ids = [a.id, b.id, b.id]
   const batch = data => request('POST', 'work-items/batch-update', { ids, data })
   const moved = await batch({ sprintId: (await sprint('m')).id, dueDate: '2026-12-23' })
   assert.equal(moved.count, 2)
-  assert.deepEqual(moved.items.map(x => x.status), ['NOT_STARTED', 'COMPLETED'])
+  assert.deepEqual(moved.items.map(x => x.status), ['NOT_STARTED', 'RELEASED'])
   const result = await batch({ status: 'RELEASED' })
   assert.ok(result.items.every(x => x.releasedAt && x.completedAt))
   assert.equal(result.items[1].completedAt, old.toISOString())

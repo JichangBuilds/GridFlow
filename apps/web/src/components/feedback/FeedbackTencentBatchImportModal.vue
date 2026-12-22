@@ -450,7 +450,7 @@ async function handleCommit() {
                 </div>
                 <div class="md:col-span-2 flex items-center justify-end gap-1.5">
                   <el-tooltip
-                    content="开启：关联研发需求全上线时反馈自动已上线（SaaS）；关闭：停在「已完成」待发版本（私有化部署）"
+                    content="开启：关联研发需求全上线时反馈自动已上线（SaaS）；关闭：停在「处理中」待发版本（私有化部署）"
                     placement="top"
                   >
                     <span class="text-[11px] text-slate-500 cursor-help">自动上线</span>

@@ -19,7 +19,6 @@ export type WorkItemStatus =
   | 'NOT_STARTED'
   | 'IN_PROGRESS'
   | 'INTEGRATING'
-  | 'COMPLETED'
   | 'PENDING_RELEASE'
   | 'RELEASED'
 
@@ -128,14 +127,6 @@ export const WORK_ITEM_STATUS_LIST: EnumMeta<WorkItemStatus>[] = [
     dotColor: '#7c3aed'
   },
   {
-    value: 'COMPLETED',
-    label: '已完成',
-    color: '#0f766e',
-    bgColor: '#f0fdfa',
-    borderColor: '#99f6e4',
-    dotColor: '#0d9488'
-  },
-  {
     value: 'PENDING_RELEASE',
     label: '待上线',
     color: '#b45309',
@@ -184,7 +175,6 @@ export const KANBAN_STATUS_ORDER: WorkItemStatus[] = [
   'NOT_STARTED',
   'IN_PROGRESS',
   'INTEGRATING',
-  'COMPLETED',
   'PENDING_RELEASE',
   'RELEASED'
 ]
@@ -197,7 +187,7 @@ export const UNFINISHED_STATUSES: WorkItemStatus[] = [
   'PENDING_RELEASE'
 ]
 
-export const DONE_STATUSES: WorkItemStatus[] = ['COMPLETED', 'RELEASED']
+export const DONE_STATUSES: WorkItemStatus[] = ['RELEASED']
 
 export type WorkItemDueState =
   | 'NONE'
@@ -311,7 +301,7 @@ export function getWorkItemDueMeta(
         daysLeft: null,
         label: '—',
         shortLabel: '—',
-        tooltip: sprintEnd ? `已完成（未单独设定截止日，所属迭代结束于 ${sprintEnd}）` : '已完成',
+        tooltip: sprintEnd ? `已上线（未单独设定截止日，所属迭代结束于 ${sprintEnd}）` : '已上线',
         color: '#94a3b8',
         bgColor: 'transparent',
         borderColor: 'transparent',
@@ -332,7 +322,7 @@ export function getWorkItemDueMeta(
         daysLeft: null,
         label: shortDue,
         shortLabel: shortDue,
-        tooltip: `已完成（计划截止 ${due}）`,
+        tooltip: `已上线（计划截止 ${due}）`,
         color: '#64748b',
         bgColor: '#f8fafc',
         borderColor: '#e2e8f0',
@@ -546,7 +536,9 @@ export const STATUS_LABEL_TO_ENUM: Record<string, WorkItemStatus> = {
   未开始: 'NOT_STARTED',
   开发中: 'IN_PROGRESS',
   联调中: 'INTEGRATING',
-  已完成: 'COMPLETED',
+  // 历史表格兼容兜底：旧表中“已完成 / 完成”自动映射为“已上线”
+  已完成: 'RELEASED',
+  完成: 'RELEASED',
   待上线: 'PENDING_RELEASE',
   已上线: 'RELEASED'
 }
@@ -998,7 +990,6 @@ export interface ProjectDTO {
 
 export interface SprintStatsDTO {
   total: number
-  completed: number
   released: number
   pendingRelease: number
   inProgress: number
@@ -1033,7 +1024,6 @@ export interface SprintSummaryDTO {
   closedSprints: number
   totalItems: number
   releasedItems: number
-  completedItems: number
   pendingReleaseItems: number
   inProgressItems: number
   notStartedItems: number

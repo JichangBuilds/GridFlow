@@ -46,7 +46,6 @@ export const commitImportSchema = z.object({
         'NOT_STARTED',
         'IN_PROGRESS',
         'INTEGRATING',
-        'COMPLETED',
         'PENDING_RELEASE',
         'RELEASED'
       ]),

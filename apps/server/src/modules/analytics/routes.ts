@@ -34,12 +34,12 @@ export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPris
       statusCounts.set(status, (statusCounts.get(status) ?? 0) + _count._all)
     }
     const count = (status: WorkItemStatus) => statusCounts.get(status) ?? 0
-    const released = count('RELEASED'), completed = count('COMPLETED')
+    const released = count('RELEASED')
     const pendingRelease = count('PENDING_RELEASE')
     const inProgress = count('IN_PROGRESS') + count('INTEGRATING')
     const notStarted = count('NOT_STARTED') + count('UNSCHEDULED')
-    const completionRate = total > 0 ? Math.round(((released + completed) / total) * 100) : 0
-    const releaseRate = total > 0 ? Math.round((released / total) * 100) : 0
+    const completionRate = total > 0 ? Math.round((released / total) * 100) : 0
+    const releaseRate = completionRate
 
     const statusDistribution = WORK_ITEM_STATUS_LIST.map((m) => ({
       status: m.value,
@@ -85,8 +85,6 @@ export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPris
       if (i.status === 'RELEASED') {
         p.released += n
         p.done += n
-      } else if (i.status === 'COMPLETED') {
-        p.done += n
       } else if (i.status === 'IN_PROGRESS' || i.status === 'INTEGRATING') {
         p.inProgress += n
       } else {
@@ -105,7 +103,6 @@ export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPris
         ownerName: string
         total: number
         released: number
-        completed: number
         pendingRelease: number
         inProgress: number
         notStarted: number
@@ -120,7 +117,6 @@ export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPris
           ownerName: (i.ownerId && ownerById.get(i.ownerId)) || '未分配',
           total: 0,
           released: 0,
-          completed: 0,
           pendingRelease: 0,
           inProgress: 0,
           notStarted: 0
@@ -129,7 +125,6 @@ export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPris
       const m = memberMap.get(key)!
       m.total += n
       if (i.status === 'RELEASED') m.released += n
-      else if (i.status === 'COMPLETED') m.completed += n
       else if (i.status === 'PENDING_RELEASE') m.pendingRelease += n
       else if (i.status === 'IN_PROGRESS' || i.status === 'INTEGRATING') m.inProgress += n
       else m.notStarted += n
@@ -161,12 +156,10 @@ export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPris
       const rows = sprintItemCounts.filter((r) => r.sprintId === s.id)
       const currentTotal = rows.reduce((sum, r) => sum + r._count._all, 0)
       const carriedOut = carryOutMap.get(s.id) ?? 0
-      const done = rows
-        .filter((r) => r.status === 'COMPLETED' || r.status === 'RELEASED')
-        .reduce((sum, r) => sum + r._count._all, 0)
       const rel = rows
         .filter((r) => r.status === 'RELEASED')
         .reduce((sum, r) => sum + r._count._all, 0)
+      const done = rel
 
       return {
         sprintId: s.id,
@@ -184,7 +177,6 @@ export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPris
       kpi: {
         total,
         released,
-        completed,
         pendingRelease,
         inProgress,
         notStarted,

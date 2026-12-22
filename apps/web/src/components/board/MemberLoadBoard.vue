@@ -20,7 +20,6 @@ interface MemberColumn {
   total: number
   done: number
   released: number
-  completedOnly: number
   pendingRelease: number
   inProgress: number
   notStarted: number
@@ -41,7 +40,6 @@ const memberColumns = computed<MemberColumn[]>(() => {
         total: 0,
         done: 0,
         released: 0,
-        completedOnly: 0,
         pendingRelease: 0,
         inProgress: 0,
         notStarted: 0,
@@ -54,9 +52,6 @@ const memberColumns = computed<MemberColumn[]>(() => {
     col.total++
     if (item.status === 'RELEASED') {
       col.released++
-      col.done++
-    } else if (item.status === 'COMPLETED') {
-      col.completedOnly++
       col.done++
     } else if (item.status === 'PENDING_RELEASE') {
       col.pendingRelease++
@@ -110,7 +105,7 @@ function getRowMediaSummary(item: WorkItemDTO) {
             <div>
               <div class="font-semibold text-sm text-slate-800">{{ member.ownerName }}</div>
               <div class="text-xs text-slate-400 font-mono-code">
-                共 {{ member.total }} 项 · 完成 {{ member.done }} ({{ member.rate }}%)
+                共 {{ member.total }} 项 · 已上线 {{ member.done }} ({{ member.rate }}%)
               </div>
             </div>
           </div>
@@ -135,17 +130,12 @@ function getRowMediaSummary(item: WorkItemDTO) {
 
         <div
           class="member-progress"
-          :title="`已上线 ${member.released} · 已完成 ${member.completedOnly} · 待上线 ${member.pendingRelease} · 进行中 ${member.inProgress} · 待办 ${member.notStarted}`"
+          :title="`已上线 ${member.released} · 待上线 ${member.pendingRelease} · 进行中 ${member.inProgress} · 待办 ${member.notStarted}`"
         >
           <span
             v-if="member.released > 0"
             class="member-progress-seg"
             :style="{ flexGrow: member.released, background: '#16a34a' }"
-          />
-          <span
-            v-if="member.completedOnly > 0"
-            class="member-progress-seg"
-            :style="{ flexGrow: member.completedOnly, background: '#0d9488' }"
           />
           <span
             v-if="member.pendingRelease > 0"
@@ -189,7 +179,7 @@ function getRowMediaSummary(item: WorkItemDTO) {
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                   <DueDateBadge
-                    v-if="item.dueDate && !['COMPLETED', 'RELEASED'].includes(item.status)"
+                    v-if="item.dueDate && item.status !== 'RELEASED'"
                     :item="item"
                     compact
                   />

@@ -2206,11 +2206,11 @@ JOIN (
   FROM work_item_logs
   WHERE action IN ('UPDATE_STATUS', 'BATCH_UPDATE', 'IMPORT_OVERWRITE')
   GROUP BY work_item_id, logged_status
-) AS history ON history.work_item_id = w.id AND history.logged_status = w.status
+) AS history ON history.work_item_id = w.id AND history.logged_status = CAST(w.status AS CHAR)
 SET w.due_date = DATE(DATE_ADD(history.status_at, INTERVAL 8 HOUR))
 WHERE w.due_date IS NULL
   AND w.sprint_id IS NOT NULL
-  AND w.status IN ('COMPLETED', 'PENDING_RELEASE', 'RELEASED')`
+  AND CAST(w.status AS CHAR) IN ('COMPLETED', 'PENDING_RELEASE', 'RELEASED')`
     ]
   },
   {
@@ -2589,6 +2589,20 @@ CREATE TABLE IF NOT EXISTS \`performance_task_scores\` (
       `UPDATE performance_member_reviews SET manager_scored_task_count = scored_task_count, manager_avg_score = avg_score WHERE manager_scored_task_count = 0 AND scored_task_count > 0`,
       `UPDATE performance_cycles SET self_review_enabled = false WHERE status = 'FINALIZED' AND id NOT IN (SELECT DISTINCT cycle_id FROM performance_task_scores WHERE self_score IS NOT NULL)`,
       `UPDATE performance_member_reviews mr JOIN performance_cycles c ON c.id = mr.cycle_id SET mr.self_review_status = 'SKIPPED' WHERE c.self_review_enabled = false AND mr.self_review_status = 'PENDING'`
+    ]
+  },
+  {
+    id: '20261222_026_merge_completed_to_released',
+    description: '合并历史「已完成(COMPLETED)」数据至「已上线(RELEASED)」并从枚举中移除 COMPLETED',
+    postMigrateSql: [
+      `UPDATE work_items SET status = 'RELEASED', released_at = COALESCE(released_at, completed_at, updated_at), completed_at = COALESCE(completed_at, updated_at) WHERE CAST(status AS CHAR) = 'COMPLETED'`,
+      `UPDATE sprint_carry_over_records SET status_at_carry = 'RELEASED' WHERE CAST(status_at_carry AS CHAR) = 'COMPLETED'`,
+      `UPDATE performance_task_scores SET status_snapshot = 'RELEASED' WHERE CAST(status_snapshot AS CHAR) = 'COMPLETED'`,
+      `UPDATE customer_feedback_items SET status = 'RELEASED', closed_at = COALESCE(closed_at, updated_at) WHERE CAST(status AS CHAR) = 'COMPLETED'`,
+      `ALTER TABLE \`work_items\` MODIFY COLUMN \`status\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'UNSCHEDULED'`,
+      `ALTER TABLE \`sprint_carry_over_records\` MODIFY COLUMN \`status_at_carry\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'PENDING_RELEASE', 'RELEASED') NOT NULL`,
+      `ALTER TABLE \`performance_task_scores\` MODIFY COLUMN \`status_snapshot\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'NOT_STARTED'`,
+      `ALTER TABLE \`customer_feedback_items\` MODIFY COLUMN \`status\` ENUM('PENDING', 'CONFIRMED', 'SCHEDULED', 'IN_PROGRESS', 'RELEASED', 'DEFERRED', 'REJECTED') NOT NULL DEFAULT 'PENDING'`
     ]
   }
 ]

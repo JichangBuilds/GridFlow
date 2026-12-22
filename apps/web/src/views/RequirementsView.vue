@@ -46,7 +46,6 @@ const pagination = reactive({
 const summary = ref<WorkItemPagedResponse['summary']>({
   total: 0,
   released: 0,
-  completed: 0,
   pendingRelease: 0,
   inProgress: 0,
   notStarted: 0,
@@ -452,17 +451,6 @@ function formatShortTime(iso: string) {
           <span class="sum-label">已上线</span>
           <span class="sum-val font-mono-code text-emerald-700">{{ summary.released }}</span>
           <span class="sum-sub font-mono-code">({{ summary.releaseRate }}%)</span>
-        </button>
-        <button
-          type="button"
-          class="sum-chip sum-chip-btn"
-          :class="{ 'is-active': isSummaryStatusActive(['COMPLETED']) }"
-          :aria-pressed="isSummaryStatusActive(['COMPLETED'])"
-          title="点击筛选：已完成"
-          @click="toggleSummaryStatus(['COMPLETED'])"
-        >
-          <span class="sum-label">已完成</span>
-          <span class="sum-val font-mono-code text-teal-700">{{ summary.completed }}</span>
         </button>
         <button
           type="button"

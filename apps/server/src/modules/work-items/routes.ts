@@ -44,7 +44,6 @@ const statusEnum = z.enum([
   'NOT_STARTED',
   'IN_PROGRESS',
   'INTEGRATING',
-  'COMPLETED',
   'PENDING_RELEASE',
   'RELEASED'
 ])

@@ -51,7 +51,6 @@ const summary = ref<SprintSummaryDTO>({
   closedSprints: 0,
   totalItems: 0,
   releasedItems: 0,
-  completedItems: 0,
   pendingReleaseItems: 0,
   inProgressItems: 0,
   notStartedItems: 0,
@@ -232,12 +231,6 @@ function getReleasedWidth(sp: SprintDTO): number {
   const total = sp.stats?.total ?? 0
   if (total <= 0) return 0
   return Math.round(((sp.stats?.released ?? 0) / total) * 100)
-}
-
-function getCompletedOnlyWidth(sp: SprintDTO): number {
-  const total = sp.stats?.total ?? 0
-  if (total <= 0) return 0
-  return Math.round(((sp.stats?.completed ?? 0) / total) * 100)
 }
 
 function goToSprintBoard(sp: SprintDTO) {
@@ -426,10 +419,6 @@ async function handleManualRefresh() {
           <span class="sum-sub font-mono-code">({{ summary.releaseRate }}%)</span>
         </div>
         <div class="sum-chip">
-          <span class="sum-label">已完成</span>
-          <span class="sum-val font-mono-code text-teal-700">{{ summary.completedItems }}</span>
-        </div>
-        <div class="sum-chip">
           <span class="sum-label">待上线</span>
           <span class="sum-val font-mono-code text-amber-600">{{ summary.pendingReleaseItems }}</span>
         </div>
@@ -507,14 +496,13 @@ async function handleManualRefresh() {
         <div v-else class="ledger-scroll" :class="{ 'is-dimmed': loading }">
           <table
             class="pm-grid-table pm-table-sticky-left pm-table-sticky-right"
-            :style="{ minWidth: canManageSprint ? '1438px' : '1324px' }"
+            :style="{ minWidth: canManageSprint ? '1370px' : '1256px' }"
           >
             <colgroup>
               <col style="width: 240px" />
               <col style="width: 196px" />
               <col style="width: 112px" />
               <col style="width: 114px" />
-              <col style="width: 68px" />
               <col style="width: 68px" />
               <col style="width: 68px" />
               <col style="width: 78px" />
@@ -539,7 +527,6 @@ async function handleManualRefresh() {
                   需求规模 <span class="sort-icon">{{ sortIndicator('total') }}</span>
                 </th>
                 <th class="num-th">已上线</th>
-                <th class="num-th">已完成</th>
                 <th class="num-th">待上线</th>
                 <th class="num-th">开发/联调</th>
                 <th class="num-th">未开始</th>
@@ -553,7 +540,7 @@ async function handleManualRefresh() {
 
             <tbody>
               <tr v-if="items.length === 0">
-                <td colspan="12" class="empty-td">
+                <td colspan="11" class="empty-td">
                   <div class="text-sm font-medium text-slate-600">
                     {{ hasActiveFilters ? '当前筛选条件下没有匹配的迭代' : '暂无双周迭代记录' }}
                   </div>
@@ -715,16 +702,6 @@ async function handleManualRefresh() {
                   </span>
                 </td>
 
-                <!-- Completed -->
-                <td class="pm-grid-cell num-td">
-                  <span
-                    class="font-mono-code font-semibold"
-                    :class="(sp.stats?.completed ?? 0) > 0 ? 'text-teal-700' : 'text-slate-300'"
-                  >
-                    {{ sp.stats?.completed ?? 0 }}
-                  </span>
-                </td>
-
                 <!-- Pending Release -->
                 <td class="pm-grid-cell num-td">
                   <span
@@ -778,14 +755,10 @@ async function handleManualRefresh() {
                         {{ sp.stats?.done ?? 0 }}/{{ sp.stats?.total ?? 0 }}
                       </span>
                     </div>
-                    <div class="rate-bar" :title="`已上线 ${sp.stats?.released ?? 0} · 已完成 ${sp.stats?.completed ?? 0}`">
+                    <div class="rate-bar" :title="`已上线 ${sp.stats?.released ?? 0}/${sp.stats?.total ?? 0}`">
                       <div
                         class="rate-bar-released"
                         :style="{ width: `${getReleasedWidth(sp)}%` }"
-                      />
-                      <div
-                        class="rate-bar-completed"
-                        :style="{ width: `${getCompletedOnlyWidth(sp)}%` }"
                       />
                     </div>
                   </div>

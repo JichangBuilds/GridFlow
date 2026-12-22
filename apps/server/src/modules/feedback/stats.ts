@@ -11,7 +11,6 @@ export function computeStats(
     confirmedUnlinked: 0,
     scheduled: 0,
     inProgress: 0,
-    completed: 0,
     released: 0,
     deferred: 0,
     rejected: 0,
@@ -35,9 +34,6 @@ export function computeStats(
       case 'IN_PROGRESS':
         stats.inProgress += n
         break
-      case 'COMPLETED':
-        stats.completed += n
-        break
       case 'RELEASED':
         stats.released += n
         break
@@ -51,7 +47,7 @@ export function computeStats(
   }
 
   const effectiveDenominator = stats.total - stats.rejected
-  const resolved = stats.released + stats.completed
+  const resolved = stats.released
   stats.resolutionRate =
     effectiveDenominator > 0 ? Math.round((resolved / effectiveDenominator) * 100) : 0
 

@@ -125,22 +125,20 @@ const isSprintReadonly = computed(
 const kpi = computed(() => {
   const total = items.value.length
   const released = items.value.filter((i) => i.status === 'RELEASED').length
-  const completed = items.value.filter((i) => i.status === 'COMPLETED').length
   const pendingRelease = items.value.filter((i) => i.status === 'PENDING_RELEASE').length
   const inProgress = items.value.filter((i) =>
     ['IN_PROGRESS', 'INTEGRATING'].includes(i.status)
   ).length
   const carried = items.value.filter((i) => i.carryOverCount > 0).length
   const overdue = items.value.filter((i) => isWorkItemOverdue(i)).length
-  const doneRate = total > 0 ? Math.round(((released + completed) / total) * 100) : 0
-  return { total, released, completed, pendingRelease, inProgress, carried, overdue, doneRate }
+  const doneRate = total > 0 ? Math.round((released / total) * 100) : 0
+  return { total, released, pendingRelease, inProgress, carried, overdue, doneRate }
 })
 const sprintSegments = computed(() => {
   const total = kpi.value.total || 1
   const notStarted = items.value.filter((i) => ['NOT_STARTED', 'UNSCHEDULED'].includes(i.status)).length
   return [
     { key: 'released', label: '已上线', count: kpi.value.released, color: '#16a34a', statuses: ['RELEASED'] as WorkItemStatus[] },
-    { key: 'completed', label: '已完成', count: kpi.value.completed, color: '#0d9488', statuses: ['COMPLETED'] as WorkItemStatus[] },
     { key: 'pending', label: '待上线', count: kpi.value.pendingRelease, color: '#d97706', statuses: ['PENDING_RELEASE'] as WorkItemStatus[] },
     { key: 'progress', label: '开发/联调', count: kpi.value.inProgress, color: '#2563eb', statuses: ['IN_PROGRESS', 'INTEGRATING'] as WorkItemStatus[] },
     { key: 'todo', label: '未开始', count: notStarted, color: '#cbd5e1', statuses: ['NOT_STARTED', 'UNSCHEDULED'] as WorkItemStatus[] }

@@ -44,24 +44,19 @@ async function loadCandidates() {
   try {
     const res = await feedbackApi.listItems({
       boardId: props.boardId,
-      statuses: ['COMPLETED', 'IN_PROGRESS', 'RELEASED'],
+      statuses: ['IN_PROGRESS', 'RELEASED'],
       page: 1,
       pageSize: 200
     })
     const editingIds = new Set((props.editingRelease?.items ?? []).map((i) => i.id))
-    candidateItems.value = res.items.filter(
-      (it) => it.releaseId === null || editingIds.has(it.id)
-    )
+    const statusOrder: Record<string, number> = { IN_PROGRESS: 0, RELEASED: 1 }
+    candidateItems.value = res.items
+      .filter((it) => it.releaseId === null || editingIds.has(it.id))
+      .sort((a, b) => (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9))
     if (props.editingRelease) {
       selectedIds.value = Array.from(editingIds)
     } else {
-      // Auto-select all COMPLETED items not yet shipped
-      selectedIds.value = candidateItems.value
-        .filter((it) => it.status === 'COMPLETED' && it.releaseId === null)
-        .map((it) => it.id)
-      if (!form.summary && selectedIds.value.length > 0) {
-        generateSummaryDraft()
-      }
+      selectedIds.value = []
     }
   } finally {
     loading.value = false
@@ -176,7 +171,7 @@ async function submit() {
           class="w-full max-h-72 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100"
         >
           <div v-if="candidateItems.length === 0" class="py-5 text-center text-xs text-slate-400">
-            暂无待关联发版的已完成/处理中反馈（也可直接填写下方发布说明创建纯版本记录）
+            暂无待关联发版的处理中/已上线反馈（也可直接填写下方发布说明创建纯版本记录）
           </div>
           <div
             v-for="it in candidateItems"

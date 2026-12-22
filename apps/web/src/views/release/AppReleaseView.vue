@@ -1453,7 +1453,7 @@ function formatTime(iso: string | null) {
                 </template>
                 <div v-loading="highlightLoading" class="highlight-picker">
                   <div class="highlight-tip">
-                    点击即可追加至更新说明（来源于{{ activeApp?.project ? `「${activeApp.project.name}」` : '全部项目' }}近期已完成/已上线需求）
+                    点击即可追加至更新说明（来源于{{ activeApp?.project ? `「${activeApp.project.name}」` : '全部项目' }}近期待上线/已上线需求）
                   </div>
                   <div class="highlight-list">
                     <button
@@ -1468,7 +1468,7 @@ function formatTime(iso: string | null) {
                     </button>
                     <el-empty
                       v-if="!highlightLoading && highlightCandidates.length === 0"
-                      description="暂无可引入的已完成需求"
+                      description="暂无可引入的待上线/已上线需求"
                       :image-size="44"
                     />
                   </div>

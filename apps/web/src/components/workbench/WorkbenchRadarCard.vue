@@ -35,7 +35,7 @@ const router = useRouter()
 const sprintAlert = computed(() => {
   const s = props.sprint
   if (!s || s.status !== 'ACTIVE') return null
-  const openCount = s.total - (s.released + s.completed)
+  const openCount = s.total - s.released
   if (openCount <= 0) return null
   if (s.daysRemaining < 0) {
     return {
@@ -243,7 +243,7 @@ function alertBadge(alert: WorkbenchAssetAlertDTO) {
         </template>
         <template v-else-if="sprint">
           <span class="font-mono-code">
-            {{ sprint.name }} · 已完成 {{ sprint.completed + sprint.released }}/{{ sprint.total }}（{{ sprint.completionRate }}%）
+            {{ sprint.name }} · 已上线 {{ sprint.released }}/{{ sprint.total }}（{{ sprint.completionRate }}%）
           </span>
         </template>
       </footer>

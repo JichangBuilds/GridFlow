@@ -79,9 +79,9 @@ export function buildWorkItemWhere(q: WorkItemQuery, userId: number): Prisma.Wor
   if (q.backlogTab === 'unscheduled') {
     andConditions.push({ sprintId: null })
   } else if (q.backlogTab === 'active') {
-    andConditions.push({ sprintId: { not: null }, status: { notIn: ['COMPLETED', 'RELEASED'] } })
+    andConditions.push({ sprintId: { not: null }, status: { notIn: DONE_STATUSES } })
   } else if (q.backlogTab === 'done') {
-    andConditions.push({ status: { in: ['COMPLETED', 'RELEASED'] } })
+    andConditions.push({ status: { in: DONE_STATUSES } })
   }
 
   const projectIds = parseCsvInts(q.projectIds)

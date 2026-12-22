@@ -30,14 +30,14 @@ test('启动仅一次按当前状态日志的北京时间补齐迭代任务空�
           name: '历史迭代', status: 'CLOSED', startDate: new Date('2026-12-01'), endDate: new Date('2026-12-15')
         } })
         const items = await Promise.all([
-          { status: 'COMPLETED' },
+          { status: 'RELEASED' },
           { status: 'PENDING_RELEASE' },
           { status: 'RELEASED' },
-          { status: 'COMPLETED', dueDate: new Date('2026-12-01') },
+          { status: 'RELEASED', dueDate: new Date('2026-12-01') },
           { status: 'IN_PROGRESS' },
           { status: 'RELEASED', sprintId: null },
           { status: 'RELEASED' },
-          { status: 'COMPLETED' }
+          { status: 'RELEASED' }
         ].map((data, i) => db.workItem.create({ data: {
           code: 'TEST-' + i, description: '测试', projectId, sprintId, ...data
         } })))
@@ -45,15 +45,15 @@ test('启动仅一次按当前状态日志的北京时间补齐迭代任务空�
           workItemId: items[i].id, action, newValue, createdAt: new Date(time)
         })
         await db.workItemLog.createMany({ data: [
-          log(0, 'UPDATE_STATUS', '已完成', '2026-12-10T16:00:00Z'),
+          log(0, 'UPDATE_STATUS', '已上线', '2026-12-10T16:00:00Z'),
           log(0, 'UPDATE_STATUS', '进行中', '2026-12-09T10:00:00Z'),
-          log(0, 'UPDATE_STATUS', '已完成'),
-          log(0, 'UPDATE', '已完成', '2026-12-13T10:00:00Z'),
+          log(0, 'UPDATE_STATUS', '已上线'),
+          log(0, 'UPDATE', '已上线', '2026-12-13T10:00:00Z'),
           log(1, 'BATCH_UPDATE', '{"ownerId":1,"status":"PENDING_RELEASE"}', '2026-12-06T15:59:59Z'),
           log(1, 'BATCH_UPDATE', '{"ownerId":2}', '2026-12-12T08:00:00Z'),
           log(2, 'UPDATE_STATUS', '待上线'),
           log(2, 'IMPORT_OVERWRITE', '从 Excel 覆盖更新（状态：RELEASED）', '2026-12-07T08:00:00Z'),
-          log(3, 'UPDATE_STATUS', '已完成'),
+          log(3, 'UPDATE_STATUS', '已上线'),
           log(4, 'BATCH_UPDATE', '{"status":"IN_PROGRESS"}'),
           log(5, 'UPDATE_STATUS', '已上线'),
           log(6, 'UPDATE_STATUS', '已完成'),

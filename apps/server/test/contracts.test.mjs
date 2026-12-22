@@ -8,6 +8,8 @@ import {
   deriveFeedbackStatusFromWorkItems,
   syncFeedbackStatusById
 } from '../src/modules/feedback/sync.ts'
+import { normalizeFeedbackStatus } from '../src/modules/feedback/excel.ts'
+import { STATUS_LABEL_TO_ENUM } from '@proj-manager/shared'
 import { workItemRoutes } from '../src/modules/work-items/routes.ts'
 import { feedbackRoutes } from '../src/modules/feedback/routes.ts'
 import { generateTemporaryPassword, userRoutes } from '../src/modules/users/routes.ts'
@@ -64,15 +66,20 @@ test('日志摘要递归隐藏访问码、Webhook 与令牌，配置只记录修
   })
 })
 
-test('反馈状态保留无关联、已排期、待上线和自动发布规则', () => {
+test('反馈状态保留无关联、已排期、待上线和自动发布规则，并兼容旧已完成导入文案', () => {
   const derive = (status, sprintId = null, release = false) =>
     deriveFeedbackStatusFromWorkItems([{ status, sprintId }], release)
   assert.equal(deriveFeedbackStatusFromWorkItems([], true), null)
   assert.equal(derive('UNSCHEDULED'), 'CONFIRMED')
   assert.equal(derive('NOT_STARTED', 1), 'SCHEDULED')
-  assert.equal(derive('PENDING_RELEASE'), 'COMPLETED')
-  assert.equal(derive('RELEASED'), 'COMPLETED')
+  assert.equal(derive('PENDING_RELEASE'), 'IN_PROGRESS')
+  assert.equal(derive('RELEASED'), 'IN_PROGRESS')
   assert.equal(derive('RELEASED', 1, true), 'RELEASED')
+  assert.equal(STATUS_LABEL_TO_ENUM['已完成'], 'RELEASED')
+  assert.equal(STATUS_LABEL_TO_ENUM['完成'], 'RELEASED')
+  assert.equal(normalizeFeedbackStatus('已完成'), 'RELEASED')
+  assert.equal(normalizeFeedbackStatus('已解决'), 'RELEASED')
+  assert.equal(normalizeFeedbackStatus('待上线'), 'IN_PROGRESS')
 })
 
 test('鉴权区分令牌失效、停用、权限不足、数据库故障与未知异常', async t => {
@@ -204,7 +211,6 @@ test('最后一条关联需求解绑或删除时，推进态反馈自动回退�
   for (const [initialStatus, autoSyncStatus, expectChanged, expectedStatus] of [
     ['SCHEDULED', true, true, 'CONFIRMED'],
     ['IN_PROGRESS', true, true, 'CONFIRMED'],
-    ['COMPLETED', true, true, 'CONFIRMED'],
     ['CONFIRMED', true, false, 'CONFIRMED'],
     ['PENDING', true, false, 'PENDING'],
     ['RELEASED', true, false, 'RELEASED'],
@@ -301,7 +307,7 @@ test('需求更新与删除在事务内按行锁拦截已归档迭代', async t 
   const patchRes = await app.inject({
     method: 'PATCH',
     url: '/api/work-items/101',
-    payload: { status: 'COMPLETED' }
+    payload: { status: 'RELEASED' }
   })
   assert.equal(patchRes.statusCode, 403)
   assert.equal(patchRes.json().code, 'SPRINT_CLOSED')

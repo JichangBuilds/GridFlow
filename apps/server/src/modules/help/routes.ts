@@ -1843,7 +1843,7 @@ export async function helpRoutes(
         const workItems = await prisma.workItem.findMany({
           where: {
             projectId,
-            status: { in: ['COMPLETED', 'PENDING_RELEASE', 'RELEASED'] },
+            status: { in: ['PENDING_RELEASE', 'RELEASED'] },
             updatedAt: { gte: since }
           },
           orderBy: { updatedAt: 'desc' },
@@ -1868,7 +1868,7 @@ export async function helpRoutes(
         const fbItems = await prisma.customerFeedbackItem.findMany({
           where: {
             boardId,
-            status: { in: ['COMPLETED', 'RELEASED'] },
+            status: 'RELEASED',
             updatedAt: { gte: since }
           },
           orderBy: { updatedAt: 'desc' },

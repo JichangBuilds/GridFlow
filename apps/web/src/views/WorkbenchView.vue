@@ -148,7 +148,7 @@ const headlineSummary = computed(() => {
   if (viewMode.value === 'admin') {
     if (d.sprint) {
       parts.push(
-        `当前「${d.sprint.name}」${sprintDaysText.value}，整体交付率 ${d.sprint.completionRate}%（${d.sprint.completed + d.sprint.released}/${d.sprint.total}）`
+        `当前「${d.sprint.name}」${sprintDaysText.value}，整体交付率 ${d.sprint.completionRate}%（${d.sprint.released}/${d.sprint.total}）`
       )
     }
     if (d.workItems && d.workItems.teamStats.riskOpenCount > 0) {
@@ -238,17 +238,16 @@ const kpiCards = computed<KpiCardItem[]>(() => {
     // 1. 当前迭代推进
     if (d.capabilities.canViewSprints && sprint) {
       const releasedPct = sprint.total > 0 ? Math.round((sprint.released / sprint.total) * 100) : 0
-      const completedPct = sprint.total > 0 ? Math.round((sprint.completed / sprint.total) * 100) : 0
       cards.push({
         key: 'admin-sprint',
         label: '当前迭代交付率',
         value: String(sprint.completionRate),
         unit: '%',
-        note: `${sprint.name} · ${sprintDaysText.value}（${sprint.released + sprint.completed}/${sprint.total}）`,
+        note: `${sprint.name} · ${sprintDaysText.value}（${sprint.released}/${sprint.total}）`,
         accent: sprint.daysRemaining < 0 && sprint.completionRate < 100 ? 'danger' : 'brand',
         progress: {
           primaryPct: releasedPct,
-          secondaryPct: completedPct,
+          secondaryPct: 0,
           primaryColor: '#16a34a',
           secondaryColor: '#0d9488'
         },
@@ -364,21 +363,19 @@ const kpiCards = computed<KpiCardItem[]>(() => {
         }
       })
 
-      // 2. 本迭代我已完成
+      // 2. 本迭代我已上线
       cards.push({
         key: 'dev-my-done',
-        label: '本迭代我已完成',
+        label: '本迭代我已上线',
         value: String(my.activeDone),
         unit: my.activeTotal > 0 ? `/ ${my.activeTotal}` : '项',
-        note: `完成率 ${my.activeCompletionRate}% · 已上线 ${my.activeReleased} · 待上线 ${my.activePendingRelease}`,
+        note: `上线率 ${my.activeCompletionRate}% · 已上线 ${my.activeReleased} · 待上线 ${my.activePendingRelease}`,
         accent: 'success',
         progress:
           my.activeTotal > 0
             ? {
                 primaryPct: Math.round((my.activeReleased / my.activeTotal) * 100),
-                secondaryPct: Math.round(
-                  ((my.activeDone - my.activeReleased) / my.activeTotal) * 100
-                ),
+                secondaryPct: 0,
                 primaryColor: '#16a34a',
                 secondaryColor: '#0d9488'
               }
@@ -641,7 +638,7 @@ const showDevRadar = computed(() => {
     d.sprint &&
     d.sprint.status === 'ACTIVE' &&
     d.sprint.daysRemaining <= 3 &&
-    d.sprint.total - (d.sprint.released + d.sprint.completed) > 0
+    d.sprint.total - d.sprint.released > 0
   return Boolean(hasSprintAlert || (d.assets && d.assets.totalWarningCount > 0))
 })
 

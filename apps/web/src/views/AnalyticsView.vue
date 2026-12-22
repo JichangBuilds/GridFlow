@@ -95,7 +95,7 @@ function renderCharts() {
       yAxis: { type: 'category', data: rows.map((r) => r.projectName), axisLabel: { fontSize: 11.5, color: '#4b5563' }, axisTick: { show: false }, axisLine: { show: false } },
       series: [
         {
-          name: '已完成/上线',
+          name: '已上线',
           type: 'bar',
           stack: 'total',
           barMaxWidth: 18,
@@ -142,7 +142,6 @@ function renderCharts() {
       yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef0f3' } }, axisLabel: { color: '#94a3b8', fontSize: 10.5 } },
       series: [
         { name: '已上线', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#16a34a' }, data: rows.map((r) => r.released) },
-        { name: '已完成', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#0d9488' }, data: rows.map((r) => r.completed) },
         { name: '待上线', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#d97706' }, data: rows.map((r) => r.pendingRelease) },
         { name: '开发/联调', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#2563eb' }, data: rows.map((r) => r.inProgress) },
         { name: '未开始', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#cbd5e1' }, data: rows.map((r) => r.notStarted) }
@@ -170,7 +169,7 @@ function renderCharts() {
       yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef0f3' } }, axisLabel: { color: '#94a3b8', fontSize: 10.5 } },
       series: [
         { name: '规划总量', type: 'bar', barMaxWidth: 26, itemStyle: { color: '#94a3b8', borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.planned) },
-        { name: '已完成/上线', type: 'bar', barMaxWidth: 26, itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.done) },
+        { name: '已上线', type: 'bar', barMaxWidth: 26, itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.done) },
         { name: '延期结转出', type: 'line', smooth: true, itemStyle: { color: '#d97706' }, data: rows.map((r) => r.carriedOut) }
       ]
     })
@@ -288,7 +287,7 @@ onBeforeUnmount(() => {
           <div class="pm-card kpi-card kpi-rate">
             <span class="kpi-label">交付完成率</span>
             <b class="kpi-value">{{ data.kpi.completionRate }}<em>%</em></b>
-            <span class="kpi-note">已完成+已上线 {{ data.kpi.completed + data.kpi.released }} 项</span>
+            <span class="kpi-note">已上线 {{ data.kpi.released }} 项</span>
           </div>
           <div class="pm-card kpi-card kpi-released">
             <span class="kpi-label">已上线</span>
@@ -319,7 +318,7 @@ onBeforeUnmount(() => {
 
           <div class="pm-card chart-card">
             <div class="chart-card-head">
-              <div><h3 class="chart-title">各项目 / 客户产线进度</h3><span class="chart-sub">按项目聚合 · 已完成 / 进行中 / 待开始</span></div>
+              <div><h3 class="chart-title">各项目 / 客户产线进度</h3><span class="chart-sub">按项目聚合 · 已上线 / 进行中 / 待开始</span></div>
               <span class="chart-tag font-mono-code">Top {{ Math.min(data.projectBreakdown.length, 12) }}</span>
             </div>
             <div ref="projectChartEl" class="chart-box" />
@@ -327,7 +326,7 @@ onBeforeUnmount(() => {
 
           <div class="pm-card chart-card">
             <div class="chart-card-head">
-              <div><h3 class="chart-title">团队成员任务负载</h3><span class="chart-sub">按负责人聚合 · 五状态堆叠</span></div>
+              <div><h3 class="chart-title">团队成员任务负载</h3><span class="chart-sub">按负责人聚合 · 四状态堆叠</span></div>
               <span class="chart-tag">按负载排序</span>
             </div>
             <div ref="memberChartEl" class="chart-box" />

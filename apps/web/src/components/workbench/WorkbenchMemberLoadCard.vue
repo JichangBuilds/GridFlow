@@ -56,7 +56,6 @@ function goToMember(member: WorkbenchMemberLoadDTO) {
 
     <div class="wb-legend">
       <span class="wb-legend-item"><i style="background: #16a34a" />已上线</span>
-      <span class="wb-legend-item"><i style="background: #0d9488" />已完成</span>
       <span class="wb-legend-item"><i style="background: #d97706" />待上线</span>
       <span class="wb-legend-item"><i style="background: #2563eb" />开发/联调</span>
       <span class="wb-legend-item"><i style="background: #cbd5e1" />未开始</span>
@@ -72,7 +71,7 @@ function goToMember(member: WorkbenchMemberLoadDTO) {
         :key="m.ownerId ?? 'unassigned'"
         class="wb-load-row"
         :class="{ 'is-clickable': canViewSprints }"
-        :title="`${m.ownerName}：总计 ${m.total}（已上线 ${m.released} · 已完成 ${m.completed} · 待上线 ${m.pendingRelease} · 进行中 ${m.inProgress} · 未开始 ${m.notStarted}）`"
+        :title="`${m.ownerName}：总计 ${m.total}（已上线 ${m.released} · 待上线 ${m.pendingRelease} · 进行中 ${m.inProgress} · 未开始 ${m.notStarted}）`"
         @click="goToMember(m)"
       >
         <div class="wb-load-user">
@@ -88,11 +87,6 @@ function goToMember(member: WorkbenchMemberLoadDTO) {
               v-if="m.released > 0"
               class="wb-seg"
               :style="{ flex: m.released, background: '#16a34a' }"
-            />
-            <span
-              v-if="m.completed > 0"
-              class="wb-seg"
-              :style="{ flex: m.completed, background: '#0d9488' }"
             />
             <span
               v-if="m.pendingRelease > 0"

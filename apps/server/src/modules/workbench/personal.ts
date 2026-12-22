@@ -4,7 +4,7 @@ import { WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 
 const openItems = Prisma.sql`
   FROM work_items w LEFT JOIN sprints s ON s.id = w.sprint_id
-  WHERE w.status NOT IN ('COMPLETED', 'RELEASED')
+  WHERE w.status <> 'RELEASED'
     AND (w.sprint_id IS NULL OR s.status <> 'CLOSED')`
 
 /** 统计不依赖卡片展示上限；按本地日期比较 DATE，避免数据库会话时区影响。 */
@@ -51,7 +51,7 @@ export async function personalCards(
     where: {
       id: { in: top.map(row => row.id) },
       ...(kind === 'owned' ? { ownerId: userId } : { createdById: userId }),
-      status: { notIn: ['COMPLETED', 'RELEASED'] },
+      status: { not: 'RELEASED' },
       OR: [{ sprintId: null }, { sprint: { status: { not: 'CLOSED' } } }]
     },
     include: WORK_ITEM_INCLUDE
