@@ -843,6 +843,10 @@ export interface YunxiaoPipelineRunSummaryDTO {
 }
 
 export interface YunxiaoPipelineGroupDTO {
+  /** 仅统计当前绑定账号可见的流水线 */
+  pipelineCount: number
+  /** 云效没有提供组名时，标签来自当前账号可见的流水线名称 */
+  derived: boolean
   id: number
   name: string
   createTime: number | null

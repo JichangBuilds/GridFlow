@@ -29,6 +29,7 @@ import {
   stopYunxiaoPipelineRun,
   YunxiaoApiError
 } from './client.js'
+import { lookupVisibleGroupNames } from './group-names.js'
 
 const SETTING_KEYS = {
   API_BASE_URL: 'yunxiao_api_base_url',
@@ -744,7 +745,9 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   app.get('/api/yunxiao/flow/pipeline-groups', { preHandler: [app.requirePermission('devops:deploy:view')] }, async (request, reply) => {
     try {
       const ctx = await resolveUserContext(request.user.id)
-      const data = await listYunxiaoPipelineGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId)
+      const data = await listYunxiaoPipelineGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId,
+        ids => lookupVisibleGroupNames(ctx.apiBaseUrl, ctx.orgId, ids)
+      )
       return data
     } catch (err) {
       return handleYunxiaoError(err, reply)

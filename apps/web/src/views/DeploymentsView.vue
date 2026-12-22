@@ -100,7 +100,7 @@ const selectedGroupLabel = computed(() => {
 const filteredPipelineGroups = computed(() => {
   const kw = groupSearch.value.trim().toLowerCase()
   if (!kw) return pipelineGroups.value
-  return pipelineGroups.value.filter((g) => g.name.toLowerCase().includes(kw))
+  return pipelineGroups.value.filter((g) => g.name.toLowerCase().includes(kw) || String(g.id).includes(kw))
 })
 
 const filters = reactive({
@@ -208,6 +208,7 @@ let drawerPollTimer: number | null = null
 let clockTimer: number | null = null
 let drawerPollBusy = false
 let pendingListRequest: symbol | undefined
+let pendingGroupRequest: symbol | undefined
 
 const hasRunningPipeline = computed(() =>
   pipelines.value.some((p) => p.latestRun?.status === 'RUNNING' || p.latestRun?.status === 'WAITING')
@@ -499,17 +500,24 @@ async function loadConfig() {
 
 async function loadPipelineGroups() {
   if (!bound.value) return
+  const request = Symbol()
+  pendingGroupRequest = request
   loadingGroups.value = true
   groupsError.value = ''
   try {
     const res = await yunxiaoApi.listPipelineGroups()
+    if (pendingGroupRequest !== request) return
     pipelineGroups.value = res.items
   } catch (err: unknown) {
-    if (isRequestCanceled(err)) return
+    if (isRequestCanceled(err) || pendingGroupRequest !== request) return
+    pipelineGroups.value = []
     const axiosErr = err as { response?: { data?: { message?: string } } }
-    groupsError.value = axiosErr.response?.data?.message || '获取流水线分组失败（请确认 PAT 已勾选流水线分组只读权限）'
+    groupsError.value = axiosErr.response?.data?.message || '获取可见流水线分组失败，请重试'
   } finally {
-    loadingGroups.value = false
+    if (pendingGroupRequest === request) {
+      pendingGroupRequest = undefined
+      loadingGroups.value = false
+    }
   }
 }
 
@@ -539,6 +547,9 @@ async function loadPipelines(silent = false) {
   } catch (err: unknown) {
     if (isRequestCanceled(err)) return
     if (pendingListRequest === request && !silent) {
+      pipelines.value = []
+      total.value = 0
+      allPipelinesCount.value = null
       const axiosErr = err as { response?: { data?: { message?: string } } }
       loadError.value = axiosErr.response?.data?.message || '加载流水线列表失败，请检查云效 PAT 权限'
     }
@@ -1005,6 +1016,11 @@ watch(logFullscreenVisible, (open) => {
 
 async function handleBoundSaved() {
   await auth.fetchMe()
+  pipelineGroups.value = []
+  pipelines.value = []
+  total.value = 0
+  allPipelinesCount.value = null
+  groupSearch.value = ''
   selectedGroupId.value = 'all'
   filters.page = 1
   await refreshAll()
@@ -1154,7 +1170,7 @@ onUnmounted(() => {
               type="button"
               class="rail-icon-btn"
               title="刷新流水线组"
-              @click="loadPipelineGroups"
+              @click="refreshAll"
             >
               <el-icon :size="13" :class="{ 'is-spin': loadingGroups }"><Refresh /></el-icon>
             </button>
@@ -1167,7 +1183,7 @@ onUnmounted(() => {
           </div>
 
           <div v-else-if="!loadingGroups && filteredPipelineGroups.length === 0" class="rail-empty">
-            {{ groupSearch ? '没有匹配的流水线组' : '暂无自定义流水线组' }}
+            {{ groupSearch ? '没有匹配的流水线组' : '暂无可见的流水线组' }}
           </div>
 
           <button
@@ -1176,7 +1192,7 @@ onUnmounted(() => {
             type="button"
             class="rail-row"
             :class="{ 'is-active': selectedGroupId === g.id }"
-            :title="g.name"
+            :title="g.derived ? `根据可见流水线名称生成，云效分组 #${g.id}` : `${g.name} · #${g.id}`"
             @click="selectPipelineGroup(g.id)"
           >
             <span
@@ -1190,6 +1206,7 @@ onUnmounted(() => {
               {{ getGroupInitial(g.name) }}
             </span>
             <span class="rail-row-title">{{ g.name }}</span>
+            <span class="rail-badge">{{ g.pipelineCount }}</span>
           </button>
         </div>
       </aside>

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type {
   YunxiaoBranchDTO,
   YunxiaoChangeRequestDTO,
@@ -40,6 +41,7 @@ interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined | null>
   body?: unknown
   timeoutMs?: number
+  rejectRedirects?: boolean
 }
 
 interface RawResponse<T> {
@@ -85,6 +87,7 @@ async function yunxiaoRequest<T>(
   try {
     response = await fetch(url.toString(), {
       method: options.method || 'GET',
+      redirect: options.rejectRedirects ? 'error' : 'follow',
       headers: {
         'Content-Type': 'application/json',
         'x-yunxiao-token': token.trim()
@@ -782,56 +785,190 @@ async function runWithConcurrency<T, R>(
   return results
 }
 
+type PipelineFilters = { pipelineName?: string; statusList?: string }
+type PipelineGroupInfo = Pick<YunxiaoPipelineDTO, 'groupId' | 'groupName'>
+
+// 只复用同一绑定的分组元数据，绝不缓存可见范围、流水线配置或运行记录。
+// 侧栏、表格和轮询会同时请求详情，合并这些查询，限制短期缓存大小。
+const pipelineGroupInfo = new Map<string, { until: number; value: Promise<PipelineGroupInfo> }>()
+
+async function fillPipelineGroups(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  items: YunxiaoPipelineDTO[]
+) {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const scope = createHash('sha256').update(JSON.stringify([apiBaseUrl, orgId, token])).digest('hex')
+  await runWithConcurrency(items, 5, async (item) => {
+    if (item.groupId !== null) return
+    const key = scope + ':' + item.id
+    let entry = pipelineGroupInfo.get(key)
+    if (!entry || entry.until <= Date.now()) {
+      if (pipelineGroupInfo.size >= 2000) {
+        const oldest = pipelineGroupInfo.keys().next().value
+        if (oldest) pipelineGroupInfo.delete(oldest)
+      }
+      const value = fetchYunxiaoPipeline(apiBaseUrl, token, prefix, item.id, 3000)
+        .then(detail => ({
+          groupId: detail.groupId === null ? 0 : asNumber(detail.groupId),
+          groupName: asString(detail.groupName)
+        }))
+      entry = { until: Date.now() + 60_000, value }
+      pipelineGroupInfo.set(key, entry)
+    }
+    try {
+      Object.assign(item, await entry.value)
+    } catch (err) {
+      if (pipelineGroupInfo.get(key) === entry) pipelineGroupInfo.delete(key)
+      // 无法读取详情时不猜测组别，更不能把它当成未分组。
+      if (!(err instanceof YunxiaoApiError)) throw err
+    }
+  })
+}
+
+async function readFlowPages(
+  apiBaseUrl: string,
+  token: string,
+  endpoint: string,
+  keys: string[],
+  filters: PipelineFilters = {},
+  singlePage?: { page: number; perPage: number },
+  options: Pick<RequestOptions, 'timeoutMs' | 'rejectRedirects'> = {}
+) {
+  const perPage = singlePage?.perPage ?? 30
+  const rows: Record<string, unknown>[] = []
+  let total = 0
+  for (let page = singlePage?.page ?? 1; ; page++) {
+    const { data, headers } = await yunxiaoRequest<unknown>(apiBaseUrl, token, endpoint, {
+      ...options,
+      query: { ...filters, page, perPage }
+    })
+    const batch = extractArray(data, keys)
+    rows.push(...batch)
+    total = extractTotal(data, headers, -1)
+    const pages = asNumber(headers.get('x-total-pages'))
+    if (singlePage || !batch.length || (pages !== null && page >= pages) ||
+        (total >= 0 && rows.length >= total) || headers.get('x-next-page') === '0' ||
+        (pages === null && total < 0 && batch.length < perPage)) break
+    if (page >= 100) throw new YunxiaoApiError(502, '云效分页数量超出限制，请缩小查询范围')
+  }
+  return { rows, total: total < 0 ? rows.length : total }
+}
+
+async function readVisiblePipelines(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  filters: PipelineFilters,
+  singlePage?: { page: number; perPage: number }
+) {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const { rows, total } = await readFlowPages(apiBaseUrl, token, prefix + '/pipelines',
+    ['pipelines', 'result', 'items', 'data'], filters, singlePage)
+  const seen = new Set<string>()
+  const items: YunxiaoPipelineDTO[] = []
+  for (const p of rows) {
+    const id = asString(p.id) || asString(p.pipelineId)
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    items.push({
+      id,
+      name: asString(p.name) || asString(p.pipelineName) || `流水线 #${id}`,
+      creatorAccountId: asString(p.creatorAccountId) || asString(p.createAccountId),
+      createTime: asNumber(p.createTime) ?? asNumber(p.gmtCreate),
+      groupId: asNumber(p.groupId),
+      groupName: asString(p.groupName),
+      webUrl: `https://flow.aliyun.com/pipelines/${encodeURIComponent(id)}/current`,
+      latestRun: null
+    })
+  }
+  await fillPipelineGroups(apiBaseUrl, token, orgId, items)
+  return { items, total }
+}
+
+// 仅使用本组可见的流水线名称生成辅助标签，分组依据始终是云效 groupId。
+function pipelineGroupLabel(id: number, items: YunxiaoPipelineDTO[]) {
+  const words = items.map(p => p.name.toLowerCase().split(/[-_./\s]+/).filter(Boolean))
+  const common = words[0].filter(word =>
+    !/^(frontend|backend|prod|pre|test|dev|staging)$/.test(word) &&
+    words.every(parts => parts.includes(word))
+  )
+  return `${common.join('-') || '分组'} #${id}`
+}
+
+export async function readYunxiaoGroupDirectory(apiBaseUrl: string, token: string, orgId: string) {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const { rows } = await readFlowPages(
+    apiBaseUrl, token, prefix + '/pipelineGroups',
+    ['pipelineGroups', 'groups', 'result', 'items', 'data'],
+    {}, undefined, { timeoutMs: 3500, rejectRedirects: true }
+  )
+  const directory = new Map<number, { name: string | null; createTime: number | null }>()
+  for (const row of rows) {
+    const id = asNumber(row.id) ?? asNumber(row.groupId)
+    if (id === null || id <= 0) continue
+    directory.set(id, {
+      name: asString(row.name) || asString(row.groupName),
+      createTime: asNumber(row.createTime) ?? asNumber(row.gmtCreate)
+    })
+  }
+  return directory
+}
+
 export async function listYunxiaoPipelineGroups(
   apiBaseUrl: string,
   token: string,
-  orgId: string
+  orgId: string,
+  lookupNames?: (ids: number[]) => Promise<ReadonlyMap<number, string>>
 ): Promise<{ items: YunxiaoPipelineGroupDTO[]; total: number }> {
-  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
-  const items: YunxiaoPipelineGroupDTO[] = []
-  const seen = new Set<number>()
-  let total = 0
-  const perPage = 30
-
-  for (let page = 1; page <= 10; page++) {
-    const { data, headers } = await yunxiaoRequest<unknown>(
-      apiBaseUrl,
-      token,
-      `${prefix}/pipelineGroups`,
-      { query: { page, perPage } }
-    )
-    const rows = extractArray(data, ['pipelineGroups', 'groups', 'result', 'items', 'data'])
-    if (page === 1) {
-      total = extractTotal(data, headers, rows.length)
+  // 分组接口只补充名称，既不决定可见性，也不要求拥有组级权限。
+  const [visible, directory] = await Promise.all([
+    readVisiblePipelines(apiBaseUrl, token, orgId, {}),
+    readYunxiaoGroupDirectory(apiBaseUrl, token, orgId).catch(err => {
+      if (!(err instanceof YunxiaoApiError)) throw err
+      return null
+    })
+  ])
+  const groups = new Map<number, YunxiaoPipelineDTO[]>()
+  for (const p of visible.items) {
+    if (p.groupId === null || p.groupId <= 0) continue
+    const members = groups.get(p.groupId) ?? []
+    members.push(p)
+    groups.set(p.groupId, members)
+  }
+  const items = Array.from(groups, ([id, members]) => {
+    const row = directory?.get(id)
+    const name = row?.name || members.find(p => p.groupName)?.groupName
+    return {
+      id,
+      name: name || pipelineGroupLabel(id, members),
+      derived: !name,
+      pipelineCount: members.length,
+      createTime: row?.createTime ?? null
     }
-    for (const row of rows) {
-      const id = asNumber(row.id) ?? asNumber(row.groupId)
-      if (id === null || seen.has(id)) continue
-      seen.add(id)
-      items.push({
-        id,
-        name: asString(row.name) || asString(row.groupName) || `分组 #${id}`,
-        createTime: asNumber(row.createTime) ?? asNumber(row.gmtCreate)
-      })
-    }
-    const totalPages = asNumber(headers.get('x-total-pages'))
-    const nextPage = asNumber(headers.get('x-next-page'))
-    if (rows.length < perPage || (totalPages !== null && page >= totalPages) || nextPage === 0) {
-      break
+  })
+  // 只替换当前账号已有的临时标签，补充目录不能新增分组或改变可见数量。
+  const missing = items.filter(group => group.derived)
+  if (lookupNames && missing.length) {
+    const names = await lookupNames(missing.map(group => group.id))
+    for (const group of missing) {
+      const name = names.get(group.id)?.trim()
+      if (name) {
+        group.name = name
+        group.derived = false
+      }
     }
   }
-
-  return { items, total: Math.max(total, items.length) }
+  return { items, total: items.length }
 }
 
 export async function listYunxiaoPipelines(
   apiBaseUrl: string,
   token: string,
   orgId: string,
-  params: {
+  params: PipelineFilters & {
     groupId?: number | null
-    pipelineName?: string
-    statusList?: string
     page?: number
     perPage?: number
     includeLatestRun?: boolean
@@ -839,51 +976,15 @@ export async function listYunxiaoPipelines(
 ): Promise<{ items: YunxiaoPipelineDTO[]; total: number; page: number; perPage: number }> {
   const page = params.page ?? 1
   const perPage = params.perPage ?? 20
-  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
-
-  const filterByGroup = params.groupId !== undefined && params.groupId !== null
-  const endpoint = filterByGroup ? `${prefix}/pipelineGroups/pipelines` : `${prefix}/pipelines`
-
-  const { data, headers } = await yunxiaoRequest<unknown>(apiBaseUrl, token, endpoint, {
-    query: {
-      groupId: filterByGroup ? params.groupId! : undefined,
-      pipelineName: params.pipelineName,
-      statusList: params.statusList,
-      page,
-      perPage
-    }
-  })
-
-  const rows = extractArray(data, ['pipelines', 'result', 'items', 'data'])
-  const baseItems: YunxiaoPipelineDTO[] = rows.map((p) => {
-    const id = asString(p.id) || asString(p.pipelineId) || ''
-    const name = asString(p.name) || asString(p.pipelineName) || `流水线 #${id}`
-    const parsedGroupId = asNumber(p.groupId) ?? (filterByGroup ? params.groupId! : null)
-    return {
-      id,
-      name,
-      creatorAccountId: asString(p.creatorAccountId),
-      createTime: asNumber(p.createTime) ?? asNumber(p.gmtCreate),
-      groupId: parsedGroupId,
-      groupName: asString(p.groupName),
-      webUrl: `https://flow.aliyun.com/pipelines/${encodeURIComponent(id)}/current`,
-      latestRun: null
-    }
-  })
-
-  await runWithConcurrency(baseItems, 5, async (pipeline) => {
-    // 云效全量列表不返回分组 ID，详情接口才有该字段。
-    if (pipeline.groupId === null && pipeline.id) {
-      try {
-        const detail = await fetchYunxiaoPipeline(apiBaseUrl, token, prefix, pipeline.id, 3000)
-        pipeline.groupId = asNumber(detail.groupId)
-        pipeline.groupName ??= asString(detail.groupName)
-      } catch (err) {
-        if (!(err instanceof YunxiaoApiError)) throw err
-      }
-    }
-
-    if (params.includeLatestRun !== false) {
+  const byGroup = params.groupId != null
+  // 个人授权不代表具有分组授权。先按个人权限和搜索条件取全，再按组过滤并分页。
+  const visible = await readVisiblePipelines(apiBaseUrl, token, orgId,
+    { pipelineName: params.pipelineName, statusList: params.statusList },
+    byGroup ? undefined : { page, perPage })
+  const matches = byGroup ? visible.items.filter(p => p.groupId === params.groupId) : visible.items
+  const items = byGroup ? matches.slice((page - 1) * perPage, page * perPage) : matches
+  if (params.includeLatestRun !== false) {
+    await runWithConcurrency(items, 5, async (pipeline) => {
       try {
         const runRes = await listYunxiaoPipelineRuns(apiBaseUrl, token, orgId, pipeline.id, {
           page: 1,
@@ -893,15 +994,9 @@ export async function listYunxiaoPipelines(
       } catch {
         pipeline.latestRun = null
       }
-    }
-  })
-
-  return {
-    items: baseItems,
-    total: extractTotal(data, headers, baseItems.length),
-    page,
-    perPage
+    })
   }
+  return { items, total: byGroup ? matches.length : visible.total, page, perPage }
 }
 
 async function fetchYunxiaoPipeline(
