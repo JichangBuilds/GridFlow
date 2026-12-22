@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getPermissionLabel, type PermissionCode } from '@proj-manager/shared'
+import { getPermissionLabel, PERFORMANCE_ACCESS_PERMISSIONS, type PermissionCode } from '@proj-manager/shared'
 import { useAuthStore } from '@/stores/auth'
 import { abortRouteRequests } from '@/api/client'
 
@@ -10,6 +10,7 @@ declare module 'vue-router' {
     public?: boolean
     title?: string
     permission?: PermissionCode
+    anyPermission?: readonly PermissionCode[]
   }
 }
 
@@ -29,6 +30,7 @@ const routeLoaders = {
   'sprint-manage': () => import('@/views/SprintManageView.vue'),
   requirements: () => import('@/views/RequirementsView.vue'),
   analytics: () => import('@/views/AnalyticsView.vue'),
+  performance: () => import('@/views/PerformanceView.vue'),
   'system-projects': () => import('@/views/system/ProjectsManageView.vue'),
   'system-users': () => import('@/views/system/UsersManageView.vue'),
   'system-roles': () => import('@/views/system/RolesManageView.vue'),
@@ -233,6 +235,12 @@ const router = createRouter({
           meta: { title: '迭代统计', permission: 'project:analytics:view' }
         },
         {
+          path: 'performance',
+          name: 'performance',
+          component: routeLoaders.performance,
+          meta: { title: '绩效考核', anyPermission: PERFORMANCE_ACCESS_PERMISSIONS }
+        },
+        {
           path: 'settings',
           name: 'settings',
           redirect: (to) => {
@@ -354,8 +362,12 @@ router.beforeEach(async (to, from) => {
       }
     }
 
-    if (to.meta.permission && !auth.can(to.meta.permission)) {
-      const targetName = String(to.meta.title || getPermissionLabel(to.meta.permission))
+    const deniedSingle = Boolean(to.meta.permission && !auth.can(to.meta.permission))
+    const deniedAny = Boolean(to.meta.anyPermission && !auth.canAny(to.meta.anyPermission))
+    if (deniedSingle || deniedAny) {
+      const targetName = String(
+        to.meta.title || (to.meta.permission ? getPermissionLabel(to.meta.permission) : '目标页面')
+      )
       ElMessage.warning(`当前账号无权访问「${targetName}」`)
       const fallback = auth.getLandingPath()
       if (fallback !== to.path) {

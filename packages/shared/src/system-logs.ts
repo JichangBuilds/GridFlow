@@ -28,6 +28,7 @@ export const OPERATION_LOG_MODULES = [
   '需求',
   '迭代',
   '项目',
+  '绩效考核',
   'Excel',
   '资源台账',
   '帮助中心',

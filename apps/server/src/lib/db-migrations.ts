@@ -2212,5 +2212,383 @@ WHERE w.due_date IS NULL
   AND w.sprint_id IS NOT NULL
   AND w.status IN ('COMPLETED', 'PENDING_RELEASE', 'RELEASED')`
     ]
+  },
+  {
+    id: '20261222_024_team_performance_review',
+    description: '新增研发团队月度绩效考核表（考核周期、关联迭代快照、成员定级汇总、任务细项打分凭据）',
+    tables: [
+      {
+        name: 'performance_cycles',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`performance_cycles\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`month\` VARCHAR(7) NOT NULL,
+  \`title\` VARCHAR(100) NOT NULL,
+  \`status\` ENUM('DRAFT', 'FINALIZED') NOT NULL DEFAULT 'DRAFT',
+  \`score_max\` INTEGER NOT NULL DEFAULT 10,
+  \`allow_self_view\` BOOLEAN NOT NULL DEFAULT true,
+  \`remark\` TEXT NULL,
+  \`created_by_id\` INTEGER NULL,
+  \`finalized_by_id\` INTEGER NULL,
+  \`finalized_at\` DATETIME(3) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  UNIQUE INDEX \`performance_cycles_month_key\`(\`month\`),
+  INDEX \`performance_cycles_status_idx\`(\`status\`),
+  INDEX \`performance_cycles_created_by_id_idx\`(\`created_by_id\`),
+  INDEX \`performance_cycles_finalized_by_id_idx\`(\`finalized_by_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'month', definitionSql: "VARCHAR(7) NOT NULL DEFAULT ''" },
+          { name: 'title', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'status', definitionSql: "ENUM('DRAFT', 'FINALIZED') NOT NULL DEFAULT 'DRAFT'" },
+          { name: 'score_max', definitionSql: 'INTEGER NOT NULL DEFAULT 10' },
+          { name: 'allow_self_view', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'finalized_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'finalized_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'performance_cycle_sprints',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`performance_cycle_sprints\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`cycle_id\` INTEGER NOT NULL,
+  \`sprint_id\` INTEGER NULL,
+  \`sprint_name_snapshot\` VARCHAR(100) NOT NULL,
+  \`start_date_snapshot\` DATE NOT NULL,
+  \`end_date_snapshot\` DATE NOT NULL,
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`performance_cycle_sprints_cycle_id_sprint_id_key\`(\`cycle_id\`, \`sprint_id\`),
+  INDEX \`performance_cycle_sprints_cycle_id_sort_order_idx\`(\`cycle_id\`, \`sort_order\`),
+  INDEX \`performance_cycle_sprints_sprint_id_idx\`(\`sprint_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'cycle_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'sprint_id', definitionSql: 'INTEGER NULL' },
+          { name: 'sprint_name_snapshot', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'start_date_snapshot', definitionSql: "DATE NOT NULL DEFAULT '2026-01-01'" },
+          { name: 'end_date_snapshot', definitionSql: "DATE NOT NULL DEFAULT '2026-01-01'" },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'performance_member_reviews',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`performance_member_reviews\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`cycle_id\` INTEGER NOT NULL,
+  \`user_id\` INTEGER NOT NULL,
+  \`user_real_name_snapshot\` VARCHAR(64) NOT NULL,
+  \`task_count\` INTEGER NOT NULL DEFAULT 0,
+  \`excluded_task_count\` INTEGER NOT NULL DEFAULT 0,
+  \`scored_task_count\` INTEGER NOT NULL DEFAULT 0,
+  \`done_task_count\` INTEGER NOT NULL DEFAULT 0,
+  \`on_time_task_count\` INTEGER NOT NULL DEFAULT 0,
+  \`carried_out_count\` INTEGER NOT NULL DEFAULT 0,
+  \`total_score\` DECIMAL(8, 2) NOT NULL DEFAULT 0.00,
+  \`avg_score\` DECIMAL(6, 2) NULL,
+  \`rank_no\` INTEGER NULL,
+  \`is_highest\` BOOLEAN NOT NULL DEFAULT false,
+  \`is_lowest\` BOOLEAN NOT NULL DEFAULT false,
+  \`suggested_grade\` ENUM('A', 'B', 'C') NOT NULL DEFAULT 'B',
+  \`final_grade\` ENUM('A', 'B', 'C') NULL,
+  \`behavior_comment\` TEXT NULL,
+  \`graded_by_id\` INTEGER NULL,
+  \`graded_at\` DATETIME(3) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  UNIQUE INDEX \`performance_member_reviews_cycle_id_user_id_key\`(\`cycle_id\`, \`user_id\`),
+  INDEX \`performance_member_reviews_cycle_id_avg_score_idx\`(\`cycle_id\`, \`avg_score\`),
+  INDEX \`performance_member_reviews_user_id_idx\`(\`user_id\`),
+  INDEX \`performance_member_reviews_graded_by_id_idx\`(\`graded_by_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'cycle_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'user_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'user_real_name_snapshot', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'task_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'excluded_task_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'scored_task_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'done_task_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'on_time_task_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'carried_out_count', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'total_score', definitionSql: 'DECIMAL(8, 2) NOT NULL DEFAULT 0.00' },
+          { name: 'avg_score', definitionSql: 'DECIMAL(6, 2) NULL' },
+          { name: 'rank_no', definitionSql: 'INTEGER NULL' },
+          { name: 'is_highest', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'is_lowest', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'suggested_grade', definitionSql: "ENUM('A', 'B', 'C') NOT NULL DEFAULT 'B'" },
+          { name: 'final_grade', definitionSql: "ENUM('A', 'B', 'C') NULL" },
+          { name: 'behavior_comment', definitionSql: 'TEXT NULL' },
+          { name: 'graded_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'graded_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'performance_task_scores',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`performance_task_scores\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`cycle_id\` INTEGER NOT NULL,
+  \`member_review_id\` INTEGER NOT NULL,
+  \`user_id\` INTEGER NOT NULL,
+  \`work_item_id\` INTEGER NULL,
+  \`work_item_code\` VARCHAR(64) NOT NULL,
+  \`project_name\` VARCHAR(100) NOT NULL,
+  \`project_color\` VARCHAR(20) NOT NULL DEFAULT '#2563eb',
+  \`module_name\` VARCHAR(100) NOT NULL DEFAULT '',
+  \`work_item_type\` ENUM('REQ', 'BUG', 'RESEARCH', 'OTHER') NOT NULL DEFAULT 'REQ',
+  \`priority\` ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1',
+  \`description\` TEXT NOT NULL,
+  \`sprint_id\` INTEGER NULL,
+  \`sprint_name\` VARCHAR(100) NOT NULL DEFAULT '',
+  \`status_snapshot\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'NOT_STARTED',
+  \`due_date_snapshot\` DATE NULL,
+  \`completed_at_snapshot\` DATETIME(3) NULL,
+  \`carry_over_count_snapshot\` INTEGER NOT NULL DEFAULT 0,
+  \`is_carried_out_of_cycle\` BOOLEAN NOT NULL DEFAULT false,
+  \`score\` DECIMAL(5, 2) NULL,
+  \`weight\` DECIMAL(4, 2) NOT NULL DEFAULT 1.00,
+  \`comment\` TEXT NULL,
+  \`is_excluded\` BOOLEAN NOT NULL DEFAULT false,
+  \`exclude_reason\` VARCHAR(255) NULL,
+  \`scored_by_id\` INTEGER NULL,
+  \`scored_at\` DATETIME(3) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL,
+
+  UNIQUE INDEX \`performance_task_scores_cycle_id_work_item_id_key\`(\`cycle_id\`, \`work_item_id\`),
+  INDEX \`performance_task_scores_member_review_id_idx\`(\`member_review_id\`),
+  INDEX \`performance_task_scores_cycle_id_user_id_idx\`(\`cycle_id\`, \`user_id\`),
+  INDEX \`performance_task_scores_work_item_id_idx\`(\`work_item_id\`),
+  INDEX \`performance_task_scores_scored_by_id_idx\`(\`scored_by_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'cycle_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'member_review_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'user_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'work_item_id', definitionSql: 'INTEGER NULL' },
+          { name: 'work_item_code', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'project_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'project_color', definitionSql: "VARCHAR(20) NOT NULL DEFAULT '#2563eb'" },
+          { name: 'module_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'work_item_type', definitionSql: "ENUM('REQ', 'BUG', 'RESEARCH', 'OTHER') NOT NULL DEFAULT 'REQ'" },
+          { name: 'priority', definitionSql: "ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1'" },
+          { name: 'description', definitionSql: 'TEXT NOT NULL' },
+          { name: 'sprint_id', definitionSql: 'INTEGER NULL' },
+          { name: 'sprint_name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          {
+            name: 'status_snapshot',
+            definitionSql:
+              "ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'NOT_STARTED'"
+          },
+          { name: 'due_date_snapshot', definitionSql: 'DATE NULL' },
+          { name: 'completed_at_snapshot', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'carry_over_count_snapshot', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'is_carried_out_of_cycle', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'score', definitionSql: 'DECIMAL(5, 2) NULL' },
+          { name: 'weight', definitionSql: 'DECIMAL(4, 2) NOT NULL DEFAULT 1.00' },
+          { name: 'comment', definitionSql: 'TEXT NULL' },
+          { name: 'is_excluded', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'exclude_reason', definitionSql: 'VARCHAR(255) NULL' },
+          { name: 'scored_by_id', definitionSql: 'INTEGER NULL' },
+          { name: 'scored_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'performance_cycles',
+        referencedTable: 'users',
+        constraintName: 'performance_cycles_created_by_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_cycles` ADD CONSTRAINT `performance_cycles_created_by_id_fkey` FOREIGN KEY (`created_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_cycles',
+        referencedTable: 'users',
+        constraintName: 'performance_cycles_finalized_by_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_cycles` ADD CONSTRAINT `performance_cycles_finalized_by_id_fkey` FOREIGN KEY (`finalized_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_cycle_sprints',
+        referencedTable: 'performance_cycles',
+        constraintName: 'performance_cycle_sprints_cycle_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_cycle_sprints` ADD CONSTRAINT `performance_cycle_sprints_cycle_id_fkey` FOREIGN KEY (`cycle_id`) REFERENCES `performance_cycles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_cycle_sprints',
+        referencedTable: 'sprints',
+        constraintName: 'performance_cycle_sprints_sprint_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_cycle_sprints` ADD CONSTRAINT `performance_cycle_sprints_sprint_id_fkey` FOREIGN KEY (`sprint_id`) REFERENCES `sprints`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_member_reviews',
+        referencedTable: 'performance_cycles',
+        constraintName: 'performance_member_reviews_cycle_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_member_reviews` ADD CONSTRAINT `performance_member_reviews_cycle_id_fkey` FOREIGN KEY (`cycle_id`) REFERENCES `performance_cycles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_member_reviews',
+        referencedTable: 'users',
+        constraintName: 'performance_member_reviews_user_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_member_reviews` ADD CONSTRAINT `performance_member_reviews_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_member_reviews',
+        referencedTable: 'users',
+        constraintName: 'performance_member_reviews_graded_by_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_member_reviews` ADD CONSTRAINT `performance_member_reviews_graded_by_id_fkey` FOREIGN KEY (`graded_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_task_scores',
+        referencedTable: 'performance_cycles',
+        constraintName: 'performance_task_scores_cycle_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_task_scores` ADD CONSTRAINT `performance_task_scores_cycle_id_fkey` FOREIGN KEY (`cycle_id`) REFERENCES `performance_cycles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_task_scores',
+        referencedTable: 'performance_member_reviews',
+        constraintName: 'performance_task_scores_member_review_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_task_scores` ADD CONSTRAINT `performance_task_scores_member_review_id_fkey` FOREIGN KEY (`member_review_id`) REFERENCES `performance_member_reviews`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_task_scores',
+        referencedTable: 'users',
+        constraintName: 'performance_task_scores_user_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_task_scores` ADD CONSTRAINT `performance_task_scores_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_task_scores',
+        referencedTable: 'work_items',
+        constraintName: 'performance_task_scores_work_item_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_task_scores` ADD CONSTRAINT `performance_task_scores_work_item_id_fkey` FOREIGN KEY (`work_item_id`) REFERENCES `work_items`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'performance_task_scores',
+        referencedTable: 'users',
+        constraintName: 'performance_task_scores_scored_by_id_fkey',
+        addSql:
+          'ALTER TABLE `performance_task_scores` ADD CONSTRAINT `performance_task_scores_scored_by_id_fkey` FOREIGN KEY (`scored_by_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      }
+    ]
+  },
+  {
+    id: '20261222_025_performance_self_review',
+    description: '绩效考核新增员工自评与管理复评双评字段（默认 40% 自评 + 60% 管理加权）',
+    columns: [
+      {
+        table: 'performance_cycles',
+        column: 'self_review_enabled',
+        definitionSql: 'BOOLEAN NOT NULL DEFAULT true'
+      },
+      {
+        table: 'performance_cycles',
+        column: 'self_review_deadline',
+        definitionSql: 'DATE NULL'
+      },
+      {
+        table: 'performance_cycles',
+        column: 'self_weight',
+        definitionSql: 'DECIMAL(4, 2) NOT NULL DEFAULT 0.40'
+      },
+      {
+        table: 'performance_member_reviews',
+        column: 'self_review_status',
+        definitionSql: "ENUM('PENDING', 'SUBMITTED', 'SKIPPED') NOT NULL DEFAULT 'PENDING'"
+      },
+      {
+        table: 'performance_member_reviews',
+        column: 'self_scored_task_count',
+        definitionSql: 'INTEGER NOT NULL DEFAULT 0'
+      },
+      {
+        table: 'performance_member_reviews',
+        column: 'self_avg_score',
+        definitionSql: 'DECIMAL(6, 2) NULL'
+      },
+      {
+        table: 'performance_member_reviews',
+        column: 'self_submitted_at',
+        definitionSql: 'DATETIME(3) NULL'
+      },
+      {
+        table: 'performance_member_reviews',
+        column: 'self_summary',
+        definitionSql: 'TEXT NULL'
+      },
+      {
+        table: 'performance_member_reviews',
+        column: 'manager_scored_task_count',
+        definitionSql: 'INTEGER NOT NULL DEFAULT 0'
+      },
+      {
+        table: 'performance_member_reviews',
+        column: 'manager_avg_score',
+        definitionSql: 'DECIMAL(6, 2) NULL'
+      },
+      {
+        table: 'performance_task_scores',
+        column: 'self_score',
+        definitionSql: 'DECIMAL(5, 2) NULL'
+      },
+      {
+        table: 'performance_task_scores',
+        column: 'self_comment',
+        definitionSql: 'TEXT NULL'
+      },
+      {
+        table: 'performance_task_scores',
+        column: 'self_scored_at',
+        definitionSql: 'DATETIME(3) NULL'
+      },
+      {
+        table: 'performance_task_scores',
+        column: 'manager_score',
+        definitionSql: 'DECIMAL(5, 2) NULL'
+      }
+    ],
+    postMigrateSql: [
+      `UPDATE performance_task_scores SET manager_score = score WHERE manager_score IS NULL AND score IS NOT NULL`,
+      `UPDATE performance_member_reviews SET manager_scored_task_count = scored_task_count, manager_avg_score = avg_score WHERE manager_scored_task_count = 0 AND scored_task_count > 0`,
+      `UPDATE performance_cycles SET self_review_enabled = false WHERE status = 'FINALIZED' AND id NOT IN (SELECT DISTINCT cycle_id FROM performance_task_scores WHERE self_score IS NOT NULL)`,
+      `UPDATE performance_member_reviews mr JOIN performance_cycles c ON c.id = mr.cycle_id SET mr.self_review_status = 'SKIPPED' WHERE c.self_review_enabled = false AND mr.self_review_status = 'PENDING'`
+    ]
   }
 ]

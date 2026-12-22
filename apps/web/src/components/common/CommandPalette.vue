@@ -29,12 +29,14 @@ import {
   Share,
   Tickets,
   TopRight,
+  Trophy,
   User
 } from '@element-plus/icons-vue'
 import {
   formatRichTextSummary,
   getSprintStatusMeta,
   getStatusMeta,
+  PERFORMANCE_ACCESS_PERMISSIONS,
   WORK_ITEM_READ_PERMISSIONS,
   type PermissionCode,
   type WorkItemDTO
@@ -77,6 +79,7 @@ interface CommandEntry {
   icon?: Component
   keywords: string
   permission?: PermissionCode
+  anyPermission?: readonly PermissionCode[]
   action: () => void | Promise<void>
 }
 
@@ -89,6 +92,7 @@ const navEntries = computed<CommandEntry[]>(() => {
     { id: 'nav-sprint-manage', group: '页面导航', label: '迭代管理', sub: '项目管理 · 全部双周迭代台账', icon: Operation, keywords: 'sprint manage 迭代管理 归档', permission: 'project:sprint_manage:view', action: () => void router.push('/sprint-manage') },
     { id: 'nav-requirements', group: '页面导航', label: '需求列表', sub: '项目管理 · 全量历史需求总台账', icon: List, keywords: 'requirements 需求 台账 历史', permission: 'project:requirements:view', action: () => void router.push('/requirements') },
     { id: 'nav-analytics', group: '页面导航', label: '迭代统计', sub: '项目管理 · 完成率与成员负载图表', icon: DataAnalysis, keywords: 'analytics 统计 图表 负载 趋势', permission: 'project:analytics:view', action: () => void router.push('/analytics') },
+    { id: 'nav-performance', group: '页面导航', label: '绩效考核', sub: '项目管理 · 月度双周迭代汇总与 10 分制任务打分定级', icon: Trophy, keywords: 'performance score grade 绩效 考核 打分 评分 均分 等级 月度', anyPermission: PERFORMANCE_ACCESS_PERMISSIONS, action: () => void router.push('/performance') },
     { id: 'nav-code-repos', group: '页面导航', label: '代码管理', sub: '研发交付 · 云效 Codeup 仓库 / 分支 / MR', icon: FolderOpened, keywords: 'code repos git codeup 代码 仓库 分支 mr', permission: 'devops:repo:view', action: () => void router.push('/code-repos') },
     { id: 'nav-deployments', group: '页面导航', label: '服务部署', sub: '研发交付 · 云效 Flow 流水线与日志', icon: Promotion, keywords: 'deployments flow pipeline 部署 发版 流水线 日志', permission: 'devops:deploy:view', action: () => void router.push('/deployments') },
     { id: 'nav-release-app-updates', group: '页面导航', label: '应用热更新', sub: '版本发布 · APP WGT 热更新 / 整包 / 应用市场 / 灰度与回滚', icon: Iphone, keywords: 'release app ota wgt apk ipa store 版本 发布 热更新 灰度 回滚', permission: 'release:app:view', action: () => void router.push('/release/app-updates') },
@@ -229,7 +233,11 @@ const navEntries = computed<CommandEntry[]>(() => {
     }
   ]
 
-  return allNavs.filter((item) => !item.permission || auth.can(item.permission))
+  return allNavs.filter(
+    (item) =>
+      (!item.permission || auth.can(item.permission)) &&
+      (!item.anyPermission || auth.canAny(item.anyPermission))
+  )
 })
 
 const sprintEntries = computed<CommandEntry[]>(() => {

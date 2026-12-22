@@ -37,10 +37,15 @@ import {
   Tickets,
   Tools,
   TopRight,
+  Trophy,
   UploadFilled,
   User
 } from '@element-plus/icons-vue'
-import { ASSET_READ_PERMISSIONS, type PermissionCode } from '@proj-manager/shared'
+import {
+  ASSET_READ_PERMISSIONS,
+  PERFORMANCE_ACCESS_PERMISSIONS,
+  type PermissionCode
+} from '@proj-manager/shared'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useAssetsStore } from '@/stores/assets'
@@ -55,6 +60,7 @@ interface NavChild {
   label: string
   icon: Component
   permission?: PermissionCode
+  anyPermission?: readonly PermissionCode[]
   external?: boolean
 }
 
@@ -128,7 +134,8 @@ const navGroups = computed<NavGroup[]>(() => {
         { name: 'backlog', path: '/backlog', label: '产品待办', icon: Collection, permission: 'project:backlog:view' },
         { name: 'sprint-manage', path: '/sprint-manage', label: '迭代管理', icon: Operation, permission: 'project:sprint_manage:view' },
         { name: 'requirements', path: '/requirements', label: '需求列表', icon: List, permission: 'project:requirements:view' },
-        { name: 'analytics', path: '/analytics', label: '迭代统计', icon: DataAnalysis, permission: 'project:analytics:view' }
+        { name: 'analytics', path: '/analytics', label: '迭代统计', icon: DataAnalysis, permission: 'project:analytics:view' },
+        { name: 'performance', path: '/performance', label: '绩效考核', icon: Trophy, anyPermission: PERFORMANCE_ACCESS_PERMISSIONS }
       ]
     },
     {
@@ -205,7 +212,11 @@ const navGroups = computed<NavGroup[]>(() => {
   return allGroups
     .map((g) => ({
       ...g,
-      children: g.children.filter((item) => !item.permission || auth.can(item.permission))
+      children: g.children.filter(
+        (item) =>
+          (!item.permission || auth.can(item.permission)) &&
+          (!item.anyPermission || auth.canAny(item.anyPermission))
+      )
     }))
     .filter((g) => g.children.length > 0)
 })

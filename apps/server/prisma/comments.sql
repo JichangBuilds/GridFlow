@@ -670,3 +670,107 @@ ALTER TABLE `app_release_packages`
   MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '更新时间',
   COMMENT = '应用版本发布-热更新与整包版本台账表（支持 WGT/APK/IPA/HAP/STORE、灰度放量与回滚）';
+
+-- ----------------------------------------------------------------------------
+-- 研发绩效考核
+-- ----------------------------------------------------------------------------
+
+-- 表：performance_cycles（研发绩效考核-月度考核周期主表（按月汇总对应双周迭代，采用10分制与A/B/C定级））
+ALTER TABLE `performance_cycles`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `month` VARCHAR(7) NOT NULL COMMENT '考核月份（YYYY-MM 格式，全库唯一）',
+  MODIFY COLUMN `title` VARCHAR(100) NOT NULL COMMENT '考核周期名称（如 2026年11月研发团队绩效考核）',
+  MODIFY COLUMN `status` ENUM('DRAFT', 'FINALIZED') NOT NULL DEFAULT 'DRAFT' COMMENT '周期状态（DRAFT=打分中, FINALIZED=已定稿归档）',
+  MODIFY COLUMN `score_max` INTEGER NOT NULL DEFAULT 10 COMMENT '单项满分分制（默认 10 分制）',
+  MODIFY COLUMN `allow_self_view` BOOLEAN NOT NULL DEFAULT true COMMENT '定稿归档后是否允许普通研发成员查看本人绩效凭据（1=允许, 0=仅管理层可见）',
+  MODIFY COLUMN `remark` TEXT NULL COMMENT '月度考核总评或修订备注',
+  MODIFY COLUMN `created_by_id` INTEGER NULL COMMENT '创建人用户ID（users.id）',
+  MODIFY COLUMN `finalized_by_id` INTEGER NULL COMMENT '定稿归档人用户ID（users.id）',
+  MODIFY COLUMN `finalized_at` DATETIME(3) NULL COMMENT '定稿归档时间',
+  MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL COMMENT '更新时间',
+  MODIFY COLUMN `self_review_enabled` BOOLEAN NOT NULL DEFAULT true COMMENT '是否开启员工自评环节（1=开启双评加权, 0=仅管理评分）',
+  MODIFY COLUMN `self_review_deadline` DATE NULL COMMENT '员工自评建议截止日期（可选）',
+  MODIFY COLUMN `self_weight` DECIMAL(4, 2) NOT NULL DEFAULT 0.40 COMMENT '员工自评得分权重（默认 0.40，即 40% 自评 + 60% 管理复评）',
+  COMMENT = '研发绩效考核-月度考核周期主表（按月汇总对应双周迭代，采用10分制与A/B/C定级）';
+
+-- 表：performance_cycle_sprints（研发绩效考核-月度考核周期关联双周迭代快照表）
+ALTER TABLE `performance_cycle_sprints`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `cycle_id` INTEGER NOT NULL COMMENT '所属考核周期ID（performance_cycles.id）',
+  MODIFY COLUMN `sprint_id` INTEGER NULL COMMENT '关联双周迭代ID（sprints.id，源迭代删除后置空并保留快照）',
+  MODIFY COLUMN `sprint_name_snapshot` VARCHAR(100) NOT NULL COMMENT '迭代名称快照',
+  MODIFY COLUMN `start_date_snapshot` DATE NOT NULL COMMENT '迭代开始日期快照',
+  MODIFY COLUMN `end_date_snapshot` DATE NOT NULL COMMENT '迭代结束日期快照',
+  MODIFY COLUMN `sort_order` INTEGER NOT NULL DEFAULT 0 COMMENT '展示排序权重（越小越靠前）',
+  MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '关联创建时间',
+  COMMENT = '研发绩效考核-月度考核周期关联双周迭代快照表';
+
+-- 表：performance_member_reviews（研发绩效考核-团队成员月度汇总得分与A/B/C定级结果表）
+ALTER TABLE `performance_member_reviews`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `cycle_id` INTEGER NOT NULL COMMENT '所属考核周期ID（performance_cycles.id）',
+  MODIFY COLUMN `user_id` INTEGER NOT NULL COMMENT '被考核研发成员用户ID（users.id）',
+  MODIFY COLUMN `user_real_name_snapshot` VARCHAR(64) NOT NULL COMMENT '成员姓名快照',
+  MODIFY COLUMN `task_count` INTEGER NOT NULL DEFAULT 0 COMMENT '纳入计分的考核任务总数（平均分分母）',
+  MODIFY COLUMN `excluded_task_count` INTEGER NOT NULL DEFAULT 0 COMMENT '标记排除不计入考核的任务数',
+  MODIFY COLUMN `scored_task_count` INTEGER NOT NULL DEFAULT 0 COMMENT '已完成最终计分的有效任务数',
+  MODIFY COLUMN `done_task_count` INTEGER NOT NULL DEFAULT 0 COMMENT '周期内已完成或已上线任务数',
+  MODIFY COLUMN `on_time_task_count` INTEGER NOT NULL DEFAULT 0 COMMENT '周期内按期完成任务数',
+  MODIFY COLUMN `carried_out_count` INTEGER NOT NULL DEFAULT 0 COMMENT '周期内未完成且跨月结转出的任务数',
+  MODIFY COLUMN `total_score` DECIMAL(8, 2) NOT NULL DEFAULT 0.00 COMMENT '有效任务细项得分总和（平均分分子）',
+  MODIFY COLUMN `avg_score` DECIMAL(6, 2) NULL COMMENT '月度平均分（总分 / 计分任务总数，保留2位小数，满分10分）',
+  MODIFY COLUMN `rank_no` INTEGER NULL COMMENT '团队均分排名（支持并列，无计分任务时为空）',
+  MODIFY COLUMN `is_highest` BOOLEAN NOT NULL DEFAULT false COMMENT '是否为本周期最高分（含并列最高，具备评A资格）',
+  MODIFY COLUMN `is_lowest` BOOLEAN NOT NULL DEFAULT false COMMENT '是否为本周期最低分（含并列最低，触发C档约束）',
+  MODIFY COLUMN `suggested_grade` ENUM('A', 'B', 'C') NOT NULL DEFAULT 'B' COMMENT '系统按排名规则建议等级（A/B/C）',
+  MODIFY COLUMN `final_grade` ENUM('A', 'B', 'C') NULL COMMENT '管理员终评绩效等级（A=优秀, B=良好, C=待改进）',
+  MODIFY COLUMN `behavior_comment` TEXT NULL COMMENT '平时表现评语与定级说明（评A/并列裁决依据）',
+  MODIFY COLUMN `graded_by_id` INTEGER NULL COMMENT '定级人用户ID（users.id）',
+  MODIFY COLUMN `graded_at` DATETIME(3) NULL COMMENT '定级操作时间',
+  MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL COMMENT '更新时间',
+  MODIFY COLUMN `self_review_status` ENUM('PENDING', 'SUBMITTED', 'SKIPPED') NOT NULL DEFAULT 'PENDING' COMMENT '员工自评状态（PENDING=待自评, SUBMITTED=已提交自评, SKIPPED=管理跳过自评）',
+  MODIFY COLUMN `self_scored_task_count` INTEGER NOT NULL DEFAULT 0 COMMENT '员工已填写自评分的有效任务数',
+  MODIFY COLUMN `self_avg_score` DECIMAL(6, 2) NULL COMMENT '员工自评平均分（满分10分）',
+  MODIFY COLUMN `self_submitted_at` DATETIME(3) NULL COMMENT '员工提交自评时间',
+  MODIFY COLUMN `self_summary` TEXT NULL COMMENT '员工月度工作自评总结（可选）',
+  MODIFY COLUMN `manager_scored_task_count` INTEGER NOT NULL DEFAULT 0 COMMENT '管理员已填写复评分的有效任务数',
+  MODIFY COLUMN `manager_avg_score` DECIMAL(6, 2) NULL COMMENT '管理员复评平均分（满分10分）',
+  COMMENT = '研发绩效考核-团队成员月度汇总得分与A/B/C定级结果表';
+
+-- 表：performance_task_scores（研发绩效考核-成员任务细项10分制打分与交付快照凭据表）
+ALTER TABLE `performance_task_scores`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `cycle_id` INTEGER NOT NULL COMMENT '所属考核周期ID（performance_cycles.id）',
+  MODIFY COLUMN `member_review_id` INTEGER NOT NULL COMMENT '所属成员月度考核记录ID（performance_member_reviews.id）',
+  MODIFY COLUMN `user_id` INTEGER NOT NULL COMMENT '任务负责人用户ID（users.id）',
+  MODIFY COLUMN `work_item_id` INTEGER NULL COMMENT '源研发工作项ID（work_items.id，源需求删除后置空保留凭据）',
+  MODIFY COLUMN `work_item_code` VARCHAR(64) NOT NULL COMMENT '工作项编号快照（如 REQ-20261101-000001）',
+  MODIFY COLUMN `project_name` VARCHAR(100) NOT NULL COMMENT '所属项目名称快照',
+  MODIFY COLUMN `project_color` VARCHAR(20) NOT NULL DEFAULT '#2563eb' COMMENT '所属项目标识色快照',
+  MODIFY COLUMN `module_name` VARCHAR(100) NOT NULL DEFAULT '' COMMENT '功能模块名称快照',
+  MODIFY COLUMN `work_item_type` ENUM('REQ', 'BUG', 'RESEARCH', 'OTHER') NOT NULL DEFAULT 'REQ' COMMENT '工作项类型快照（REQ=需求, BUG=缺陷, RESEARCH=调研, OTHER=其他）',
+  MODIFY COLUMN `priority` ENUM('P0', 'P1', 'P2') NOT NULL DEFAULT 'P1' COMMENT '优先级快照（P0/P1/P2）',
+  MODIFY COLUMN `description` TEXT NOT NULL COMMENT '需求详细描述快照',
+  MODIFY COLUMN `sprint_id` INTEGER NULL COMMENT '所属迭代ID快照',
+  MODIFY COLUMN `sprint_name` VARCHAR(100) NOT NULL DEFAULT '' COMMENT '所属迭代名称快照',
+  MODIFY COLUMN `status_snapshot` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'COMPLETED', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'NOT_STARTED' COMMENT '任务状态快照（跨月结转项记录结转时状态）',
+  MODIFY COLUMN `due_date_snapshot` DATE NULL COMMENT '计划截止日期快照',
+  MODIFY COLUMN `completed_at_snapshot` DATETIME(3) NULL COMMENT '实际完成时间快照',
+  MODIFY COLUMN `carry_over_count_snapshot` INTEGER NOT NULL DEFAULT 0 COMMENT '历史结转次数快照',
+  MODIFY COLUMN `is_carried_out_of_cycle` BOOLEAN NOT NULL DEFAULT false COMMENT '是否为本周期未完成并跨月结转至后续迭代的任务（1=是, 0=否）',
+  MODIFY COLUMN `score` DECIMAL(5, 2) NULL COMMENT '单项最终得分（开启自评时按 40%自评+60%管理加权计算，否则等于管理分）',
+  MODIFY COLUMN `weight` DECIMAL(4, 2) NOT NULL DEFAULT 1.00 COMMENT '任务权重系数（默认 1.00 等权，预留扩展）',
+  MODIFY COLUMN `comment` TEXT NULL COMMENT '单项任务打分评语与扣分/加分依据',
+  MODIFY COLUMN `is_excluded` BOOLEAN NOT NULL DEFAULT false COMMENT '是否排除不计入月度平均分（1=排除, 0=计入）',
+  MODIFY COLUMN `exclude_reason` VARCHAR(255) NULL COMMENT '排除考核原因说明',
+  MODIFY COLUMN `scored_by_id` INTEGER NULL COMMENT '打分人用户ID（users.id）',
+  MODIFY COLUMN `scored_at` DATETIME(3) NULL COMMENT '打分时间',
+  MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL COMMENT '更新时间',
+  MODIFY COLUMN `self_score` DECIMAL(5, 2) NULL COMMENT '员工自评分（0.00-10.00，10分制）',
+  MODIFY COLUMN `self_comment` TEXT NULL COMMENT '员工自评说明与完成情况自述',
+  MODIFY COLUMN `self_scored_at` DATETIME(3) NULL COMMENT '员工填写自评时间',
+  MODIFY COLUMN `manager_score` DECIMAL(5, 2) NULL COMMENT '管理员复评分（0.00-10.00，10分制）',
+  COMMENT = '研发绩效考核-成员任务细项10分制打分与交付快照凭据表';

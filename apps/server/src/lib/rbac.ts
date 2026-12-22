@@ -13,6 +13,7 @@ const RBAC_PRESETS_SEEDED_KEY = 'rbac.presets_seeded'
 const RBAC_FEEDBACK_GRANULARITY_V1_KEY = 'rbac.migration.feedback_granularity_v1'
 const RBAC_HELP_CENTER_V1_KEY = 'rbac.migration.help_center_v1'
 const RBAC_APP_RELEASE_V1_KEY = 'rbac.migration.app_release_v1'
+const RBAC_PERFORMANCE_V1_KEY = 'rbac.migration.performance_v1'
 const CACHE_TTL_MS = 30_000
 
 export interface ResolvedUserAuth {
@@ -277,6 +278,40 @@ export async function ensureRbacInitialized(): Promise<void> {
       where: { key: RBAC_APP_RELEASE_V1_KEY },
       update: { value: '1' },
       create: { key: RBAC_APP_RELEASE_V1_KEY, value: '1' }
+    })
+  }
+
+  // 一次性幂等升级：为存量研发/PM/运维角色补齐「查看个人绩效」默认权限（仅查看本人，不可见他人）
+  const performanceMigrated = await prisma.systemSetting.findUnique({
+    where: { key: RBAC_PERFORMANCE_V1_KEY }
+  })
+  if (!performanceMigrated) {
+    const rolesWithPerms = await prisma.role.findMany({
+      where: { isSuperAdmin: false, code: { in: ['MEMBER', 'PM', 'OPS'] } },
+      select: {
+        id: true,
+        code: true,
+        permissions: { select: { permissionCode: true } }
+      }
+    })
+    const additions: Array<{ roleId: number; permissionCode: PermissionCode }> = []
+    for (const r of rolesWithPerms) {
+      const owned = new Set(r.permissions.map((p) => p.permissionCode))
+      if (!owned.has('performance:view_self')) {
+        additions.push({ roleId: r.id, permissionCode: 'performance:view_self' })
+      }
+    }
+    if (additions.length > 0) {
+      await prisma.rolePermission.createMany({
+        data: additions,
+        skipDuplicates: true
+      })
+      console.log(`[RBAC] 绩效考核权限迁移完成，为存量预置角色补齐 ${additions.length} 条个人查看权限`)
+    }
+    await prisma.systemSetting.upsert({
+      where: { key: RBAC_PERFORMANCE_V1_KEY },
+      update: { value: '1' },
+      create: { key: RBAC_PERFORMANCE_V1_KEY, value: '1' }
     })
   }
 

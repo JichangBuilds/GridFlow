@@ -80,6 +80,12 @@ model User {
   createdAppReleaseApps AppReleaseApplication[] @relation("AppReleaseAppCreator")
   createdAppReleasePackages   AppReleasePackage[] @relation("AppReleasePackageCreator")
   publishedAppReleasePackages AppReleasePackage[] @relation("AppReleasePackagePublisher")
+  createdPerformanceCycles    PerformanceCycle[]        @relation("PerformanceCycleCreator")
+  finalizedPerformanceCycles  PerformanceCycle[]        @relation("PerformanceCycleFinalizer")
+  performanceMemberReviews    PerformanceMemberReview[] @relation("PerformanceMemberUser")
+  gradedPerformanceReviews    PerformanceMemberReview[] @relation("PerformanceMemberGrader")
+  performanceTaskScores       PerformanceTaskScore[]    @relation("PerformanceTaskUser")
+  scoredPerformanceTasks      PerformanceTaskScore[]    @relation("PerformanceTaskScorer")
 
   @@map("users")
 }
@@ -236,9 +242,10 @@ model Sprint {
   createdAt DateTime     @default(now()) @map("created_at")
   updatedAt DateTime     @updatedAt @map("updated_at")
 
-  workItems       WorkItem[]
-  carriedOutItems SprintCarryOverRecord[] @relation("CarryFromSprint")
-  carriedInItems  SprintCarryOverRecord[] @relation("CarryToSprint")
+  workItems              WorkItem[]
+  carriedOutItems        SprintCarryOverRecord[]  @relation("CarryFromSprint")
+  carriedInItems         SprintCarryOverRecord[]  @relation("CarryToSprint")
+  performanceCycleLinks  PerformanceCycleSprint[]
 
   @@map("sprints")
 }
@@ -270,8 +277,9 @@ model WorkItem {
   sprint           Sprint?                 @relation(fields: [sprintId], references: [id], onDelete: SetNull)
   createdBy        User?                   @relation("WorkItemCreator", fields: [createdById], references: [id], onDelete: SetNull)
   logs             WorkItemLog[]
-  carryOverRecords SprintCarryOverRecord[]
-  feedbackLinks    FeedbackWorkItemLink[]
+  carryOverRecords      SprintCarryOverRecord[]
+  feedbackLinks         FeedbackWorkItemLink[]
+  performanceTaskScores PerformanceTaskScore[]
 
   @@index([projectId])
   @@index([sprintId])
@@ -1079,4 +1087,164 @@ model AppReleasePackage {
   @@index([appId, status, platform, channel])
   @@index([appId, versionCode])
   @@map("app_release_packages")
+}
+
+// ============================================================
+// 研发团队月度绩效考核（双周迭代汇总 + 10 分制细项打分）
+// ============================================================
+
+enum PerformanceCycleStatus {
+  DRAFT
+  FINALIZED
+}
+
+enum PerformanceGrade {
+  A
+  B
+  C
+}
+
+enum PerformanceSelfReviewStatus {
+  PENDING
+  SUBMITTED
+  SKIPPED
+}
+
+model PerformanceCycle {
+  id                 Int                    @id @default(autoincrement())
+  month              String                 @unique @db.VarChar(7)
+  title              String                 @db.VarChar(100)
+  status             PerformanceCycleStatus @default(DRAFT)
+  scoreMax           Int                    @default(10) @map("score_max")
+  selfReviewEnabled  Boolean                @default(true) @map("self_review_enabled")
+  selfReviewDeadline DateTime?              @map("self_review_deadline") @db.Date
+  selfWeight         Decimal                @default(0.4) @map("self_weight") @db.Decimal(4, 2)
+  allowSelfView      Boolean                @default(true) @map("allow_self_view")
+  remark        String?                @db.Text
+  createdById   Int?                   @map("created_by_id")
+  finalizedById Int?                   @map("finalized_by_id")
+  finalizedAt   DateTime?              @map("finalized_at")
+  createdAt     DateTime               @default(now()) @map("created_at")
+  updatedAt     DateTime               @updatedAt @map("updated_at")
+
+  createdBy     User?                     @relation("PerformanceCycleCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  finalizedBy   User?                     @relation("PerformanceCycleFinalizer", fields: [finalizedById], references: [id], onDelete: SetNull)
+  sprints       PerformanceCycleSprint[]
+  memberReviews PerformanceMemberReview[]
+  taskScores    PerformanceTaskScore[]
+
+  @@index([status])
+  @@index([createdById])
+  @@index([finalizedById])
+  @@map("performance_cycles")
+}
+
+model PerformanceCycleSprint {
+  id                 Int      @id @default(autoincrement())
+  cycleId            Int      @map("cycle_id")
+  sprintId           Int?     @map("sprint_id")
+  sprintNameSnapshot String   @map("sprint_name_snapshot") @db.VarChar(100)
+  startDateSnapshot  DateTime @map("start_date_snapshot") @db.Date
+  endDateSnapshot    DateTime @map("end_date_snapshot") @db.Date
+  sortOrder          Int      @default(0) @map("sort_order")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  cycle  PerformanceCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  sprint Sprint?          @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+
+  @@unique([cycleId, sprintId])
+  @@index([cycleId, sortOrder])
+  @@index([sprintId])
+  @@map("performance_cycle_sprints")
+}
+
+model PerformanceMemberReview {
+  id                   Int               @id @default(autoincrement())
+  cycleId              Int               @map("cycle_id")
+  userId               Int               @map("user_id")
+  userRealNameSnapshot String            @map("user_real_name_snapshot") @db.VarChar(64)
+  taskCount              Int                         @default(0) @map("task_count")
+  excludedTaskCount      Int                         @default(0) @map("excluded_task_count")
+  scoredTaskCount        Int                         @default(0) @map("scored_task_count")
+  selfReviewStatus       PerformanceSelfReviewStatus @default(PENDING) @map("self_review_status")
+  selfScoredTaskCount    Int                         @default(0) @map("self_scored_task_count")
+  selfAvgScore           Decimal?                    @map("self_avg_score") @db.Decimal(6, 2)
+  selfSubmittedAt        DateTime?                   @map("self_submitted_at")
+  selfSummary            String?                     @map("self_summary") @db.Text
+  managerScoredTaskCount Int                         @default(0) @map("manager_scored_task_count")
+  managerAvgScore        Decimal?                    @map("manager_avg_score") @db.Decimal(6, 2)
+  doneTaskCount          Int                         @default(0) @map("done_task_count")
+  onTimeTaskCount      Int               @default(0) @map("on_time_task_count")
+  carriedOutCount      Int               @default(0) @map("carried_out_count")
+  totalScore           Decimal           @default(0) @map("total_score") @db.Decimal(8, 2)
+  avgScore             Decimal?          @map("avg_score") @db.Decimal(6, 2)
+  rankNo               Int?              @map("rank_no")
+  isHighest            Boolean           @default(false) @map("is_highest")
+  isLowest             Boolean           @default(false) @map("is_lowest")
+  suggestedGrade       PerformanceGrade  @default(B) @map("suggested_grade")
+  finalGrade           PerformanceGrade? @map("final_grade")
+  behaviorComment      String?           @map("behavior_comment") @db.Text
+  gradedById           Int?              @map("graded_by_id")
+  gradedAt             DateTime?         @map("graded_at")
+  createdAt            DateTime          @default(now()) @map("created_at")
+  updatedAt            DateTime          @updatedAt @map("updated_at")
+
+  cycle      PerformanceCycle       @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  user       User                   @relation("PerformanceMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  gradedBy   User?                  @relation("PerformanceMemberGrader", fields: [gradedById], references: [id], onDelete: SetNull)
+  taskScores PerformanceTaskScore[]
+
+  @@unique([cycleId, userId])
+  @@index([cycleId, avgScore])
+  @@index([userId])
+  @@index([gradedById])
+  @@map("performance_member_reviews")
+}
+
+model PerformanceTaskScore {
+  id                     Int              @id @default(autoincrement())
+  cycleId                Int              @map("cycle_id")
+  memberReviewId         Int              @map("member_review_id")
+  userId                 Int              @map("user_id")
+  workItemId             Int?             @map("work_item_id")
+  workItemCode           String           @map("work_item_code") @db.VarChar(64)
+  projectName            String           @map("project_name") @db.VarChar(100)
+  projectColor           String           @default("#2563eb") @map("project_color") @db.VarChar(20)
+  moduleName             String           @default("") @map("module_name") @db.VarChar(100)
+  workItemType           WorkItemType     @default(REQ) @map("work_item_type")
+  priority               WorkItemPriority @default(P1)
+  description            String           @db.Text
+  sprintId               Int?             @map("sprint_id")
+  sprintName             String           @default("") @map("sprint_name") @db.VarChar(100)
+  statusSnapshot         WorkItemStatus   @default(NOT_STARTED) @map("status_snapshot")
+  dueDateSnapshot        DateTime?        @map("due_date_snapshot") @db.Date
+  completedAtSnapshot    DateTime?        @map("completed_at_snapshot")
+  carryOverCountSnapshot Int              @default(0) @map("carry_over_count_snapshot")
+  isCarriedOutOfCycle    Boolean          @default(false) @map("is_carried_out_of_cycle")
+  selfScore              Decimal?         @map("self_score") @db.Decimal(5, 2)
+  selfComment            String?          @map("self_comment") @db.Text
+  selfScoredAt           DateTime?        @map("self_scored_at")
+  managerScore           Decimal?         @map("manager_score") @db.Decimal(5, 2)
+  score                  Decimal?         @db.Decimal(5, 2)
+  weight                 Decimal          @default(1) @db.Decimal(4, 2)
+  comment                String?          @db.Text
+  isExcluded             Boolean          @default(false) @map("is_excluded")
+  excludeReason          String?          @map("exclude_reason") @db.VarChar(255)
+  scoredById             Int?             @map("scored_by_id")
+  scoredAt               DateTime?        @map("scored_at")
+  createdAt              DateTime         @default(now()) @map("created_at")
+  updatedAt              DateTime         @updatedAt @map("updated_at")
+
+  cycle        PerformanceCycle        @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  memberReview PerformanceMemberReview @relation(fields: [memberReviewId], references: [id], onDelete: Cascade)
+  user         User                    @relation("PerformanceTaskUser", fields: [userId], references: [id], onDelete: Cascade)
+  workItem     WorkItem?               @relation(fields: [workItemId], references: [id], onDelete: SetNull)
+  scoredBy     User?                   @relation("PerformanceTaskScorer", fields: [scoredById], references: [id], onDelete: SetNull)
+
+  @@unique([cycleId, workItemId])
+  @@index([memberReviewId])
+  @@index([cycleId, userId])
+  @@index([workItemId])
+  @@index([scoredById])
+  @@map("performance_task_scores")
 }

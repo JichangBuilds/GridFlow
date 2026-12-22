@@ -13,11 +13,16 @@ export const ALL_PERMISSION_CODES = [
   'project:requirements:view',
   'project:sprint_manage:view',
   'project:analytics:view',
+  'performance:view_self',
   'work_item:write',
   'work_item:manage_all',
   'work_item:import',
   'work_item:export',
   'sprint:manage',
+  'performance:view_self',
+  'performance:view_all',
+  'performance:manage',
+  'performance:export',
 
   // 2. 客户反馈
   'feedback:view',
@@ -211,6 +216,42 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             description: '导出迭代排期 Excel 与日报/周报摘要',
             kind: 'action',
             risk: 'normal'
+          }
+        ]
+      },
+      {
+        key: 'project-performance',
+        label: '月度绩效考核',
+        items: [
+          {
+            code: 'performance:view_self',
+            label: '查看个人绩效',
+            description: '访问「绩效考核」页，仅查看本人已定稿开放的月度平均分、等级与逐项任务打分凭据（不可见他人数据）',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'performance:view_all',
+            label: '查看全员绩效',
+            description: '查看研发团队全部成员的月度绩效榜单、逐项打分明细与历史趋势',
+            kind: 'sensitive',
+            risk: 'high'
+          },
+          {
+            code: 'performance:manage',
+            label: '绩效考核管理与打分',
+            description: '新建月度考核周期、绑定双周迭代、对全员任务细项进行 10 分制打分、定级（A/B/C）、定稿归档与解封',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['performance:view_all']
+          },
+          {
+            code: 'performance:export',
+            label: '导出全员绩效凭据',
+            description: '导出全员月度绩效汇总 Excel 及逐项打分明细',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['performance:view_all']
           }
         ]
       }
@@ -827,6 +868,7 @@ export const MEMBER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'project:requirements:view',
   'project:sprint_manage:view',
   'project:analytics:view',
+  'performance:view_self',
   'work_item:write',
   'work_item:export',
   'feedback:view',
@@ -859,6 +901,7 @@ export const PM_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'project:requirements:view',
   'project:sprint_manage:view',
   'project:analytics:view',
+  'performance:view_self',
   'work_item:write',
   'work_item:manage_all',
   'work_item:import',
@@ -899,6 +942,7 @@ export const OPS_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'project:sprints:view',
   'project:requirements:view',
   'project:analytics:view',
+  'performance:view_self',
   'feedback:view',
   'feedback:submit',
   'devops:repo:view',
@@ -1056,6 +1100,7 @@ export const WORK_ITEM_READ_PERMISSIONS: readonly PermissionCode[] = [
   'project:requirements:view',
   'project:sprint_manage:view',
   'project:analytics:view',
+  'performance:view_self',
   'feedback:view',
   'feedback:review',
   'feedback:convert'
@@ -1084,6 +1129,12 @@ export const ASSET_READ_PERMISSIONS: readonly PermissionCode[] = [
   'asset:miniprogram:view',
   'asset:domain:view',
   'asset:cloud_account:view'
+]
+
+export const PERFORMANCE_ACCESS_PERMISSIONS: readonly PermissionCode[] = [
+  'performance:view_self',
+  'performance:view_all',
+  'performance:manage'
 ]
 
 // ============================================================

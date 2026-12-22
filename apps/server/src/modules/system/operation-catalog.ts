@@ -54,7 +54,7 @@ const CATALOG: Record<string, OperationMeta> = {
   'POST /api/storage/upload-image': { module: '需求', action: '上传图片' },
   'POST /api/storage/upload-file': { module: '需求', action: '上传附件' },
 
-  // 迭代 / 项目
+  // 迭代 / 项目 / 绩效考核
   'POST /api/sprints': { module: '迭代', action: '新增迭代' },
   'PATCH /api/sprints/:id': { module: '迭代', action: '修改迭代' },
   'DELETE /api/sprints/:id': { module: '迭代', action: '删除迭代' },
@@ -62,6 +62,23 @@ const CATALOG: Record<string, OperationMeta> = {
   'POST /api/projects': { module: '项目', action: '新增项目' },
   'PATCH /api/projects/:id': { module: '项目', action: '修改项目' },
   'DELETE /api/projects/:id': { module: '项目', action: '删除项目' },
+  'POST /api/performance/cycles': { module: '绩效考核', action: '新建月度绩效考核' },
+  'PATCH /api/performance/cycles/:id': { module: '绩效考核', action: '修改月度绩效考核配置' },
+  'DELETE /api/performance/cycles/:id': { module: '绩效考核', action: '删除绩效考核草稿' },
+  'POST /api/performance/cycles/:id/sync': { module: '绩效考核', action: '同步双周迭代考核任务' },
+  'PATCH /api/performance/task-scores/:id': { module: '绩效考核', action: '维护任务细项打分' },
+  'POST /api/performance/cycles/:id/task-scores/batch-update': { module: '绩效考核', action: '批量修改任务细项分数/评语' },
+  'POST /api/performance/cycles/:id/task-scores/batch-adopt-self': { module: '绩效考核', action: '批量采纳员工自评分' },
+  'POST /api/performance/cycles/:id/fill-reference': { module: '绩效考核', action: '一键填入参考基准分' },
+  'PATCH /api/performance/member-reviews/:id': { module: '绩效考核', action: '更新成员绩效定级与评语' },
+  'POST /api/performance/member-reviews/:id/self-review-action': { module: '绩效考核', action: '调整成员自评状态（退回/跳过/恢复）' },
+  'PATCH /api/performance/my/task-scores/:id': { module: '绩效考核', action: '研发填写任务细项自评' },
+  'POST /api/performance/my/cycles/:id/task-scores/batch-update': { module: '绩效考核', action: '研发批量填写任务自评' },
+  'PATCH /api/performance/my/cycles/:id/summary': { module: '绩效考核', action: '研发保存月度自评总结' },
+  'POST /api/performance/my/cycles/:id/submit': { module: '绩效考核', action: '研发提交月度绩效自评' },
+  'POST /api/performance/cycles/:id/finalize': { module: '绩效考核', action: '定稿归档月度绩效考核' },
+  'POST /api/performance/cycles/:id/reopen': { module: '绩效考核', action: '解封重评月度绩效考核' },
+  'GET /api/performance/cycles/:id/export': { module: '绩效考核', action: '导出月度绩效汇总表' },
 
   // Excel
   'POST /api/excel/import/preview': { module: 'Excel', action: '预览导入排期表' },
