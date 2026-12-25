@@ -384,10 +384,7 @@ async function handleTestCredentialSync() {
       credentialAuthCode: inputAuthCode || undefined
     })
     credentialTestResult.value = res
-    if (!productForm.tenantName.trim() && res.tenantName) {
-      productForm.tenantName = res.tenantName
-    }
-    ElMessage.success(`拉取成功（${res.latencyMs}ms）：${res.tenantName || '默认租户'} / ${res.username}`)
+    ElMessage.success(`拉取成功（${res.latencyMs}ms）：账号 ${res.username}`)
   } finally {
     testingCredential.value = false
   }
@@ -1032,7 +1029,7 @@ const qrPreviewOpen = computed({
                 <tr>
                   <th style="width: 24%">产品线 / 定位</th>
                   <th style="width: 21%">PC 演示入口</th>
-                  <th style="width: 15%">演示租户与凭据</th>
+                  <th style="width: 15%">演示凭据</th>
                   <th style="width: 15%">微信小程序</th>
                   <th style="width: 11%">环境探活</th>
                   <th style="width: 6%">状态</th>
@@ -1110,18 +1107,18 @@ const qrPreviewOpen = computed({
                     </div>
                   </td>
 
-                  <!-- 演示租户与凭据 -->
+                  <!-- 演示凭据 -->
                   <td class="pm-grid-cell">
                     <div class="cell-stack">
-                      <div class="cell-row">
-                        <span class="text-xs font-medium text-slate-800 truncate">
-                          {{ row.tenantName || '未填租户' }}
+                      <div v-if="row.tenantName || (row.credentialMode !== 'REMOTE_API' && row.demoUsername)" class="cell-row">
+                        <span v-if="row.tenantName" class="text-xs font-medium text-slate-800 truncate">
+                          {{ row.tenantName }}
                         </span>
                         <span
                           v-if="row.credentialMode !== 'REMOTE_API' && row.demoUsername"
                           class="font-mono-code text-[11px] text-slate-500"
                         >
-                          · {{ row.demoUsername }}
+                          {{ row.tenantName ? `· ${row.demoUsername}` : row.demoUsername }}
                         </span>
                       </div>
                       <template v-if="row.credentialMode === 'REMOTE_API'">
@@ -1605,8 +1602,8 @@ const qrPreviewOpen = computed({
               </div>
 
               <div class="grid grid-cols-3 gap-3 items-end">
-                <el-form-item label="默认展示租户（未解锁时兜底）" class="mb-0">
-                  <el-input v-model="productForm.tenantName" placeholder="如：示例演示租户" />
+                <el-form-item label="演示租户（选填，留空不展示）" class="mb-0">
+                  <el-input v-model="productForm.tenantName" placeholder="留空则公开门户隐藏租户行" />
                 </el-form-item>
                 <el-form-item class="col-span-2 mb-0">
                   <template #label>
@@ -1673,7 +1670,6 @@ const qrPreviewOpen = computed({
                   </span>
                 </div>
                 <div class="remote-test-grid">
-                  <span>租户：<strong>{{ credentialTestResult.tenantName || '—' }}</strong></span>
                   <span>账号：<strong class="font-mono-code">{{ credentialTestResult.username }}</strong></span>
                   <span>密码：<strong class="font-mono-code">{{ credentialTestResult.passwordMasked }}</strong></span>
                   <span>下次重置：<strong class="font-mono-code">{{ credentialTestResult.nextResetTime || '—' }}</strong></span>
@@ -1683,8 +1679,8 @@ const qrPreviewOpen = computed({
           </template>
 
           <div v-else class="grid grid-cols-3 gap-3">
-            <el-form-item label="默认演示租户" class="mb-0">
-              <el-input v-model="productForm.tenantName" placeholder="如：示例演示租户" />
+            <el-form-item label="演示租户（选填，留空不展示）" class="mb-0">
+              <el-input v-model="productForm.tenantName" placeholder="留空则公开门户隐藏租户行" />
             </el-form-item>
             <el-form-item label="默认演示账号" class="mb-0">
               <el-input v-model="productForm.demoUsername" placeholder="如：demo_user / admin" />

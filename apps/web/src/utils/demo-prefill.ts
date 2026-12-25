@@ -3,7 +3,6 @@ export const DEMO_PREFILL_HASH_PREFIX = '#demo-prefill='
 const SKIP_PREFILL_PATH_SEGMENTS = ['/device-monitor-screen', '/big-screen']
 
 export interface DemoPrefillCredentials {
-  tenantName?: string
   username?: string
   password?: string
 }
@@ -16,13 +15,12 @@ function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-/** 将租户名、账号、密码和时间戳以 UTF-8 安全的方式编码为 Base64URL（仅放 URL Hash，不发往服务端） */
+/** 将账号、密码和时间戳以 UTF-8 安全的方式编码为 Base64URL（仅放 URL Hash，不发往服务端，不携带租户） */
 export function encodeDemoPrefillPayload(
   creds: DemoPrefillCredentials,
   nowMs = Date.now()
 ): string {
   const payload = {
-    t: (creds.tenantName || '').trim(),
     u: (creds.username || '').trim(),
     p: creds.password || '',
     ts: nowMs
@@ -93,10 +91,7 @@ export function buildDemoPrefillUrl(
     return targetUrl
   }
 
-  const encoded = encodeDemoPrefillPayload(
-    { tenantName: creds.tenantName, username, password },
-    nowMs
-  )
+  const encoded = encodeDemoPrefillPayload({ username, password }, nowMs)
   parsed.hash = `demo-prefill=${encoded}`
   return parsed.toString()
 }

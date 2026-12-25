@@ -2933,5 +2933,12 @@ CREATE TABLE IF NOT EXISTS \`asset_database_snippets\` (
       }
     ]
   },
-  databaseSecurityMigration
+  databaseSecurityMigration,
+  {
+    id: '20261225_031_demo_portal_clear_default_tenant',
+    description: '默认核心演示产品线已支持按配置留空隐藏租户展示，清空历史默认示例租户名',
+    postMigrateSql: [
+      `UPDATE \`demo_portal_products\` SET \`tenant_name\` = '' WHERE \`code\` = 'core-app' AND \`tenant_name\` = '示例演示租户'`
+    ]
+  }
 ]

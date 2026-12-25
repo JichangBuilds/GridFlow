@@ -155,13 +155,12 @@
                 </a>
               </div>
 
-              <!-- Tenant row (always visible) -->
-              <div class="spec-row">
+              <!-- Tenant row (shown only when configured) -->
+              <div v-if="prod.tenantName" class="spec-row">
                 <span class="spec-key">租户</span>
-                <span class="spec-val">{{ prod.tenantName || '—' }}</span>
+                <span class="spec-val">{{ prod.tenantName }}</span>
                 <div class="spec-actions">
                   <button
-                    v-if="prod.tenantName"
                     type="button"
                     class="text-action"
                     @click="copyText(prod.tenantName, '已复制租户名')"
@@ -514,7 +513,6 @@ function handleOpenDemoLink(event: MouseEvent, prod: PublicDemoProductDTO, targe
   const prefillUrl = buildDemoPrefillUrl(
     targetUrl,
     {
-      tenantName: prod.tenantName,
       username: prod.demoUsername,
       password: prod.demoPassword
     },

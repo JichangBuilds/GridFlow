@@ -298,7 +298,7 @@ test('REMOTE_API 动态同步：未解锁不触发远端拉取，解锁后自动
       pcUrl: 'https://demo.example.com',
       pcEntryUrl: 'https://demo.example.com/index',
       subLinksJson: '[]',
-      tenantName: '默认租户',
+      tenantName: '',
       demoUsername: '',
       demoPasswordEnc: '',
       credentialMode: 'REMOTE_API',
@@ -366,7 +366,7 @@ test('REMOTE_API 动态同步：未解锁不触发远端拉取，解锁后自动
     assert.equal(lockedRes.json().products[0].credentialsConfigured, true)
     assert.equal(lockedRes.json().products[0].demoPassword, undefined)
 
-    // 2) 解锁后拉取 -> 调用远端 1 次并覆盖租户/账号/密码
+    // 2) 解锁后拉取 -> 调用远端 1 次获取最新账号/密码，不自动回填/暴露远端租户名
     const unlock = await app.inject({
       method: 'POST',
       url: '/api/public/demo/unlock',
@@ -382,7 +382,7 @@ test('REMOTE_API 动态同步：未解锁不触发远端拉取，解锁后自动
     })
     assert.equal(first.statusCode, 200)
     assert.equal(fetchCalls, 1)
-    assert.equal(first.json().products[0].tenantName, '示例演示租户')
+    assert.equal(first.json().products[0].tenantName, '')
     assert.equal(first.json().products[0].demoUsername, 'demo_user')
     assert.equal(first.json().products[0].demoPassword, 'CyclePass#1AbCd')
     assert.equal(first.json().products[0].nextResetTime, '2026-12-31 10:00:00')
@@ -426,10 +426,9 @@ test('REMOTE_API 动态同步：未解锁不触发远端拉取，解锁后自动
   }
 })
 
-test('演示门户前端链接预填：支持中文租户与特殊字符密码、同源子入口带参、异域与大屏跳过', () => {
+test('演示门户前端链接预填：仅携带账号密码与时间戳（不带租户）、同源子入口带参、异域与大屏跳过', () => {
   const now = 1766578000000
   const creds = {
-    tenantName: '示例演示租户',
     username: 'demo_user',
     password: 'Abc#2026!@$%中文Pass'
   }
@@ -446,10 +445,10 @@ test('演示门户前端链接预填：支持中文租户与特殊字符密码�
   )
   assert.ok(subUrl.startsWith('https://demo.example.com/ai/assistant#demo-prefill='))
 
-  // 解码核对 UTF-8 中文与特殊字符完整性
+  // 解码核对 UTF-8 特殊字符完整性，且不包含租户字段 t
   const encoded = new URL(mainUrl).hash.replace(/^#demo-prefill=/, '')
   const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))
-  assert.equal(decoded.t, '示例演示租户')
+  assert.equal('t' in decoded, false)
   assert.equal(decoded.u, 'demo_user')
   assert.equal(decoded.p, 'Abc#2026!@$%中文Pass')
   assert.equal(decoded.ts, now)
@@ -464,7 +463,7 @@ test('演示门户前端链接预填：支持中文租户与特殊字符密码�
 
   // 4) 缺少账号或密码时不改写链接
   assert.equal(
-    buildDemoPrefillUrl('https://demo.example.com/index', { tenantName: '演示', username: 'u', password: '' }, baseUrls, now),
+    buildDemoPrefillUrl('https://demo.example.com/index', { username: 'u', password: '' }, baseUrls, now),
     'https://demo.example.com/index'
   )
 })

@@ -301,7 +301,7 @@ export async function demoPortalRoutes(
           pcUrl: row.pcUrl,
           pcEntryUrl: row.pcEntryUrl,
           subLinks: parseSubLinks(row.subLinksJson),
-          tenantName: row.tenantName,
+          tenantName: row.tenantName.trim(),
           miniappName: row.miniappName,
           miniappDesc: row.miniappDesc,
           miniappQrUrl: row.miniappQrUrl,
@@ -344,7 +344,6 @@ export async function demoPortalRoutes(
           })
           return {
             ...base,
-            tenantName: resolved.credential.tenantName || base.tenantName,
             demoUsername: resolved.credential.username,
             demoPassword: resolved.credential.password,
             passwordVersion: resolved.credential.passwordVersion ?? undefined,

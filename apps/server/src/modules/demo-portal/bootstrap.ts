@@ -62,7 +62,7 @@ const DEFAULT_DEMO_PRODUCTS: DefaultProductSeed[] = [
       { label: '数据大屏', url: 'https://demo.example.com/dashboard' },
       { label: '文档中心', url: 'https://demo.example.com/docs' }
     ],
-    tenantName: '示例演示租户',
+    tenantName: '',
     miniappName: '配套移动端小程序',
     miniappDesc: '支持移动端扫码体验与现场作业协同',
     sortOrder: 10
