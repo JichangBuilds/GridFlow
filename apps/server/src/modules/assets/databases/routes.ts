@@ -13,6 +13,10 @@ import {
 import { prisma } from '../../../lib/prisma.js'
 import { decryptAssetSecret } from '../../../lib/crypto.js'
 import { clientIp } from '../../../lib/request-meta.js'
+import { databaseKey, databaseScope, lockDatabase, requireDatabaseAccess, updateAccess } from './access.js'
+import { changeSnippet, editableSnippet, findSnippets, sealSnippet, snippetDTO } from './snippets.js'
+import { draftTarget, validateBinding } from './connection-policy.js'
+import { limitSensitiveOperation, verifyDatabaseReveal } from './sensitive-access.js'
 import { recordAssetAudit } from '../formatters.js'
 import { fail } from '../schema.js'
 import {
@@ -53,19 +57,20 @@ import {
   deleteDatabaseRecord,
   queryLogDTO,
   recordQueryLog,
-  snippetDTO,
   syncDatabaseServiceBindings,
   testAndPersistDatabaseConnection,
   validateDatabaseReferences
 } from './service.js'
-import { DatabaseOpError, inspectSql, validateExplainSql, validateSqlForExecution } from './sql-guard.js'
+import { DatabaseOpError, validateExplainSql, validateSqlForExecution } from './sql-guard.js'
 
 const idParam = (params: unknown) => z.object({ id: z.coerce.number().int().positive() }).parse(params).id
 const idQuery = z.coerce.number().int().positive().optional()
 const keywordSchema = z.string().trim().max(191).optional()
 
 export function registerDatabaseRoutes(app: FastifyInstance) {
-  const perm = (code: PermissionCode) => ({ preHandler: [app.requirePermission(code)] })
+  const perm = (code: PermissionCode) => ({
+    preHandler: [app.requireAllPermissions(['asset:database:view', code])]
+  })
   const permAny = (codes: readonly PermissionCode[], hint?: string) => ({
     preHandler: [app.requireAnyPermission(codes, hint)]
   })
@@ -73,8 +78,8 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
     preHandler: [app.requireAllPermissions(codes)]
   })
 
-  // 1. 台账列表（也允许服务维护者查看下拉关联）
-  app.get('/databases', permAny(['asset:database:view', 'asset:service:manage'], '数据库'), async (req) => {
+  // 1. 关联选择器与台账使用相同的逐库授权
+  app.get('/databases', perm('asset:database:view'), async (req) => {
     const q = z
       .object({
         keyword: keywordSchema,
@@ -91,6 +96,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
     const rows = await prisma.assetDatabase.findMany({
       where: {
         ...where,
+        AND: databaseScope(req.user),
         lastCheckOk: health === 'ONLINE' ? true : health === 'FAILED' ? false : health === 'UNCHECKED' ? null : undefined
       },
       include: databaseInclude,
@@ -99,7 +105,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
 
     const canViewCloud = hasPermission(req.user, 'asset:cloud_account:view')
     const list = rows
-      .map((r) => databaseDTO(r, canViewCloud))
+      .map((r) => databaseDTO(r, canViewCloud, req.user))
       .filter((item) => {
         if (onlyOnlineSupported === 'true' && !item.onlineSupported) return false
         if (!k) return true
@@ -125,17 +131,18 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
   // 2. 单条详情
   app.get('/databases/:id', perm('asset:database:view'), async (req) => {
     const id = idParam(req.params)
-    const row = await prisma.assetDatabase.findUnique({ where: { id }, include: databaseInclude })
+    const row = await prisma.assetDatabase.findUnique({ where: databaseKey(id, req.user), include: databaseInclude })
     if (!row) fail(404, '数据库连接记录不存在')
     return {
-      database: databaseDTO(row, hasPermission(req.user, 'asset:cloud_account:view'))
+      database: databaseDTO(row, hasPermission(req.user, 'asset:cloud_account:view'), req.user)
     }
   })
 
   // 3. 新增数据库
   app.post('/databases', perm('asset:database:manage'), async (req) => {
     const p = databaseCreateSchema.parse(req.body)
-    const isReadOnly = p.isReadOnly ?? p.env === 'PROD'
+    validateBinding(null, p, p, req.user)
+    const isReadOnly = p.isReadOnly ?? true
     try {
       return await prisma.$transaction(async (tx) => {
         await validateDatabaseReferences(tx, p)
@@ -149,6 +156,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
             isReadOnly
           }
         })
+        await updateAccess(tx, row.id, req.user, p, 'create')
         if (p.serviceBindings && p.serviceBindings.length > 0) {
           await syncDatabaseServiceBindings(tx, row.id, p.serviceBindings)
         }
@@ -169,23 +177,29 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
     const p = databasePatchSchema.parse(req.body)
     try {
       return await prisma.$transaction(async (tx) => {
-        const old = await tx.assetDatabase.findUnique({ where: { id } })
-        if (!old) fail(404, '数据库连接记录不存在')
-
-        const nextMode = p.connectionMode ?? old.connectionMode
-        const nextSshServerId = p.sshServerId !== undefined ? p.sshServerId : old.sshServerId
-        const nextSshHost = p.sshHost !== undefined ? p.sshHost : old.sshHost
-        const nextSshAccount = p.sshAccount !== undefined ? p.sshAccount : old.sshAccount
-        if (nextMode === 'SSH_SERVER' && !nextSshServerId) {
-          fail(400, '选择「台账服务器 SSH 隧道」时必须指定跳板服务器')
+        const old = await lockDatabase(tx, id, req.user)
+        const next = { ...old, ...p }
+        const changed = validateBinding(old, next, p, req.user)
+        const rebind = changed || next.projectId !== old.projectId
+        if (!req.user.isSuperAdmin && (rebind || next.isReadOnly !== old.isReadOnly)) {
+          fail(403, '仅超级管理员可以更换连接目标、项目或只读策略')
         }
-        if (nextMode === 'SSH_CUSTOM' && (!nextSshHost || !nextSshAccount)) {
-          fail(400, '选择「自定义跳板机」时必须填写跳板机地址与账号')
-        }
-
         await validateDatabaseReferences(tx, p)
-        const data = databaseData(p)
-        const row = await tx.assetDatabase.update({ where: { id }, data })
+        const data = databaseData(next.connectionMode === 'SSH_CUSTOM' ? p : {
+          ...p, sshPassword: null, sshHost: null, sshAccount: null, sshPort: null
+        })
+        const row = await tx.assetDatabase.update({ where: { id }, data: {
+          ...data,
+          ...(next.connectionMode !== 'SSH_SERVER' ? { sshServerId: null } : {}),
+          ...(changed ? { lastCheckOk: null, lastCheckAt: null, lastCheckError: null, lastCheckVersion: null } : {})
+        } })
+        await updateAccess(tx, id, req.user, p, rebind ? 'rebind' : 'update')
+        if (rebind) {
+          // 原连接的收藏保留给作者，禁止转交给新连接的访问者。
+          await tx.assetDatabaseSnippet.updateMany({
+            where: { databaseId: id }, data: { databaseId: null, scope: 'PERSONAL' }
+          })
+        }
         if (p.serviceBindings !== undefined) {
           await syncDatabaseServiceBindings(tx, id, p.serviceBindings)
         }
@@ -205,7 +219,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
     const id = idParam(req.params)
     const { serviceBindings } = databaseServicesSyncSchema.parse(req.body)
     return prisma.$transaction(async (tx) => {
-      const row = await tx.assetDatabase.findUnique({ where: { id }, select: { id: true, name: true } })
+      const row = await lockDatabase(tx, id, req.user)
       if (!row) fail(404, '数据库连接记录不存在')
       await syncDatabaseServiceBindings(tx, id, serviceBindings)
       await recordAssetAudit(
@@ -225,7 +239,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
   app.delete('/databases/:id', perm('asset:database:manage'), async (req) => {
     const id = idParam(req.params)
     const { force } = z.object({ force: z.enum(['true', 'false']).optional() }).parse(req.query)
-    return deleteDatabaseRecord(id, req.user.id, force === 'true')
+    return deleteDatabaseRecord(id, req.user, force === 'true')
   })
 
   // 7. 密码明文揭露/复制（复刻 SecretCell 协议）
@@ -234,16 +248,20 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
     permAll(['asset:database:view', 'asset:secret:reveal']),
     async (req) => {
       const id = idParam(req.params)
-      const { field, action } = z
+      const { field, action, loginPassword } = z
         .object({
+          loginPassword: z.string().min(1, '请先验证当前登录密码').max(512),
           field: z.enum(['password', 'sshPassword']).default('password'),
           action: z.enum(['VIEW', 'COPY']).default('VIEW')
         })
         .parse(req.body ?? {})
 
+      await requireDatabaseAccess(prisma, id, req.user)
+      await verifyDatabaseReveal(req, loginPassword)
       return prisma.$transaction(async (tx) => {
-        const row = await tx.assetDatabase.findUnique({ where: { id } })
-        if (!row) fail(404, '数据库连接记录不存在')
+        const row = await lockDatabase(tx, id, req.user)
+        if (field === 'sshPassword' && !hasPermission(req.user, 'asset:database:tunnel')) fail(403, '缺少数据库 SSH 隧道使用权限')
+        if (field === 'sshPassword' && row.connectionMode !== 'SSH_CUSTOM') fail(404, '无自定义跳板凭据')
         const cipher = field === 'sshPassword' ? row.sshPasswordEncrypted : row.passwordEncrypted
         if (!cipher) fail(404, '凭据未录入')
         await recordAssetAudit(
@@ -260,40 +278,25 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
     }
   )
 
-  // 8. 生成标准连接串（支持脱敏版与鉴权明文版）
+  // 连接串永远只提供模板，凭据单独按次验证。
   app.post('/databases/:id/connection-strings', perm('asset:database:view'), async (req) => {
     const id = idParam(req.params)
-    const { includePassword } = z.object({ includePassword: z.boolean().default(false) }).parse(req.body ?? {})
-
-    const row = await prisma.assetDatabase.findUnique({ where: { id } })
-    if (!row) fail(404, '数据库连接记录不存在')
-
-    let plainPassword: string | null = null
-    if (includePassword) {
-      if (!hasPermission(req.user, 'asset:secret:reveal')) {
-        fail(403, '缺少「查看/复制加密凭据明文」权限，仅可生成脱敏连接串')
-      }
-      if (row.passwordEncrypted) {
-        plainPassword = decryptAssetSecret(row.passwordEncrypted)
-        await recordAssetAudit(
-          prisma,
-          req.user.id,
-          'DATABASE',
-          id,
-          row.name,
-          'COPY_SECRET',
-          'connectionStrings'
-        )
-      }
+    if (z.object({ includePassword: z.boolean().optional() }).parse(req.body ?? {}).includePassword) {
+      fail(403, '仅提供脱敏连接串，请通过单条凭据验证后查看密码')
     }
-
-    return buildConnectionStrings(row, plainPassword)
+    const row = await prisma.assetDatabase.findUnique({
+      where: databaseKey(id, req.user),
+      select: { engine: true, host: true, port: true, databaseName: true, username: true, useSsl: true }
+    })
+    if (!row) fail(404, '数据库连接记录不存在')
+    return buildConnectionStrings(row)
   })
 
   // 9. 单条连通性测试并持久化探活状态
   app.post('/databases/:id/test', permAny(['asset:database:manage', 'asset:database:query'], '数据库'), async (req) => {
     const id = idParam(req.params)
-    return testAndPersistDatabaseConnection(id, req.user.id)
+    limitSensitiveOperation(req, 'test')
+    return testAndPersistDatabaseConnection(id, req.user)
   })
 
   // 10. 表单保存前草稿连通性测试（编辑态未重填密码时可回退复用已存密文）
@@ -303,52 +306,28 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
     assertSafeHost(p.host, '数据库主机地址')
     if (p.sshHost) assertSafeHost(p.sshHost, '跳板机主机地址')
 
-    let password = p.password ?? ''
-    let sshPassword = p.sshPassword ?? null
-    if (p.id && (!password || (p.connectionMode === 'SSH_CUSTOM' && !sshPassword))) {
-      const existing = await prisma.assetDatabase.findUnique({ where: { id: p.id } })
-      if (existing) {
-        if (!password && existing.passwordEncrypted) {
-          password = decryptAssetSecret(existing.passwordEncrypted)
-        }
-        if (!sshPassword && existing.sshPasswordEncrypted) {
-          sshPassword = decryptAssetSecret(existing.sshPasswordEncrypted)
-        }
-      }
-    }
-
-    const target = {
-      engine: p.engine,
-      host: p.host,
-      port: p.port,
-      databaseName: p.databaseName ?? null,
-      username: p.username,
-      password,
-      useSsl: p.useSsl,
-      connectionMode: p.connectionMode,
-      sshServerId: p.sshServerId ?? null,
-      sshHost: p.sshHost ?? null,
-      sshPort: p.sshPort ?? 22,
-      sshAccount: p.sshAccount ?? null,
-      sshPassword,
-      userId: req.user.id
-    }
-
+    limitSensitiveOperation(req, 'test')
+    const existing = p.id ? await prisma.assetDatabase.findUnique({ where: databaseKey(p.id, req.user) }) : null
+    if (p.id && !existing) fail(404, '连接不存在或未获授权')
+    const target = draftTarget(p, existing, req.user)
     return withDatabaseTransport(target, (resolved) => driver.testConnection(resolved))
   })
 
   // 11. 批量探活（所有支持在线连接的库）
   app.post('/databases/test-batch', perm('asset:database:manage'), async (req) => {
+    limitSensitiveOperation(req, 'test')
     const { ids } = z
       .object({ ids: z.array(z.coerce.number().int().positive()).max(50).optional() })
       .parse(req.body ?? {})
 
     const rows = await prisma.assetDatabase.findMany({
       where: {
+        AND: databaseScope(req.user),
         id: ids && ids.length > 0 ? { in: ids } : undefined,
         engine: { in: ['MYSQL', 'MARIADB'] }
       },
-      select: { id: true, name: true }
+      select: { id: true, name: true },
+      take: 50
     })
 
     const results: Array<{ id: number; name: string; ok: boolean; latencyMs: number; message: string }> = []
@@ -357,7 +336,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
       const slice = rows.slice(i, i + 3)
       const batch = await Promise.all(
         slice.map(async (r) => {
-          const res = await testAndPersistDatabaseConnection(r.id, req.user.id)
+          const res = await testAndPersistDatabaseConnection(r.id, req.user)
           return { id: r.id, name: r.name, ok: res.ok, latencyMs: res.latencyMs, message: res.message }
         })
       )
@@ -378,7 +357,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
 
   app.get('/databases/:id/schemas', perm('asset:database:query'), async (req) => {
     const id = idParam(req.params)
-    const target = await loadResolvedDatabaseTarget(id, req.user.id)
+    const target = await loadResolvedDatabaseTarget(id, req.user)
     const driver = getDriverForEngine(target.engine)
     const items = await withDatabaseTransport(target, (resolved) => driver.listSchemas(resolved))
     return { items }
@@ -387,7 +366,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
   app.get('/databases/:id/tables', perm('asset:database:query'), async (req) => {
     const id = idParam(req.params)
     const { schema } = z.object({ schema: z.string().trim().min(1).max(128) }).parse(req.query)
-    const target = await loadResolvedDatabaseTarget(id, req.user.id)
+    const target = await loadResolvedDatabaseTarget(id, req.user)
     const driver = getDriverForEngine(target.engine)
     const items = await withDatabaseTransport(target, (resolved) => driver.listTables(resolved, schema))
     return { items }
@@ -397,22 +376,22 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
     const id = idParam(req.params)
     const { table } = z.object({ table: z.string().trim().min(1).max(128) }).parse(req.params)
     const { schema } = z.object({ schema: z.string().trim().min(1).max(128) }).parse(req.query)
-    const target = await loadResolvedDatabaseTarget(id, req.user.id)
+    const target = await loadResolvedDatabaseTarget(id, req.user)
     const driver = getDriverForEngine(target.engine)
     const meta = await withDatabaseTransport(target, (resolved) => driver.getTableMeta(resolved, schema, table))
     return { meta }
   })
 
-  app.get('/databases/:id/tables/:table/preview', perm('asset:database:query'), async (req) => {
+  app.post('/databases/:id/tables/:table/preview', perm('asset:database:query'), async (req) => {
     const id = idParam(req.params)
     const { table } = z.object({ table: z.string().trim().min(1).max(128) }).parse(req.params)
-    const q = databaseTablePreviewSchema.parse(req.query)
-    const target = await loadResolvedDatabaseTarget(id, req.user.id)
+    const q = databaseTablePreviewSchema.parse(req.body)
+    const target = await loadResolvedDatabaseTarget(id, req.user)
     const driver = getDriverForEngine(target.engine)
     return withDatabaseTransport(target, (resolved) =>
       driver.previewTable(resolved, q.schema, table, {
         page: q.page,
-        pageSize: q.pageSize,
+        pageSize: Math.min(q.pageSize, target.dbRecord.maxQueryRows),
         orderBy: q.orderBy,
         orderDir: q.orderDir,
         filterColumn: q.filterColumn,
@@ -426,7 +405,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
   app.post('/databases/:id/query', perm('asset:database:query'), async (req) => {
     const id = idParam(req.params)
     const body = databaseQueryExecuteSchema.parse(req.body)
-    const target = await loadResolvedDatabaseTarget(id, req.user.id)
+    const target = await loadResolvedDatabaseTarget(id, req.user)
     const driver = getDriverForEngine(target.engine)
     const ip = clientIp(req)
     const allowWritePermission = hasPermission(req.user, 'asset:database:execute')
@@ -447,20 +426,18 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
         await recordQueryLog({
           databaseId: id,
           operatorId: req.user.id,
-          schemaName: activeSchema,
-          sqlText: body.sql,
+          schemaName: null,
           statementType: (err.meta?.statementType as 'SELECT' | 'SHOW' | 'EXPLAIN' | 'DML' | 'DDL' | 'OTHER') ?? 'OTHER',
           status: 'BLOCKED',
           durationMs: 0,
-          errorMessage: err.message,
           clientIp: ip
         })
       }
       throw err
     }
 
-    const maxRows = Math.min(body.maxRows ?? target.dbRecord.maxQueryRows, 2000)
-    const timeoutSec = Math.min(body.timeoutSec ?? target.dbRecord.queryTimeoutSec, 60)
+    const maxRows = Math.min(body.maxRows ?? 2000, target.dbRecord.maxQueryRows, 2000)
+    const timeoutSec = Math.min(body.timeoutSec ?? 60, target.dbRecord.queryTimeoutSec, 60)
     const readOnlySession = target.dbRecord.isReadOnly || !allowWritePermission || inspected.isReadOnly
 
     let activeQueryId = ''
@@ -492,8 +469,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
       await recordQueryLog({
         databaseId: id,
         operatorId: req.user.id,
-        schemaName: activeSchema,
-        sqlText: inspected.normalizedSql,
+        schemaName: target.databaseName,
         statementType: inspected.statementType,
         status: 'SUCCESS',
         durationMs: res.durationMs,
@@ -510,7 +486,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
           id,
           target.dbRecord.name,
           'SQL_WRITE',
-          `[${inspected.statementType}] 影响 ${res.affectedRows ?? 0} 行 · ${inspected.normalizedSql.slice(0, 180)}`
+          `[${inspected.statementType}] 影响 ${res.affectedRows ?? 0} 行`
         )
       }
 
@@ -520,21 +496,13 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
       const cancelled = slot.isCancelled()
       const isTimeout = err instanceof DatabaseOpError && err.code === 'DB_QUERY_TIMEOUT'
       const status = cancelled ? 'CANCELLED' : isTimeout ? 'TIMEOUT' : 'ERROR'
-      const message = cancelled
-        ? '查询已被手动取消'
-        : err instanceof Error
-          ? err.message
-          : String(err)
-
       await recordQueryLog({
         databaseId: id,
         operatorId: req.user.id,
-        schemaName: activeSchema,
-        sqlText: inspected.normalizedSql,
+        schemaName: target.databaseName,
         statementType: inspected.statementType,
         status,
         durationMs,
-        errorMessage: message,
         clientIp: ip
       })
 
@@ -558,7 +526,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
     const id = idParam(req.params)
     const body = databaseExplainSchema.parse(req.body)
     const normalizedSql = validateExplainSql(body.sql)
-    const target = await loadResolvedDatabaseTarget(id, req.user.id)
+    const target = await loadResolvedDatabaseTarget(id, req.user)
     const driver = getDriverForEngine(target.engine)
     return withDatabaseTransport(target, (resolved) =>
       driver.explainQuery(resolved, body.schema ?? target.databaseName, normalizedSql, target.dbRecord.queryTimeoutSec)
@@ -566,18 +534,14 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
   })
 
   // 导出 SQL 查询结果（仅允许只读查询导出）
-  app.post('/databases/:id/export', perm('asset:database:export'), async (req, reply) => {
+  app.post('/databases/:id/export', permAll(['asset:database:view', 'asset:database:query', 'asset:database:export']), async (req, reply) => {
+    limitSensitiveOperation(req, 'export')
     const id = idParam(req.params)
     const body = databaseExportQuerySchema.parse(req.body)
-    const inspected = inspectSql(body.sql)
-    if (inspected.blockReason) {
-      throw new DatabaseOpError(400, inspected.blockCode ?? 'SQL_DANGEROUS_BLOCKED', inspected.blockReason)
-    }
-    if (!inspected.isReadOnly) {
-      throw new DatabaseOpError(400, 'SQL_READONLY', '仅允许导出只读查询语句的结果')
-    }
-
-    const target = await loadResolvedDatabaseTarget(id, req.user.id)
+    const target = await loadResolvedDatabaseTarget(id, req.user, true)
+    const inspected = validateSqlForExecution(body.sql, {
+      dbReadOnly: true, allowWritePermission: false, env: target.env
+    })
     const driver = getDriverForEngine(target.engine)
     const activeSchema = body.schema ?? target.databaseName
 
@@ -588,8 +552,8 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
         sql: inspected.normalizedSql,
         statementType: inspected.statementType,
         readOnlySession: true,
-        maxRows: Math.min(body.maxRows, 5000),
-        timeoutSec: Math.min(Math.max(target.dbRecord.queryTimeoutSec, 20), 60)
+        maxRows: Math.min(body.maxRows, target.dbRecord.maxQueryRows, 5000),
+        timeoutSec: Math.min(target.dbRecord.queryTimeoutSec, 60)
       })
     )
 
@@ -626,10 +590,11 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
   })
 
   // 导出表结构数据字典（Markdown / Excel）
-  app.post('/databases/:id/dict/export', perm('asset:database:export'), async (req, reply) => {
+  app.post('/databases/:id/dict/export', permAll(['asset:database:view', 'asset:database:query', 'asset:database:export']), async (req, reply) => {
+    limitSensitiveOperation(req, 'export')
     const id = idParam(req.params)
     const body = databaseDictExportSchema.parse(req.body)
-    const target = await loadResolvedDatabaseTarget(id, req.user.id)
+    const target = await loadResolvedDatabaseTarget(id, req.user, true)
     const driver = getDriverForEngine(target.engine)
 
     const metas: DatabaseTableMetaDTO[] = await withDatabaseTransport(target, async (resolved) => {
@@ -655,7 +620,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
       id,
       target.dbRecord.name,
       'DICT_EXPORT',
-      `导出数据字典 ${body.schema} (${metas.length} 张表 · ${body.format})`
+      `导出数据字典 (${metas.length} 张表 · ${body.format})`
     )
 
     const baseName = `${target.dbRecord.name}-${body.schema}-数据字典`.replace(/[^\w\u4e00-\u9fa5.-]+/g, '_')
@@ -684,6 +649,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
       })
       .parse(req.query)
 
+    await requireDatabaseAccess(prisma, id, req.user)
     const canViewAll = hasPermission(req.user, 'asset:audit:view') || isAdminUser(req.user)
     const onlyMine = q.scope !== 'ALL' || !canViewAll
 
@@ -716,7 +682,7 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
   // 常用 SQL 收藏片段（个人 + 团队共享）
   // ============================================================
 
-  app.get('/databases/snippets', perm('asset:database:query'), async (req) => {
+  app.post('/databases/snippets/search', perm('asset:database:query'), async (req) => {
     const q = z
       .object({
         databaseId: idQuery,
@@ -724,94 +690,54 @@ export function registerDatabaseRoutes(app: FastifyInstance) {
         scope: z.enum(DATABASE_SNIPPET_SCOPE_LIST).optional(),
         keyword: keywordSchema
       })
-      .parse(req.query)
+      .parse(req.body ?? {})
 
+    if (q.databaseId) await requireDatabaseAccess(prisma, q.databaseId, req.user)
     const where: Prisma.AssetDatabaseSnippetWhereInput = {
       AND: [
+        { OR: [
+          { database: { is: databaseScope(req.user) }, databaseId: { not: null } },
+          { databaseId: null, ownerId: req.user.id }
+        ] },
         q.scope === 'PERSONAL'
           ? { scope: 'PERSONAL', ownerId: req.user.id }
           : q.scope === 'TEAM'
             ? { scope: 'TEAM' }
             : { OR: [{ scope: 'TEAM' }, { scope: 'PERSONAL', ownerId: req.user.id }] },
         q.databaseId ? { OR: [{ databaseId: q.databaseId }, { databaseId: null }] } : {},
-        q.projectId ? { projectId: q.projectId } : {},
-        q.keyword
-          ? {
-              OR: [
-                { title: { contains: q.keyword } },
-                { sqlText: { contains: q.keyword } },
-                { remark: { contains: q.keyword } }
-              ]
-            }
-          : {}
+        q.projectId ? { projectId: q.projectId } : {}
       ]
     }
-
-    const rows = await prisma.assetDatabaseSnippet.findMany({
-      where,
-      include: { owner: { select: { realName: true } } },
-      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-      take: 200
-    })
-
-    const canManageAll = hasPermission(req.user, 'asset:database:manage') || isAdminUser(req.user)
-    return {
-      items: rows.map((r) => snippetDTO(r, req.user.id, canManageAll))
-    }
+    return findSnippets(prisma, req.user, where, q.keyword)
   })
 
   app.post('/databases/snippets', perm('asset:database:query'), async (req) => {
     const p = databaseSnippetCreateSchema.parse(req.body)
-    const row = await prisma.assetDatabaseSnippet.create({
-      data: {
-        title: p.title,
-        databaseId: p.databaseId ?? null,
-        projectId: p.projectId ?? null,
-        sqlText: p.sqlText,
-        scope: p.scope,
-        ownerId: req.user.id,
-        remark: p.remark ?? null
-      },
-      include: { owner: { select: { realName: true } } }
+    if (!p.databaseId) fail(400, '请选择已授权的数据库')
+    const databaseId = p.databaseId
+    return prisma.$transaction(async tx => {
+      const database = await lockDatabase(tx, databaseId, req.user)
+      const row = await tx.assetDatabaseSnippet.create({
+        data: {
+          title: p.title, databaseId, projectId: database.projectId,
+          sqlText: sealSnippet(p.sqlText), scope: p.scope, ownerId: req.user.id, remark: p.remark ?? null
+        },
+        include: { owner: { select: { realName: true } } }
+      })
+      return { snippet: snippetDTO(row, req.user) }
     })
-    return {
-      snippet: snippetDTO(row, req.user.id, true)
-    }
   })
 
   app.patch('/databases/snippets/:snippetId', perm('asset:database:query'), async (req) => {
-    const snippetId = z.object({ snippetId: z.coerce.number().int().positive() }).parse(req.params).snippetId
+    const { snippetId } = z.object({ snippetId: z.coerce.number().int().positive() }).parse(req.params)
     const p = databaseSnippetPatchSchema.parse(req.body)
-    const existing = await prisma.assetDatabaseSnippet.findUnique({ where: { id: snippetId } })
-    if (!existing) fail(404, 'SQL 片段不存在')
-    const canManageAll = hasPermission(req.user, 'asset:database:manage') || isAdminUser(req.user)
-    if (!canManageAll && existing.ownerId !== req.user.id) {
-      fail(403, '仅创建人或数据库管理员可修改该 SQL 片段')
-    }
-    const row = await prisma.assetDatabaseSnippet.update({
-      where: { id: snippetId },
-      data: {
-        title: p.title,
-        databaseId: p.databaseId,
-        projectId: p.projectId,
-        sqlText: p.sqlText,
-        scope: p.scope,
-        remark: p.remark
-      },
-      include: { owner: { select: { realName: true } } }
-    })
-    return { snippet: snippetDTO(row, req.user.id, true) }
+    return prisma.$transaction(tx => changeSnippet(tx, snippetId, req.user, p))
   })
 
   app.delete('/databases/snippets/:snippetId', perm('asset:database:query'), async (req) => {
-    const snippetId = z.object({ snippetId: z.coerce.number().int().positive() }).parse(req.params).snippetId
-    const existing = await prisma.assetDatabaseSnippet.findUnique({ where: { id: snippetId } })
-    if (!existing) fail(404, 'SQL 片段不存在')
-    const canManageAll = hasPermission(req.user, 'asset:database:manage') || isAdminUser(req.user)
-    if (!canManageAll && existing.ownerId !== req.user.id) {
-      fail(403, '仅创建人或数据库管理员可删除该 SQL 片段')
-    }
-    await prisma.assetDatabaseSnippet.delete({ where: { id: snippetId } })
+    const { snippetId } = z.object({ snippetId: z.coerce.number().int().positive() }).parse(req.params)
+    const deleted = await prisma.assetDatabaseSnippet.deleteMany({ where: editableSnippet(snippetId, req.user) })
+    if (!deleted.count) fail(404, 'SQL 片段不存在或无权删除')
     return { id: snippetId }
   })
 }

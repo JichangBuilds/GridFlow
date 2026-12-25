@@ -59,6 +59,8 @@ export const ALL_PERMISSION_CODES = [
   'asset:service:manage',
   'asset:service:delete',
   'asset:database:view',
+  'asset:database:production',
+  'asset:database:tunnel',
   'asset:database:manage',
   'asset:database:query',
   'asset:database:execute',
@@ -73,7 +75,6 @@ export const ALL_PERMISSION_CODES = [
   'asset:secret:reveal',
   'asset:import',
   'asset:export',
-  'asset:export_full',
   'asset:audit:view',
 
   // 5. 帮助中心
@@ -555,6 +556,22 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             risk: 'normal'
           },
           {
+            code: 'asset:database:production',
+            label: '访问生产数据库',
+            description: '生产连接的额外授权，仍需超级管理员逐库授权及对应操作权限',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['asset:database:view']
+          },
+          {
+            code: 'asset:database:tunnel',
+            label: '使用数据库 SSH 隧道',
+            description: '允许通过已验证的跳板机建立数据库连接，台账跳板另需服务器查看权限',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['asset:database:view']
+          },
+          {
             code: 'asset:database:manage',
             label: '维护数据库与关联',
             description: '新增、编辑、删除数据库连接台账、配置 SSH 隧道与只读锁、维护与服务的关联关系及执行连接测试',
@@ -581,7 +598,7 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
           {
             code: 'asset:database:export',
             label: '导出 SQL 结果与数据字典',
-            description: '将 SQL 查询结果导出为 CSV/Excel/JSON，或将表结构导出为 Markdown/Excel 数据字典',
+            description: '需逐库批准，可将脱敏 SQL 查询结果导出为 CSV/Excel/JSON，或将表结构导出为 Markdown/Excel 数据字典',
             kind: 'sensitive',
             risk: 'medium',
             dependsOn: ['asset:database:query']
@@ -660,7 +677,7 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
           {
             code: 'asset:secret:reveal',
             label: '查看/复制加密凭据明文',
-            description: '解密查看或复制服务器 SSH/面板密码、小程序 AppSecret、云账号密码（仍需具备对应资产查看权）',
+            description: '解密查看或复制服务器 SSH/面板密码、小程序 AppSecret、云账号及数据库密码（仍需对应查看权，数据库须逐库授权并验证登录密码）',
             kind: 'sensitive',
             risk: 'high'
           },
@@ -677,14 +694,6 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             description: '导出密码已脱敏的资源台账 Excel',
             kind: 'action',
             risk: 'normal'
-          },
-          {
-            code: 'asset:export_full',
-            label: '导出完整明文台账',
-            description: '导出包含明文密码、AppSecret 及云账号表的完整台账备份',
-            kind: 'sensitive',
-            risk: 'high',
-            dependsOn: ['asset:export']
           },
           {
             code: 'asset:audit:view',
@@ -961,8 +970,6 @@ export const MEMBER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'asset:service:view',
   'asset:service:manage',
   'asset:database:view',
-  'asset:database:query',
-  'asset:database:export',
   'asset:miniprogram:view',
   'asset:domain:view',
   'asset:dns:manage',
@@ -1051,7 +1058,6 @@ export const OPS_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'asset:secret:reveal',
   'asset:import',
   'asset:export',
-  'asset:export_full',
   'asset:audit:view',
   'demo:portal:view',
   'system:storage:manage',

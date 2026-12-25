@@ -1,3 +1,5 @@
+import { databaseSecurityMigration } from './db-database-security.js'
+
 export interface DdlTableSpec {
   name: string
   createSql: string
@@ -2930,5 +2932,6 @@ CREATE TABLE IF NOT EXISTS \`asset_database_snippets\` (
           'ALTER TABLE `asset_database_snippets` ADD CONSTRAINT `asset_database_snippets_owner_id_fkey` FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
       }
     ]
-  }
+  },
+  databaseSecurityMigration
 ]

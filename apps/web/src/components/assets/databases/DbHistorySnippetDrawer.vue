@@ -185,11 +185,9 @@ function useSql(sql: string) {
               <span class="text-xs text-slate-400 ml-auto">
                 {{ item.operatorName }} · {{ dayjs(item.createdAt).format('MM-DD HH:mm:ss') }}
               </span>
-              <el-button size="small" link type="primary" :icon="Promotion" @click="useSql(item.sqlText)">
-                填入编辑器
-              </el-button>
+
             </div>
-            <pre class="hs-sql font-mono-code">{{ item.sqlText }}</pre>
+            <span class="text-xs text-slate-400">审计仅保留执行摘要，SQL 原文未保存</span>
             <div v-if="item.errorMessage" class="hs-err">{{ item.errorMessage }}</div>
           </div>
         </div>
@@ -266,6 +264,7 @@ function useSql(sql: string) {
           </el-radio-group>
         </el-form-item>
         <el-form-item label="SQL 正文" required>
+          <p class="text-xs text-slate-500">正文加密保存。共享后该库有查询权限的成员可查看，切勿填写真实密码或令牌。</p>
           <el-input v-model="draftSql" type="textarea" :rows="6" class="font-mono-code" />
         </el-form-item>
         <el-form-item label="备注说明（可选）">

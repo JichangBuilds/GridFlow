@@ -9,6 +9,7 @@ import { copyText } from '@/utils/clipboard'
 import DbResultGrid from './DbResultGrid.vue'
 
 const props = defineProps<{
+  canExport: boolean
   databaseId: number
   schema: string
   table: string
@@ -124,7 +125,7 @@ function openInSqlEditor() {
           在 SQL 中打开
         </el-button>
         <el-dropdown
-          v-if="auth.can('asset:database:export')"
+          v-if="canExport && auth.can('asset:database:export')"
           trigger="click"
           @command="(cmd: string) => emit('exportTableDict', table, cmd as 'markdown' | 'xlsx')"
         >

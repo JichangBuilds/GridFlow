@@ -87,7 +87,7 @@ onMounted(async () => {
   if (props.kind === 'services' && auth.canAny(['asset:server:view', 'asset:service:manage'])) {
     servers.value = await assetApi.list('servers').catch(() => [])
   }
-  if (props.kind === 'services' && auth.canAny(['asset:database:view', 'asset:service:manage'])) {
+  if (props.kind === 'services' && auth.can('asset:database:view')) {
     databases.value = await databaseApi.list().catch(() => [])
   }
   if (props.kind === 'servers' && auth.can('asset:cloud_account:view')) {
@@ -131,7 +131,7 @@ async function save() {
       data[f.key] = ['purpose', 'systemModule'].includes(f.key) ? '' : null
     }
   }
-  if (props.kind === 'services' && auth.canAny(['asset:database:view', 'asset:service:manage'])) {
+  if (props.kind === 'services' && auth.can('asset:database:view')) {
     data.databaseBindings = dbBindings.value
       .filter((b): b is { databaseId: number; usageRole: ServiceDatabaseRole; remark: string } => typeof b.databaseId === 'number' && b.databaseId > 0)
       .map((b) => ({
@@ -280,7 +280,7 @@ async function save() {
       </div>
 
       <!-- Service Linked Databases Section -->
-      <div v-if="kind === 'services' && auth.canAny(['asset:database:view', 'asset:service:manage'])" class="form-section">
+      <div v-if="kind === 'services' && auth.can('asset:database:view')" class="form-section">
         <div class="section-head-row">
           <span class="section-title-inline">关联数据库（该服务连接的库）</span>
           <el-button size="small" link type="primary" :icon="Plus" @click="addDbBinding">

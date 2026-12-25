@@ -169,7 +169,7 @@ test('sql-guard: 只读锁、写权限、生产库名称二次校验与 EXPLAIN 
   )
 })
 
-test('schema: SSRF 主机校验与多引擎连接串生成（脱敏/明文）', () => {
+test('schema: SSRF 主机校验与多引擎脱敏连接串生成', () => {
   assert.equal(assertSafeHost('10.0.1.25'), '10.0.1.25')
   assert.equal(assertSafeHost('rm-test.mysql.rds.aliyuncs.com'), 'rm-test.mysql.rds.aliyuncs.com')
 
@@ -178,26 +178,24 @@ test('schema: SSRF 主机校验与多引擎连接串生成（脱敏/明文）', 
   }
 
   const masked = buildConnectionStrings(
-    { engine: 'MYSQL', host: '10.0.0.8', port: 3306, databaseName: 'his_prod', username: 'readonly', useSsl: false },
-    null
+    { engine: 'MYSQL', host: '10.0.0.8', port: 3306, databaseName: 'his_prod', username: 'readonly', useSsl: false }
   )
   assert.equal(masked.masked, true)
   assert.match(masked.cli, /mysql -h 10\.0\.0\.8 -P 3306 -u readonly -p his_prod/)
   assert.match(masked.prismaUrl, /mysql:\/\/readonly:\*\*\*\*\*\*@10\.0\.0\.8:3306\/his_prod/)
 
-  const plain = buildConnectionStrings(
-    { engine: 'MYSQL', host: '10.0.0.8', port: 3306, databaseName: 'his_prod', username: 'readonly', useSsl: true },
-    'P@ss#123'
+  const secure = buildConnectionStrings(
+    { engine: 'MYSQL', host: 'db.local', port: 3306, databaseName: 'his_prod', username: 'readonly', useSsl: true }
   )
-  assert.equal(plain.masked, false)
-  assert.match(plain.jdbc, /useSSL=true/)
-  assert.match(plain.springYaml, /password: P@ss#123/)
+  assert.equal(secure.masked, true)
+  assert.match(secure.jdbc, /sslMode=VERIFY_IDENTITY/)
+  assert.match(secure.cli, /--ssl-mode=VERIFY_IDENTITY .* -p his_prod$/)
+  assert.match(secure.springYaml, /password: \*{6}/)
 
   const pg = buildConnectionStrings(
-    { engine: 'POSTGRESQL', host: 'pg.local', port: 5432, databaseName: 'analytics', username: 'pguser', useSsl: true },
-    null
+    { engine: 'POSTGRESQL', host: 'pg.local', port: 5432, databaseName: 'analytics', username: 'pguser', useSsl: true }
   )
-  assert.match(pg.jdbc, /^jdbc:postgresql:\/\/pg\.local:5432\/analytics\?sslmode=require$/)
+  assert.match(pg.jdbc, /^jdbc:postgresql:\/\/pg\.local:5432\/analytics\?sslmode=verify-full$/)
 })
 
 test('exporter: 查询结果 CSV/JSON/XLSX 导出（防公式注入）与数据字典导出', async () => {
@@ -280,7 +278,8 @@ test('connector: 并发查询槽位限制（每用户上限 2）与手动取消�
 
 test('RBAC 权限依赖链、操作日志目录与请求摘要脱敏保护完整', () => {
   assert.ok(ASSET_READ_PERMISSIONS.includes('asset:database:view'))
-  assert.ok(MEMBER_DEFAULT_PERMISSIONS.includes('asset:database:query'))
+  assert.equal(MEMBER_DEFAULT_PERMISSIONS.includes('asset:database:query'), false)
+  assert.equal(MEMBER_DEFAULT_PERMISSIONS.includes('asset:database:export'), false)
   assert.equal(MEMBER_DEFAULT_PERMISSIONS.includes('asset:database:execute'), false)
   assert.equal(OPS_DEFAULT_PERMISSIONS.includes('asset:database:execute'), false)
 

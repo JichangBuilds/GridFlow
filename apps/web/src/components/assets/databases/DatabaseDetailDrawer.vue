@@ -46,7 +46,6 @@ const auth = useAuthStore()
 const { projectColor } = useProjectColor()
 
 const connTab = ref<'cli' | 'jdbc' | 'prismaUrl' | 'springYaml'>('cli')
-const includePassword = ref(false)
 const connStrings = ref<DatabaseConnectionStringsDTO | null>(null)
 const loadingConn = ref(false)
 
@@ -54,29 +53,25 @@ const engineMeta = computed(() =>
   props.database ? DATABASE_ENGINE_META[props.database.engine] : null
 )
 
-async function loadConnStrings() {
-  if (!props.database) return
-  loadingConn.value = true
-  try {
-    connStrings.value = await databaseApi.connectionStrings(props.database.id, includePassword.value)
-  } finally {
-    loadingConn.value = false
-  }
-}
-
 watch(
-  () => props.database?.id,
-  (id) => {
-    includePassword.value = false
+  () => props.database,
+  async (database, _previous, onCleanup) => {
+    let active = true
+    onCleanup(() => { active = false })
     connStrings.value = null
-    if (id) void loadConnStrings()
+    loadingConn.value = Boolean(database)
+    if (!database) return
+    try {
+      const data = await databaseApi.connectionStrings(database.id)
+      if (active && data.masked) connStrings.value = data
+    } catch {
+      // 请求失败时保留空状态，禁止复制旧连接。
+    } finally {
+      if (active) loadingConn.value = false
+    }
   },
   { immediate: true }
 )
-
-watch(includePassword, () => {
-  if (props.database) void loadConnStrings()
-})
 
 const currentConnText = computed(() => {
   if (!connStrings.value) return ''
@@ -84,9 +79,9 @@ const currentConnText = computed(() => {
 })
 
 async function handleCopyConn() {
-  if (!currentConnText.value) return
+  if (loadingConn.value || !currentConnText.value) return
   await copyText(currentConnText.value)
-  ElMessage.success(includePassword.value ? '已复制含明文密码的连接串，请注意安全保管' : '已复制脱敏连接串')
+  ElMessage.success('已复制脱敏连接串')
 }
 </script>
 
@@ -200,6 +195,15 @@ async function handleCopyConn() {
               field="password"
               :mask="database.passwordMask"
             />
+            <SecretCell
+              v-if="database.connectionMode === 'SSH_CUSTOM' && database.hasSshPassword && auth.can('asset:database:tunnel')"
+              :key="`ssh-pwd-${database.id}`"
+              kind="databases"
+              :id="database.id"
+              field="sshPassword"
+              label="跳板机密码"
+              :mask="database.sshPasswordMask"
+            />
             <span class="text-xs text-slate-400">
               TLS/SSL：{{ database.useSsl ? '已开启' : '未开启' }} · 上限 {{ database.maxQueryRows }} 行 / {{ database.queryTimeoutSec }}s
             </span>
@@ -264,7 +268,7 @@ async function handleCopyConn() {
       <!-- Connection Strings Card -->
       <div class="detail-card">
         <div class="card-head-row">
-          <div class="card-label">快捷连接串</div>
+          <div class="card-label">脱敏连接串</div>
           <div class="conn-tools">
             <el-radio-group v-model="connTab" size="small">
               <el-radio-button value="cli">CLI</el-radio-button>
@@ -272,19 +276,12 @@ async function handleCopyConn() {
               <el-radio-button value="prismaUrl">URL</el-radio-button>
               <el-radio-button value="springYaml">YAML</el-radio-button>
             </el-radio-group>
-            <el-checkbox
-              v-if="auth.can('asset:secret:reveal') && database.hasPassword"
-              v-model="includePassword"
-              size="small"
-            >
-              含明文密码
-            </el-checkbox>
-            <el-button size="small" link type="primary" :icon="CopyDocument" @click="handleCopyConn">
+            <el-button size="small" link type="primary" :icon="CopyDocument" :disabled="loadingConn || !currentConnText" @click="handleCopyConn">
               复制
             </el-button>
           </div>
         </div>
-        <pre v-loading="loadingConn" class="conn-pre font-mono-code">{{ currentConnText || '正在生成...' }}</pre>
+        <pre v-loading="loadingConn" class="conn-pre font-mono-code">{{ currentConnText || (loadingConn ? '正在生成...' : '请在客户端手动配置') }}</pre>
       </div>
 
       <!-- Linked Services Card -->

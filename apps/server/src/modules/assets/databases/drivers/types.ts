@@ -1,6 +1,7 @@
 import type { Duplex } from 'node:stream'
 import type {
   DatabaseConnectionMode,
+  AssetEnv,
   DatabaseConnectionTestResultDTO,
   DatabaseEngine,
   DatabaseQueryResultDTO,
@@ -13,6 +14,9 @@ import type {
 
 export interface ResolvedDatabaseTarget {
   databaseId?: number
+  env: AssetEnv
+  restrictSchema?: boolean
+  allowWriteAccount?: boolean
   engine: DatabaseEngine
   host: string
   port: number

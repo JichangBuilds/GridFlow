@@ -44,7 +44,7 @@ export function resolveCorsOriginOption(
 /**
  * 生产环境启动安全配置校验：
  * - errors：高危缺口（如默认/占位/过短 JWT_SECRET，或在 credentials:true 下配置通配符 CORS_ORIGIN=*），阻止启动；
- * - warnings：建议加固项（如未设置独立 ASSET_SECRET_KEY 或未开启 TRUST_PROXY），启动后打印告警日志。
+ * - warnings：建议加固项（如未开启 TRUST_PROXY），启动后打印告警日志。
  */
 export function validateProductionSecurityEnv(cfg: {
   nodeEnv: string | undefined
@@ -84,10 +84,14 @@ export function validateProductionSecurityEnv(cfg: {
     errors.push('生产环境启用了 credentials:true，禁止将 CORS_ORIGIN 配置为通配符 *，同源部署请留空')
   }
 
-  if (!(cfg.assetSecretKey || '').trim()) {
-    warnings.push(
-      '生产环境未配置独立 ASSET_SECRET_KEY，当前资源台账与 OBS 加密凭据将回退派生自 YUNXIAO_TOKEN_SECRET/JWT_SECRET；建议配置独立密钥（支持无损兼容历史密文）'
-    )
+  const assetKey = cfg.assetSecretKey?.trim() || ''
+  if (
+    assetKey.length < 32 || assetKey !== cfg.assetSecretKey ||
+    /^(?:please[-_]replace|change[-_]?me|your[-_]|example|default|replace[-_])/i.test(assetKey) ||
+    new Set(assetKey).size < 8 ||
+    [jwtSecret, cfg.yunxiaoTokenSecret?.trim(), `${jwtSecret}:asset-secret-key-v1`, `${jwtSecret}:yunxiao-pat-key-v1`].includes(assetKey)
+  ) {
+    errors.push('生产环境必须配置独立的随机 ASSET_SECRET_KEY，禁止空值、示例值、弱密钥或与登录及云效密钥复用')
   }
 
   if (!cfg.trustProxy) {
@@ -155,6 +159,9 @@ export const env = {
   YUNXIAO_DEFAULT_ORG_NAME: process.env.YUNXIAO_DEFAULT_ORG_NAME?.trim() || '',
   YUNXIAO_TOKEN_SECRET: process.env.YUNXIAO_TOKEN_SECRET || '',
   ASSET_SECRET_KEY: process.env.ASSET_SECRET_KEY || '',
+  ASSET_DB_ALLOWED_TARGETS: process.env.ASSET_DB_ALLOWED_TARGETS || '',
+  ASSET_DB_TLS_NAMES: process.env.ASSET_DB_TLS_NAMES || '{}',
+  ASSET_SSH_HOST_KEYS: process.env.ASSET_SSH_HOST_KEYS || '{}',
   AUTO_MIGRATE_DDL: process.env.AUTO_MIGRATE_DDL !== 'false' && process.env.AUTO_MIGRATE_DDL !== '0',
   /** 部署在 Nginx 等反向代理之后时设为 true，日志与登录限流才能从 X-Forwarded-For 取到真实客户端 IP */
   TRUST_PROXY: process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1',
@@ -191,4 +198,15 @@ export const env = {
   /** 产品演示门户初始内部访问口令（仅在数据库未设置口令时用于首次初始化） */
   DEMO_INIT_ACCESS_CODE: (process.env.DEMO_INIT_ACCESS_CODE || '').trim(),
   NODE_ENV: nodeEnv
+}
+
+export function validateRuntimeSecurity() {
+  return validateProductionSecurityEnv({
+    nodeEnv: env.NODE_ENV,
+    jwtSecret: env.JWT_SECRET,
+    assetSecretKey: env.ASSET_SECRET_KEY,
+    yunxiaoTokenSecret: env.YUNXIAO_TOKEN_SECRET,
+    corsOrigin: env.CORS_ORIGIN,
+    trustProxy: env.TRUST_PROXY
+  })
 }

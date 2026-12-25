@@ -45,9 +45,9 @@ export const assetApi = {
   async remove(kind: AssetKind, id: number) {
     await apiClient.delete(endpoint(kind) + '/' + id)
   },
-  async reveal(kind: AssetKind | 'databases', id: number, field: string, action: 'VIEW' | 'COPY') {
+  async reveal(kind: AssetKind | 'databases', id: number, field: string, action: 'VIEW' | 'COPY', loginPassword?: string) {
     const base = kind === 'databases' ? '/assets/databases' : endpoint(kind)
-    return (await apiClient.post<{ value: string }>(base + '/' + id + '/reveal', { field, action }))
+    return (await apiClient.post<{ value: string }>(base + '/' + id + '/reveal', { field, action, loginPassword }))
       .data.value
   },
   async completeReview(id: number, nextReviewDate?: string) {
@@ -70,15 +70,15 @@ export const assetApi = {
       )
     ).data
   },
-  async download(mode: 'masked' | 'full') {
+  async download() {
     const { data } = await apiClient.get<Blob>('/assets/excel/export', {
-      params: { mode },
+      params: { mode: 'masked' },
       responseType: 'blob'
     })
     const url = URL.createObjectURL(data)
     const link = document.createElement('a')
     link.href = url
-    link.download = `资源台账-${mode === 'full' ? '完整备份' : '脱敏版'}.xlsx`
+    link.download = '资源台账-脱敏版.xlsx'
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   },

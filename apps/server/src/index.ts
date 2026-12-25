@@ -1,5 +1,7 @@
 import { buildApp } from './app.js'
-import { env, validateProductionSecurityEnv } from './config/env.js'
+import { env, validateRuntimeSecurity } from './config/env.js'
+import { migrateSnippetText } from './modules/assets/databases/snippets.js'
+import { migrateDatabaseCredentials } from './modules/assets/databases/credential-migration.js'
 import { ensureDatabaseSchema } from './lib/db-bootstrap.js'
 import { prisma } from './lib/prisma.js'
 import { ensureRbacInitialized } from './lib/rbac.js'
@@ -7,14 +9,7 @@ import { ensureDemoPortalInitialized } from './modules/demo-portal/bootstrap.js'
 import { ensureBacklogFeedbackItemsRepaired } from './modules/feedback/repair.js'
 
 async function start() {
-  const securityCheck = validateProductionSecurityEnv({
-    nodeEnv: env.NODE_ENV,
-    jwtSecret: env.JWT_SECRET,
-    assetSecretKey: env.ASSET_SECRET_KEY,
-    yunxiaoTokenSecret: env.YUNXIAO_TOKEN_SECRET,
-    corsOrigin: env.CORS_ORIGIN,
-    trustProxy: env.TRUST_PROXY
-  })
+  const securityCheck = validateRuntimeSecurity()
   if (securityCheck.errors.length > 0) {
     for (const msg of securityCheck.errors) {
       console.error(`[Security] 启动被拦截：${msg}`)
@@ -24,6 +19,10 @@ async function start() {
 
   try {
     await ensureDatabaseSchema()
+    if (env.NODE_ENV.trim().toLowerCase() === 'production' && env.AUTO_MIGRATE_DDL) {
+      await migrateDatabaseCredentials(prisma)
+      await migrateSnippetText(prisma)
+    }
     await ensureRbacInitialized()
     await ensureDemoPortalInitialized()
     await ensureBacklogFeedbackItemsRepaired()

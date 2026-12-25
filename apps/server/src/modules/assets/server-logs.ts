@@ -12,6 +12,7 @@ import type {
 } from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
 import { decryptAssetSecret, encryptAssetSecret, maskAssetSecret } from '../../lib/crypto.js'
+import { sshHostVerifier } from './trusted-hosts.js'
 import { fail } from './schema.js'
 
 const SSH_CONNECT_TIMEOUT_MS = 10_000
@@ -108,7 +109,10 @@ export function mapSshError(
       `连接 ${ip}:${port} 超时，请检查网络连通性或安全组策略`
     )
   }
-  return new ServerSshError(502, 'SSH_CONNECT_FAILED', credentialSource, `SSH 连接异常：${msg}`)
+  if (/host denied|host key|verification/i.test(msg)) {
+    return new ServerSshError(403, 'SSH_CONNECT_FAILED', credentialSource, 'SSH 主机指纹不匹配，已中止连接')
+  }
+  return new ServerSshError(502, 'SSH_CONNECT_FAILED', credentialSource, 'SSH 连接失败，请检查网络和主机指纹')
 }
 
 export async function getServerSshCredentialStatus(
@@ -138,7 +142,7 @@ export async function getServerSshCredentialStatus(
     source,
     hasPersonal,
     personalAccount: personal?.sshAccount ?? null,
-    personalPasswordMask: personal?.sshPasswordMask ?? null,
+    personalPasswordMask: personal ? maskAssetSecret(personal.sshPasswordMask) : null,
     personalLastVerifiedAt: personal?.lastVerifiedAt ? personal.lastVerifiedAt.toISOString() : null,
     hasServerDefault,
     serverAccount: server.sshAccount ?? null
@@ -255,6 +259,7 @@ function connectSingleHost(
       port: ctx.port,
       username: ctx.username,
       password: ctx.password,
+      hostVerifier: sshHostVerifier(host, ctx.port, ctx.id),
       readyTimeout: timeoutMs,
       keepaliveInterval: 10_000,
       keepaliveCountMax: 3
@@ -272,7 +277,7 @@ export async function connectSsh(ctx: ServerSshContext): Promise<Client> {
       return conn
     } catch (err) {
       // Only fall back to public IP on network/timeout errors, NOT on auth failure
-      if (err instanceof ServerSshError && err.code === 'SSH_AUTH_FAILED') {
+      if (!(err instanceof ServerSshError) || err.code === 'SSH_AUTH_FAILED' || err.statusCode < 500) {
         throw err
       }
     }

@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client'
-import { hasPermission, type AssetEnv, type AssetSummary } from '@proj-manager/shared'
+import { hasPermission, type AssetEnv, type AssetSummary, type PermissionSubject } from '@proj-manager/shared'
 import dayjs from 'dayjs'
 
 export function assetWindow() {
@@ -9,7 +9,9 @@ export function assetWindow() {
 }
 
 export async function assetSummary(
-  db: Prisma.TransactionClient, user: Parameters<typeof hasPermission>[0], window = assetWindow()
+  db: Prisma.TransactionClient,
+  user: (PermissionSubject & { id?: number }) | null | undefined,
+  window = assetWindow()
 ): Promise<AssetSummary> {
   const { today, expiry, review } = window
   const summary: AssetSummary = {
@@ -46,7 +48,10 @@ export async function assetSummary(
       COUNT(IF(last_check_ok = 1, 1, NULL)) AS active,
       COUNT(IF(env = 'PROD', 1, NULL)) AS expiring,
       COUNT(IF(last_check_ok = 0, 1, NULL)) AS expired,
-      0 AS uniqueCount FROM asset_databases`)
+      0 AS uniqueCount FROM asset_databases d
+      ${user?.isSuperAdmin ? Prisma.empty : Prisma.sql`WHERE EXISTS (
+        SELECT 1 FROM asset_database_access a WHERE a.database_id = d.id AND a.user_id = ${user?.id ?? -1}
+      ) ${hasPermission(user, 'asset:database:production') ? Prisma.empty : Prisma.sql`AND d.env <> 'PROD'`}`}`)
   if (hasPermission(user, 'asset:cloud_account:view')) parts.push(Prisma.sql`
     SELECT 'cloudAccounts' AS kind, COUNT(*) AS total, 0 AS active, 0 AS expiring, 0 AS expired,
       0 AS uniqueCount FROM asset_cloud_accounts`)

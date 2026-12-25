@@ -71,17 +71,9 @@ export const databaseApi = {
     ).data
   },
 
-  async reveal(id: number, field: 'password' | 'sshPassword', action: 'VIEW' | 'COPY') {
+  async connectionStrings(id: number) {
     return (
-      await apiClient.post<{ value: string }>(`/assets/databases/${id}/reveal`, { field, action })
-    ).data.value
-  },
-
-  async connectionStrings(id: number, includePassword = false) {
-    return (
-      await apiClient.post<DatabaseConnectionStringsDTO>(`/assets/databases/${id}/connection-strings`, {
-        includePassword
-      })
+      await apiClient.post<DatabaseConnectionStringsDTO>(`/assets/databases/${id}/connection-strings`, {})
     ).data
   },
 
@@ -163,10 +155,10 @@ export const databaseApi = {
     }
   ) {
     return (
-      await apiClient.get<DatabaseTablePreviewResultDTO>(
+      await apiClient.post<DatabaseTablePreviewResultDTO>(
         `/assets/databases/${id}/tables/${encodeURIComponent(table)}/preview`,
+        params,
         {
-          params,
           timeout: 30000,
           silentError: true
         }
@@ -262,7 +254,7 @@ export const databaseApi = {
 
   async listSnippets(params: { databaseId?: number; projectId?: number; scope?: DatabaseSnippetScope; keyword?: string } = {}) {
     return (
-      await apiClient.get<{ items: DatabaseSnippetDTO[] }>('/assets/databases/snippets', { params })
+      await apiClient.post<{ items: DatabaseSnippetDTO[] }>('/assets/databases/snippets/search', params)
     ).data.items
   },
 

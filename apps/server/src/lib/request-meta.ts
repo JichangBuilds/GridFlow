@@ -51,7 +51,9 @@ export function buildRequestSummary(request: FastifyRequest): string | null {
   const params = request.params as Record<string, unknown> | undefined
   if (params && Object.keys(params).length) parts.params = sanitize(params, 0)
 
-  if (request.method === 'GET') {
+  if (request.method === 'GET' && FIELDS_ONLY.test(request.routeOptions?.url ?? '')) {
+    parts.fields = Object.keys(request.query ?? {}).slice(0, MAX_ARRAY)
+  } else if (request.method === 'GET') {
     const query = request.query as Record<string, unknown> | undefined
     if (query && Object.keys(query).length) parts.query = sanitize(query, 0)
   } else if (request.isMultipart()) {

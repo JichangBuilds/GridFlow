@@ -89,7 +89,7 @@ async function fetchList(immediate = false) {
         initialLoaded.value = true
         if (detailDb.value) {
           const refreshed = list.find((d) => d.id === detailDb.value?.id)
-          if (refreshed) detailDb.value = refreshed
+          detailDb.value = refreshed ?? null
         }
       }
     } finally {

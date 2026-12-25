@@ -5,19 +5,22 @@ import {
   assetPanelLabels,
   assetTitles,
   DATABASE_ENGINE_META,
+  hasPermission,
   databaseConnectionModeLabels,
   type AssetKind
 } from '@proj-manager/shared'
-import { decryptAssetSecret } from '../../lib/crypto.js'
+import { databaseScope, type DatabaseActor } from './databases/access.js'
 import { prisma } from '../../lib/prisma.js'
 import { headers, maskedCell } from './importer.js'
 import { domainExpiry, domainProjectsInclude, iso, miniExpiry, project, serverExpiry } from './formatters.js'
 
-export async function exportLedger(admin: boolean, full: boolean, includeDatabases = true) {
+export async function exportLedger(user: DatabaseActor) {
+  const admin = hasPermission(user, 'asset:cloud_account:view')
+  const includeDatabases = hasPermission(user, 'asset:database:view') && hasPermission(user, 'asset:database:export')
   const book = new ExcelJS.Workbook()
   const overview = book.addWorksheet('总览')
   overview.addRow(['资源类别', '记录数'])
-  const secret = (cipher: string | null) => (cipher ? (full ? decryptAssetSecret(cipher) : maskedCell) : null)
+  const secret = (cipher: string | null) => (cipher ? maskedCell : null)
   const [servers, services, minis, domains, databases, clouds] = await prisma.$transaction(async (tx) =>
     Promise.all([
       tx.assetServer.findMany({
@@ -25,8 +28,7 @@ export async function exportLedger(admin: boolean, full: boolean, includeDatabas
       }),
       tx.assetService.findMany({
         include: {
-          project,
-          databaseLinks: { include: { database: { select: { name: true } } } }
+          project
         }
       }),
       tx.assetMiniProgram.findMany({ include: { project } }),
@@ -36,6 +38,7 @@ export async function exportLedger(admin: boolean, full: boolean, includeDatabas
       }),
       includeDatabases
         ? tx.assetDatabase.findMany({
+            where: databaseScope(user, true),
             include: {
               project,
               server: { select: { name: true, ip: true } },

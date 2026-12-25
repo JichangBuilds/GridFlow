@@ -47,6 +47,7 @@ const auth = useAuthStore()
 const workspace = useWorkspaceStore()
 const assets = useAssetsStore()
 
+const productionBuild = import.meta.env.PROD
 const isEdit = computed(() => Boolean(props.initial?.id))
 const servers = ref<AssetServerDTO[]>([])
 const services = ref<AssetServiceDTO[]>([])
@@ -58,16 +59,22 @@ const testResult = ref<DatabaseConnectionTestResultDTO | null>(null)
 const clearPassword = ref(false)
 const clearSshPassword = ref(false)
 
+const accessUserIds = ref<number[]>([...(props.initial?.accessUserIds ?? [])])
+const exportUserIds = ref<number[]>([...(props.initial?.exportUserIds ?? [])])
+const approvedUsers = computed(() => workspace.memberUsers.filter(u => accessUserIds.value.includes(u.id)))
+watch(accessUserIds, ids => { exportUserIds.value = exportUserIds.value.filter(id => ids.includes(id)) })
+const lockedTarget = computed(() => isEdit.value && !auth.isSuperAdmin)
+
 const form = reactive({
   name: props.initial?.name ?? '',
   engine: (props.initial?.engine ?? 'MYSQL') as DatabaseEngine,
-  env: (props.initial?.env ?? 'PROD') as AssetEnv,
+  env: (props.initial?.env ?? (auth.can('asset:database:production') ? 'PROD' : 'TEST')) as AssetEnv,
   host: props.initial?.host ?? '',
   port: props.initial?.port ?? 3306,
   databaseName: props.initial?.databaseName ?? '',
   username: props.initial?.username ?? '',
   password: '',
-  useSsl: props.initial?.useSsl ?? false,
+  useSsl: productionBuild || (props.initial?.useSsl ?? true),
   connectionMode: (props.initial?.connectionMode ?? 'DIRECT') as DatabaseConnectionMode,
   serverId: props.initial?.serverId ?? null as number | null,
   sshServerId: props.initial?.sshServerId ?? null as number | null,
@@ -108,15 +115,42 @@ watch(
 watch(
   () => form.env,
   (next) => {
-    if (!isEdit.value && next === 'PROD') {
+    if (next === 'PROD') {
       form.isReadOnly = true
+      form.useSsl = true
     }
   }
 )
 
+const bindingChanged = computed(() => {
+  const old = props.initial
+  if (!old) return false
+  return old.env !== form.env || old.engine !== form.engine || old.host.toLowerCase() !== form.host.trim().toLowerCase() ||
+    old.port !== form.port || old.username !== form.username.trim() || (old.databaseName ?? '') !== form.databaseName.trim() ||
+    old.useSsl !== form.useSsl || old.connectionMode !== form.connectionMode ||
+    (form.connectionMode === 'SSH_SERVER' && old.sshServerId !== form.sshServerId) ||
+    (form.connectionMode === 'SSH_CUSTOM' && ((old.sshHost ?? '').toLowerCase() !== form.sshHost.trim().toLowerCase() ||
+      (old.sshPort ?? 22) !== form.sshPort || old.sshAccount !== form.sshAccount.trim()))
+})
+watch([bindingChanged, () => form.projectId], () => {
+  if (isEdit.value && (bindingChanged.value || props.initial?.projectId !== form.projectId)) {
+    accessUserIds.value = []
+    exportUserIds.value = []
+  }
+})
+
+// 在表单中改变地址或认证对象后，之前手工输入的凭据也不再沿用。
+watch(() => [form.env, form.engine, form.host, form.port, form.databaseName, form.username, form.useSsl,
+  form.connectionMode, form.sshServerId, form.sshHost, form.sshPort, form.sshAccount], () => {
+  form.password = ''
+  form.sshPassword = ''
+  clearPassword.value = clearSshPassword.value = false
+  testResult.value = null
+})
+
 onMounted(async () => {
   const tasks: Promise<void>[] = []
-  if (auth.canAny(['asset:server:view', 'asset:database:manage'])) {
+  if (auth.can('asset:server:view')) {
     tasks.push(
       assetApi
         .list('servers')
@@ -198,6 +232,7 @@ function buildPayload(): Record<string, unknown> {
     maxQueryRows: form.maxQueryRows,
     queryTimeoutSec: form.queryTimeoutSec,
     remark: form.remark.trim() || null,
+    ...(auth.isSuperAdmin ? { accessUserIds: accessUserIds.value, exportUserIds: exportUserIds.value } : {}),
     serviceBindings: validBindings
   }
 
@@ -225,6 +260,8 @@ async function handleTestDraft() {
   try {
     const res = await databaseApi.testDraft({
       id: props.initial?.id ?? null,
+      isReadOnly: form.isReadOnly,
+      env: form.env,
       engine: form.engine,
       host: form.host.trim(),
       port: form.port,
@@ -237,7 +274,7 @@ async function handleTestDraft() {
       sshHost: form.connectionMode === 'SSH_CUSTOM' ? form.sshHost.trim() || null : null,
       sshPort: form.connectionMode === 'SSH_CUSTOM' ? form.sshPort || 22 : null,
       sshAccount: form.connectionMode === 'SSH_CUSTOM' ? form.sshAccount.trim() || null : null,
-      sshPassword: clearSshPassword.value ? '' : form.sshPassword || undefined
+      sshPassword: form.connectionMode === 'SSH_CUSTOM' ? (clearSshPassword.value ? '' : form.sshPassword || undefined) : undefined
     })
     testResult.value = res
   } catch (e) {
@@ -305,7 +342,7 @@ async function handleSave() {
             <el-input v-model="form.name" placeholder="如：核心平台-生产主库" />
           </el-form-item>
           <el-form-item label="数据库引擎" required>
-            <el-select v-model="form.engine" class="w-full" filterable>
+            <el-select v-model="form.engine" :disabled="lockedTarget" class="w-full" filterable>
               <el-option
                 v-for="eng in DATABASE_ENGINE_LIST"
                 :key="eng"
@@ -315,12 +352,12 @@ async function handleSave() {
             </el-select>
           </el-form-item>
           <el-form-item label="所属环境" required>
-            <el-select v-model="form.env" class="w-full">
-              <el-option v-for="e in ASSET_ENV_LIST" :key="e" :value="e" :label="assetEnvLabels[e]" />
+            <el-select v-model="form.env" :disabled="lockedTarget" class="w-full">
+              <el-option v-for="e in ASSET_ENV_LIST" :key="e" :disabled="e === 'PROD' && !auth.can('asset:database:production')" :value="e" :label="assetEnvLabels[e]" />
             </el-select>
           </el-form-item>
           <el-form-item label="关联项目 / 客户线">
-            <el-select v-model="form.projectId" clearable filterable placeholder="可选" class="w-full">
+            <el-select v-model="form.projectId" :disabled="lockedTarget" clearable filterable placeholder="可选" class="w-full">
               <el-option v-for="p in workspace.projects" :key="p.id" :value="p.id" :label="p.name" />
             </el-select>
           </el-form-item>
@@ -359,16 +396,16 @@ async function handleSave() {
         <div class="sec-title">连接地址与凭据</div>
         <div class="sec-grid">
           <el-form-item label="主机地址 / 内网域名" required>
-            <el-input v-model="form.host" placeholder="如：rm-xxx.mysql.rds.aliyuncs.com 或 127.0.0.1" />
+            <el-input v-model="form.host" :disabled="lockedTarget" placeholder="如：rm-xxx.mysql.rds.aliyuncs.com 或 127.0.0.1" />
           </el-form-item>
           <el-form-item label="端口" required>
-            <el-input-number v-model="form.port" :min="1" :max="65535" controls-position="right" class="w-full" />
+            <el-input-number v-model="form.port" :disabled="lockedTarget" :min="1" :max="65535" controls-position="right" class="w-full" />
           </el-form-item>
-          <el-form-item label="默认库名 / Schema（可选）">
-            <el-input v-model="form.databaseName" placeholder="留空表示实例级连接，工作台可切换库" />
+          <el-form-item label="业务库名 / Schema">
+            <el-input v-model="form.databaseName" :disabled="lockedTarget" placeholder="生产库及成员访问须指定唯一业务库" />
           </el-form-item>
           <el-form-item label="登录账号" required>
-            <el-input v-model="form.username" placeholder="如：root 或只读查询账号" />
+            <el-input v-model="form.username" :disabled="lockedTarget" placeholder="请输入专用最小权限账号" />
           </el-form-item>
           <el-form-item label="登录密码（AES-256 加密存库）">
             <div class="secret-col">
@@ -387,8 +424,8 @@ async function handleSave() {
           </el-form-item>
           <el-form-item label="TLS / SSL 传输加密">
             <div class="switch-row">
-              <el-switch v-model="form.useSsl" />
-              <span class="switch-hint">{{ form.useSsl ? '已启用 SSL 加密连接' : '不启用 SSL（内网常用）' }}</span>
+              <el-switch v-model="form.useSsl" :disabled="lockedTarget || productionBuild || form.env === 'PROD'" />
+              <span class="switch-hint">{{ form.useSsl ? '校验证书链和主机名' : '仅限本地非生产环境' }}</span>
             </div>
           </el-form-item>
         </div>
@@ -397,15 +434,16 @@ async function handleSave() {
       <!-- Section 3: Network / SSH Tunnel -->
       <div class="form-sec">
         <div class="sec-title">网络接入与 SSH 隧道穿透</div>
-        <el-radio-group v-model="form.connectionMode" size="small" class="mb-2">
-          <el-radio-button v-for="m in DATABASE_CONNECTION_MODE_LIST" :key="m" :value="m">
+        <el-radio-group v-model="form.connectionMode" :disabled="lockedTarget" size="small" class="mb-2">
+          <el-radio-button v-for="m in DATABASE_CONNECTION_MODE_LIST" :key="m" :value="m"
+            :disabled="m !== 'DIRECT' && (!auth.can('asset:database:tunnel') || (m === 'SSH_SERVER' && !auth.can('asset:server:view')))">
             {{ databaseConnectionModeLabels[m] }}
           </el-radio-button>
         </el-radio-group>
 
         <div v-if="form.connectionMode === 'SSH_SERVER'" class="sec-grid mt-2">
           <el-form-item label="SSH 跳板服务器" required class="span-full">
-            <el-select v-model="form.sshServerId" filterable clearable placeholder="选择台账已有服务器（自动复用其 SSH 凭据与内网优先）" class="w-full">
+            <el-select v-model="form.sshServerId" :disabled="lockedTarget" filterable clearable placeholder="选择台账已有服务器（自动复用其 SSH 凭据与内网优先）" class="w-full">
               <el-option
                 v-for="s in servers"
                 :key="s.id"
@@ -418,13 +456,13 @@ async function handleSave() {
 
         <div v-else-if="form.connectionMode === 'SSH_CUSTOM'" class="sec-grid mt-2">
           <el-form-item label="跳板机地址" required>
-            <el-input v-model="form.sshHost" placeholder="跳板机 IP 或域名" />
+            <el-input v-model="form.sshHost" :disabled="lockedTarget" placeholder="跳板机 IP 或域名" />
           </el-form-item>
           <el-form-item label="跳板机 SSH 端口">
-            <el-input-number v-model="form.sshPort" :min="1" :max="65535" controls-position="right" class="w-full" />
+            <el-input-number v-model="form.sshPort" :disabled="lockedTarget" :min="1" :max="65535" controls-position="right" class="w-full" />
           </el-form-item>
           <el-form-item label="跳板机账号" required>
-            <el-input v-model="form.sshAccount" placeholder="如：root" />
+            <el-input v-model="form.sshAccount" :disabled="lockedTarget" placeholder="如：root" />
           </el-form-item>
           <el-form-item label="跳板机密码（AES-256 加密）">
             <div class="secret-col">
@@ -444,13 +482,38 @@ async function handleSave() {
         </div>
       </div>
 
+      <el-alert
+        v-if="bindingChanged"
+        type="warning"
+        show-icon
+        :closable="false"
+        title="连接目标已变更。请重新输入已保存的数据库和跳板机密码，并重新核对授权名单。"
+      />
+
+      <div v-if="auth.isSuperAdmin" class="form-sec">
+        <div class="sec-title">连接授权</div>
+        <div class="sec-grid">
+          <el-form-item label="允许访问的成员" class="span-full">
+            <el-select v-model="accessUserIds" multiple filterable clearable placeholder="留空时仅超级管理员可访问" class="w-full">
+              <el-option v-for="u in workspace.memberUsers" :key="u.id" :label="u.realName" :value="u.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="批准导出结果与数据字典的成员" class="span-full">
+            <el-select v-model="exportUserIds" multiple filterable clearable placeholder="默认不批准成员导出" class="w-full">
+              <el-option v-for="u in approvedUsers" :key="u.id" :label="u.realName" :value="u.id" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <p class="switch-hint">成员还需具备对应角色权限。生产库、SSH 隧道须另行授权。变更项目或连接目标会清空原名单。</p>
+      </div>
+
       <!-- Section 4: Safety & Limits -->
       <div class="form-sec">
         <div class="sec-title">SQL 查询安全护栏</div>
         <div class="sec-grid">
           <el-form-item label="只读保护锁" class="span-full">
             <div class="switch-row">
-              <el-switch v-model="form.isReadOnly" />
+              <el-switch v-model="form.isReadOnly" :disabled="lockedTarget" />
               <span class="switch-hint">
                 {{
                   form.isReadOnly

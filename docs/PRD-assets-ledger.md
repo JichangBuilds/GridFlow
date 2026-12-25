@@ -1,5 +1,7 @@
 # 资源台账（基础设施、域名解析、在线日志与凭据管理）— 产品需求规格说明书（PRD）
 
+> 数据库管理的授权规则、凭据保护和首次升级要求见[数据库管理上线与迁移说明](database-security.md)。
+
 > **文档状态**：按当前实现整理
 >
 > **所属系统**：GridFlow · 格流 研发项目管理工作台（主 PRD 见 [docs/PRD.md](./PRD.md)）
@@ -25,9 +27,9 @@
    - 实时计算微信小程序年审倒计时、服务器过期倒计时与域名过期倒计时，并在侧边栏、页头状态胶囊与工作台雷达同步高亮；废弃服务器（`DEPRECATED`）与云端已移除域名（`REMOVED`）不触发续费预警。
 4. **凭据加密与全链路审计**：
    - SSH 密码、面板密码、个人 SSH 凭据、小程序 `AppSecret`、云账号密码及阿里云 RAM AccessKey 全部采用 **AES-256-GCM** 密文存库；
-   - 所有列表响应永不返回密文或明文，揭露/复制凭据、线上 DNS 变更、在线 SSH 日志操作与完整明文导出均强制记入 `AssetAuditLog` 与系统 `OperationLog`。
+   - 所有列表响应永不返回密文或明文，揭露/复制凭据、线上 DNS 变更、在线 SSH 日志操作与明文导出拒绝记录均强制记入 `AssetAuditLog` 与系统 `OperationLog`。
 5. **双向 Excel 能力**：
-   - 支持 4 类核心台账（云账号、服务器、服务、小程序）的 Excel 解析预览与事务入库（基于 15 分钟内存 `previewToken` 防明文回传），支持导出脱敏版或完整备份版 Excel（含「总览」与「域名与解析」Sheet）。
+   - 支持 4 类核心台账（云账号、服务器、服务、小程序）的 Excel 解析预览与事务入库（基于 15 分钟内存 `previewToken` 防明文回传），仅支持导出脱敏版 Excel（含「总览」与「域名与解析」Sheet）。
 
 ---
 
@@ -35,7 +37,7 @@
 
 1. **禁止破坏既有加密密钥派生**（[apps/server/src/lib/crypto.ts](../apps/server/src/lib/crypto.ts)）：
    - 云效 PAT 使用 `encryptSecret` / `decryptSecret`（基于 `YUNXIAO_TOKEN_SECRET` 或 `JWT_SECRET` 派生）；
-   - 资源台账凭据、个人 SSH 凭据、阿里云 RAM AccessKey 与 OBS 凭据使用独立的 `encryptAssetSecret` / `decryptAssetSecret` / `maskAssetSecret`（基于 `ASSET_SECRET_KEY`，未配置时逐级回退派生）。**严禁修改既有派生逻辑**，否则已存密文将无法解密。
+   - 资源台账凭据、个人 SSH 凭据、阿里云 RAM AccessKey 与 OBS 凭据使用独立的 `encryptAssetSecret` / `decryptAssetSecret` / `maskAssetSecret`（基于 `ASSET_SECRET_KEY`，生产环境必填且须独立，读取旧密文兼容原派生方式）。**严禁修改既有派生逻辑**，否则已存密文将无法解密。
 2. **数据脱敏与响应头保护**：
    - 所有 `/api/assets/*` 响应均附带 `Cache-Control: no-store`；
    - 严禁在控制台日志、列表接口、审计日志中输出明文密码、明文 `AppSecret` 或 RAM `AccessKeySecret`；
@@ -59,7 +61,7 @@
 └── 云账号        /assets/cloud-accounts  [asset:cloud_account:view]
 ```
 
-- **统一页头组件（`AssetsHeaderBar.vue`）**：展示当前子页标题、`ASSET LEDGER` 标识、实时状态统计胶囊（在服务器/小程序/域名页存在预警时支持点击一键切换「仅看预警」筛选）、子页专属操作插槽以及按权限控制的 `导入 Excel`（非域名页）、`导出`（脱敏版 / 下拉完整备份版）、`审计日志`、`刷新` 按钮。
+- **统一页头组件（`AssetsHeaderBar.vue`）**：展示当前子页标题、`ASSET LEDGER` 标识、实时状态统计胶囊（在服务器/小程序/域名页存在预警时支持点击一键切换「仅看预警」筛选）、子页专属操作插槽以及按权限控制的 `导入 Excel`（非域名页）、`导出`（仅脱敏版）、`审计日志`、`刷新` 按钮。
 - **路由守卫**：前端路由使用 `meta.permission` 校验；无权访问时拦截回落首页并 Toast 提示缺失权限。
 
 ### 3.2 细粒度 RBAC 权限矩阵（18 个 `asset:*` 权限码）
@@ -84,7 +86,6 @@
 | | `asset:secret:reveal` | 查看/复制加密凭据明文 | 高 | — | **须叠加对应资产 `:view`（`requireAllPermissions`）** 才可解密服务器 SSH/面板密码、小程序 `AppSecret` 或云账号密码 |
 | | `asset:import` | Excel 导入资源台账 | 中 | — | 上传预览并提交导入 4 类核心台账 |
 | | `asset:export` | 导出脱敏台账 | 普通 | — | 导出脱敏版 Excel（是否包含「云账号」Sheet 取决于是否同时持有 `asset:cloud_account:view`） |
-| | `asset:export_full` | 导出完整明文台账 | 高 | `asset:export` | 导出含明文密码、`AppSecret` 与云账号 Sheet 的完整备份（请求即记入 `EXPORT_FULL` 审计，越权拒访亦记审计） |
 | | `asset:audit:view` | 查看台账审计日志 | 普通 | — | 分页查询与筛选 `asset_audit_logs` |
 
 > **总览统计接口（`GET /api/assets/summary`）**：持任意一项资产查看权限（`ASSET_READ_PERMISSIONS`）即可访问，但服务端会逐子域按用户实际持有的 `:view` 权限分别查询汇总，无 `asset:cloud_account:view` 时 `cloudAccounts` 返回 `null`。
@@ -226,7 +227,7 @@
 ### 6.7 台账 Excel 导入导出
 - `POST /api/assets/excel/import/preview`（`asset:import`，`multipart` `.xlsx`）：解析 4 类台账并返回脱敏预览与 15 分钟 `previewToken`。
 - `POST /api/assets/excel/import/commit`（`asset:import`）：Body `{ previewToken, conflictStrategy: 'skip' | 'overwrite' }`。
-- `GET /api/assets/excel/export`（`asset:export`；`mode=full` 额外强制校验 `asset:export_full`）：下载 `assets-masked.xlsx` 或 `assets-full.xlsx`。
+- `GET /api/assets/excel/export` 仅允许脱敏导出，完整明文导出请求一律拒绝并记审计。数据库工作表只包含已有逐库导出授权的连接。
 
 ---
 

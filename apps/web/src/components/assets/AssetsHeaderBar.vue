@@ -110,16 +110,15 @@ const canToggleWarning = computed(
 const hasOverflowActions = computed(
   () =>
     (auth.can('asset:import') && props.kind !== 'domains' && props.kind !== 'databases') ||
-    auth.can('asset:export_full') ||
     auth.can('asset:export') ||
     auth.can('asset:audit:view')
 )
 
-async function handleDownload(mode: 'masked' | 'full') {
+async function handleDownload() {
   if (downloading.value) return
   downloading.value = true
   try {
-    await assetApi.download(mode)
+    await assetApi.download()
   } finally {
     downloading.value = false
   }
@@ -127,8 +126,7 @@ async function handleDownload(mode: 'masked' | 'full') {
 
 function handleOverflowCommand(cmd: string) {
   if (cmd === 'import') importing.value = true
-  else if (cmd === 'export-masked') void handleDownload('masked')
-  else if (cmd === 'export-full') void handleDownload('full')
+  else if (cmd === 'export-masked') void handleDownload()
   else if (cmd === 'audit') audit.value = true
 }
 </script>
@@ -196,20 +194,12 @@ function handleOverflowCommand(cmd: string) {
               导入 Excel 台账
             </el-dropdown-item>
             <el-dropdown-item
-              v-if="auth.can('asset:export_full') || auth.can('asset:export')"
+              v-if="auth.can('asset:export')"
               command="export-masked"
               :icon="Download"
               :disabled="downloading"
             >
-              导出脱敏版（安全外发）
-            </el-dropdown-item>
-            <el-dropdown-item
-              v-if="auth.can('asset:export_full')"
-              command="export-full"
-              :icon="Download"
-              :disabled="downloading"
-            >
-              导出完整备份版（含明文凭据）
+              导出脱敏台账（不含凭据）
             </el-dropdown-item>
             <el-dropdown-item
               v-if="auth.can('asset:audit:view')"

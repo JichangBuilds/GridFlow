@@ -38,7 +38,11 @@ export async function buildApp() {
   const app = Fastify({
     trustProxy: env.TRUST_PROXY,
     logger: {
-      level: env.NODE_ENV === 'production' ? 'info' : 'warn'
+      level: env.NODE_ENV === 'production' ? 'info' : 'warn',
+      // 路由解析前只记录方法及路径，避免任何查询参数或身份验证头进入访问日志。
+      serializers: {
+        req: (req) => ({ method: req.method, url: req.url?.split('?')[0], remoteAddress: req.ip })
+      }
     }
   })
 

@@ -5,6 +5,7 @@ import type { DatabaseSchemaInfoDTO, DatabaseTableInfoDTO } from '@proj-manager/
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{
+  canExport: boolean
   schemas: DatabaseSchemaInfoDTO[]
   activeSchema: string
   tables: DatabaseTableInfoDTO[]
@@ -79,7 +80,7 @@ function formatBytes(bytes: number | null): string {
       </el-tooltip>
 
       <el-dropdown
-        v-if="auth.can('asset:database:export') && activeSchema"
+        v-if="canExport && auth.can('asset:database:export') && activeSchema"
         trigger="click"
         @command="(cmd: string) => emit('exportDict', cmd as 'markdown' | 'xlsx')"
       >

@@ -74,6 +74,8 @@ pnpm dev
 
 ## Docker 一键部署（生产环境）
 
+**升级前请阅读[数据库管理上线与迁移说明](docs/database-security.md)。** 生产启动必须配置独立的 `ASSET_SECRET_KEY`。原有数据库连接默认只对超级管理员可见。服务启动后，管理员需要逐库批准成员的访问与导出权限。
+
 ```bash
 cp .env.production.example .env.production
 # 编辑 .env.production，务必填写强随机 JWT_SECRET、YUNXIAO_TOKEN_SECRET 与真实 DATABASE_URL

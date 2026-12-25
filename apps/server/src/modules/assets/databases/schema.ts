@@ -8,6 +8,7 @@ import {
   type DatabaseConnectionStringsDTO,
   type DatabaseEngine
 } from '@proj-manager/shared'
+import { isIP } from 'node:net'
 import { secretFields } from '../schema.js'
 
 const required = (n: number, msg?: string) =>
@@ -32,11 +33,12 @@ const BLOCKED_HOSTS = new Set([
 
 export function assertSafeHost(host: string, label = '主机地址'): string {
   const trimmed = host.trim()
-  if (!trimmed || /[\s/\\;@?#]/.test(trimmed)) {
+  if (!isIP(trimmed) && (!/^[a-z0-9.-]+$/i.test(trimmed) ||
+      trimmed.split('.').some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)))) {
     throw Object.assign(new Error(`${label}格式无效，请填写纯 IP 或域名`), { statusCode: 400 })
   }
   const lower = trimmed.toLowerCase()
-  if (BLOCKED_HOSTS.has(lower) || lower.startsWith('169.254.')) {
+  if (BLOCKED_HOSTS.has(lower) || lower.startsWith('169.254.') || /^(?:fe[89ab][0-9a-f]:|::ffff:)/.test(lower)) {
     throw Object.assign(new Error(`安全策略禁止连接云元数据或链路本地地址（${trimmed}）`), {
       statusCode: 400
     })
@@ -65,7 +67,7 @@ const databaseBaseSchema = z.object({
   databaseName: optionalStr(128),
   username: required(128, '请填写数据库账号'),
   password: secret,
-  useSsl: z.boolean().default(false),
+  useSsl: z.boolean().default(true),
   connectionMode: z.enum(DATABASE_CONNECTION_MODE_LIST).default('DIRECT'),
   serverId: refId,
   sshServerId: refId,
@@ -79,6 +81,8 @@ const databaseBaseSchema = z.object({
   maxQueryRows: z.coerce.number().int().min(10).max(2000).default(500),
   queryTimeoutSec: z.coerce.number().int().min(3).max(60).default(15),
   remark: optionalStr(8000),
+  accessUserIds: z.array(z.number().int().positive()).max(500).optional(),
+  exportUserIds: z.array(z.number().int().positive()).max(500).optional(),
   serviceBindings: z.array(databaseServiceBindingSchema).max(200).optional()
 })
 
@@ -112,13 +116,15 @@ export const databasePatchSchema = databaseBaseSchema.partial()
 
 export const databaseTestDraftSchema = z.object({
   id: refId,
+  isReadOnly: z.boolean().optional(),
+  env: z.enum(ASSET_ENV_LIST).default('PROD'),
   engine: z.enum(DATABASE_ENGINE_LIST).default('MYSQL'),
   host: required(191, '请填写数据库主机地址'),
   port: port.default(3306),
   databaseName: optionalStr(128),
   username: required(128, '请填写数据库账号'),
   password: secret,
-  useSsl: z.boolean().default(false),
+  useSsl: z.boolean().default(true),
   connectionMode: z.enum(DATABASE_CONNECTION_MODE_LIST).default('DIRECT'),
   sshServerId: refId,
   sshHost: optionalStr(191),
@@ -182,7 +188,7 @@ export const databaseSnippetCreateSchema = z.object({
 export const databaseSnippetPatchSchema = databaseSnippetCreateSchema.partial()
 
 export function databaseData<T extends Partial<z.infer<typeof databaseBaseSchema>>>(input: T) {
-  const { password, sshPassword, serviceBindings: _ignored, ...rest } = input
+  const { password, sshPassword, accessUserIds: _access, exportUserIds: _exports, serviceBindings: _ignored, ...rest } = input
   if (rest.host) assertSafeHost(rest.host, '数据库主机地址')
   if (rest.sshHost) assertSafeHost(rest.sshHost, '跳板机主机地址')
   return {
@@ -200,20 +206,24 @@ export function buildConnectionStrings(
     databaseName: string | null
     username: string
     useSsl: boolean
-  },
-  plainPassword?: string | null
+  }
 ): DatabaseConnectionStringsDTO {
-  const masked = !plainPassword
-  const pwd = plainPassword ?? '******'
+  const masked = true
+  const pwd = '******'
   const encUser = encodeURIComponent(db.username)
   const encPwd = encodeURIComponent(pwd)
   const dbName = db.databaseName?.trim() || 'your_database'
+  // 连接示例不嵌入任何密码，且命令行只拼接受限的单个参数。
+  assertSafeHost(db.host)
+  if (![db.username, dbName].every(v => /^[a-zA-Z0-9_\u4e00-\u9fa5][a-zA-Z0-9_.@\u4e00-\u9fa5-]*$/.test(v))) {
+    throw Object.assign(new Error('账号或库名含特殊字符，请在客户端手动配置连接'), { statusCode: 400 })
+  }
 
   if (db.engine === 'POSTGRESQL' || db.engine === 'KINGBASE') {
-    const sslParam = db.useSsl ? '?sslmode=require' : ''
+    const sslParam = db.useSsl ? '?sslmode=verify-full' : ''
     return {
       masked,
-      cli: `PGPASSWORD='${pwd.replace(/'/g, `'\\''`)}' psql -h ${db.host} -p ${db.port} -U ${db.username} -d ${dbName}`,
+      cli: `${db.useSsl ? 'PGSSLMODE=verify-full ' : ''}psql -h ${db.host} -p ${db.port} -U ${db.username} -d ${dbName} -W`,
       jdbc: `jdbc:postgresql://${db.host}:${db.port}/${dbName}${sslParam}`,
       prismaUrl: `postgresql://${encUser}:${encPwd}@${db.host}:${db.port}/${dbName}${sslParam}`,
       springYaml: [
@@ -229,7 +239,7 @@ export function buildConnectionStrings(
   if (db.engine === 'REDIS') {
     return {
       masked,
-      cli: `redis-cli -h ${db.host} -p ${db.port}${db.username ? ` --user ${db.username}` : ''} -a '${pwd.replace(/'/g, `'\\''`)}'`,
+      cli: `redis-cli${db.useSsl ? ' --tls' : ''} -h ${db.host} -p ${db.port} --user ${db.username} --askpass`,
       jdbc: `redis://${encUser}:${encPwd}@${db.host}:${db.port}/${db.databaseName || '0'}`,
       prismaUrl: `redis://${encUser}:${encPwd}@${db.host}:${db.port}/${db.databaseName || '0'}`,
       springYaml: [
@@ -262,7 +272,7 @@ export function buildConnectionStrings(
   if (db.engine === 'SQLSERVER') {
     return {
       masked,
-      cli: `sqlcmd -S ${db.host},${db.port} -U ${db.username} -P '${pwd.replace(/'/g, `''`)}' -d ${dbName}`,
+      cli: `sqlcmd -S ${db.host},${db.port} -U ${db.username} -d ${dbName}`,
       jdbc: `jdbc:sqlserver://${db.host}:${db.port};databaseName=${dbName};encrypt=${db.useSsl ? 'true' : 'false'}`,
       prismaUrl: `sqlserver://${db.host}:${db.port};database=${dbName};user=${encUser};password=${encPwd};encrypt=${db.useSsl ? 'true' : 'false'}`,
       springYaml: [
@@ -278,7 +288,7 @@ export function buildConnectionStrings(
   if (db.engine === 'ORACLE') {
     return {
       masked,
-      cli: `sqlplus ${db.username}/${pwd}@${db.host}:${db.port}/${dbName}`,
+      cli: `sqlplus ${db.username}@${db.host}:${db.port}/${dbName}`,
       jdbc: `jdbc:oracle:thin:@//${db.host}:${db.port}/${dbName}`,
       prismaUrl: `oracle://${encUser}:${encPwd}@${db.host}:${db.port}/${dbName}`,
       springYaml: [
@@ -294,7 +304,7 @@ export function buildConnectionStrings(
   if (db.engine === 'DM') {
     return {
       masked,
-      cli: `disql ${db.username}/"${pwd.replace(/"/g, '\\"')}"@${db.host}:${db.port}`,
+      cli: `disql ${db.username}@${db.host}:${db.port}`,
       jdbc: `jdbc:dm://${db.host}:${db.port}/${dbName}`,
       prismaUrl: `dm://${encUser}:${encPwd}@${db.host}:${db.port}/${dbName}`,
       springYaml: [
@@ -308,13 +318,12 @@ export function buildConnectionStrings(
   }
 
   // Default: MySQL / MariaDB / ClickHouse / Other
-  const mysqlJdbcParams = `useUnicode=true&characterEncoding=utf8&useSSL=${db.useSsl ? 'true' : 'false'}&serverTimezone=Asia/Shanghai`
-  const cliPwdPart = masked ? '-p' : `-p'${pwd.replace(/'/g, `'\\''`)}'`
+  const mysqlJdbcParams = `useUnicode=true&characterEncoding=utf8&sslMode=${db.useSsl ? 'VERIFY_IDENTITY' : 'DISABLED'}&serverTimezone=Asia/Shanghai`
   return {
     masked,
-    cli: `mysql -h ${db.host} -P ${db.port} -u ${db.username} ${cliPwdPart}${db.databaseName ? ` ${db.databaseName}` : ''}`,
+    cli: `mysql${db.useSsl ? ' --ssl-mode=VERIFY_IDENTITY' : ''} -h ${db.host} -P ${db.port} -u ${db.username} -p${db.databaseName ? ` ${db.databaseName}` : ''}`,
     jdbc: `jdbc:mysql://${db.host}:${db.port}/${dbName}?${mysqlJdbcParams}`,
-    prismaUrl: `mysql://${encUser}:${encPwd}@${db.host}:${db.port}/${dbName}`,
+    prismaUrl: `mysql://${encUser}:${encPwd}@${db.host}:${db.port}/${dbName}${db.useSsl ? '?sslaccept=strict' : ''}`,
     springYaml: [
       'spring:',
       '  datasource:',

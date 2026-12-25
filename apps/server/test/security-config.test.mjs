@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import Fastify from 'fastify'
 import cors from '@fastify/cors'
@@ -52,8 +53,8 @@ test('validateProductionSecurityEnv：生产环境拦截弱/默认 JWT_SECRET �
     corsOrigin: '*',
     trustProxy: false
   })
-  assert.equal(bad.errors.length, 2)
-  assert.equal(bad.warnings.length, 2)
+  assert.equal(bad.errors.length, 3)
+  assert.equal(bad.warnings.length, 1)
 
   const placeholder = validateProductionSecurityEnv({
     nodeEnv: 'production',
@@ -63,13 +64,13 @@ test('validateProductionSecurityEnv：生产环境拦截弱/默认 JWT_SECRET �
     corsOrigin: '',
     trustProxy: true
   })
-  assert.equal(placeholder.errors.length, 1)
+  assert.equal(placeholder.errors.length, 2)
   assert.equal(placeholder.warnings.length, 0)
 
   const good = validateProductionSecurityEnv({
     nodeEnv: 'production',
     jwtSecret: 'a'.repeat(32),
-    assetSecretKey: 'b'.repeat(32),
+    assetSecretKey: randomBytes(32).toString('hex'),
     yunxiaoTokenSecret: 'c'.repeat(32),
     corsOrigin: '',
     trustProxy: true

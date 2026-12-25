@@ -213,6 +213,10 @@ export interface DatabaseLinkedServiceDTO {
 }
 
 export interface AssetDatabaseDTO {
+  /** 仅超级管理员可读取和修改授权名单 */
+  accessUserIds?: number[]
+  exportUserIds?: number[]
+  canExport: boolean
   id: number
   name: string
   engine: DatabaseEngine

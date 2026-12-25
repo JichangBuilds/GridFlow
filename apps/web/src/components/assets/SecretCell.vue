@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, CopyDocument, Hide, Loading, Lock, View } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { AssetKind } from '@proj-manager/shared'
 import { useAuthStore } from '@/stores/auth'
 import { assetApi } from '@/api'
@@ -30,8 +30,10 @@ const countdownPct = computed(() => Math.max(0, Math.min(100, (remaining.value /
 let interval: ReturnType<typeof setInterval> | undefined
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 let active = true
+let revision = 0
 
 function hide() {
+  revision++
   if (interval) {
     clearInterval(interval)
     interval = undefined
@@ -40,8 +42,10 @@ function hide() {
   value.value = ''
 }
 
+watch(() => [props.id, props.kind, props.field, props.mask, auth.user?.id, auth.can('asset:secret:reveal')], hide, { flush: 'sync' })
+
 function handleVisibilityChange() {
-  if (document.hidden && value.value) {
+  if (document.hidden) {
     hide()
   }
 }
@@ -59,6 +63,10 @@ onBeforeUnmount(() => {
 
 async function copyRevealedValue() {
   if (!value.value) return
+  if (props.kind === 'databases') {
+    hide()
+    return reveal('COPY')
+  }
   try {
     await copyText(value.value)
     copied.value = true
@@ -76,8 +84,22 @@ async function reveal(action: 'VIEW' | 'COPY') {
   if (busy.value) return
   busyAction.value = action
   try {
-    const plain = await assetApi.reveal(props.kind, props.id, props.field, action)
-    if (!active) return
+    const { id, field, kind } = props
+    const current = revision
+    let loginPassword: string | undefined
+    if (kind === 'databases') {
+      const confirmation = await ElMessageBox.prompt('请输入当前平台登录密码以验证身份', '查看或复制数据库凭据', {
+        inputType: 'password',
+        inputValidator: value => Boolean(value) || '请输入登录密码',
+        confirmButtonText: '验证',
+        cancelButtonText: '取消',
+        closeOnClickModal: false
+      }).catch(() => null)
+      if (!confirmation || current !== revision || !active || id !== props.id || document.hidden) return
+      loginPassword = confirmation.value
+    }
+    const plain = await assetApi.reveal(kind, id, field, action, loginPassword)
+    if (current !== revision || !active || document.hidden || id !== props.id || field !== props.field || kind !== props.kind) return
     if (action === 'COPY') {
       try {
         await copyText(plain)

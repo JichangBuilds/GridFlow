@@ -1,20 +1,23 @@
 import type { Prisma } from '@prisma/client'
 import {
+  hasPermission,
   isDatabaseOnlineSupported,
   type AssetDatabaseDTO,
   type DatabaseConnectionTestResultDTO,
   type DatabaseLinkedServiceDTO,
   type DatabaseQueryLogDTO,
-  type DatabaseServiceBindingInput,
-  type DatabaseSnippetDTO
+  type DatabaseServiceBindingInput
 } from '@proj-manager/shared'
 import { prisma } from '../../../lib/prisma.js'
+import { ASSET_SECRET_MASK } from '../../../lib/crypto.js'
+import { databaseKey, lockDatabase, type DatabaseActor } from './access.js'
 import { project, recordAssetAudit } from '../formatters.js'
 import { fail } from '../schema.js'
 import { getDriverForEngine, loadResolvedDatabaseTarget, withDatabaseTransport } from './connector.js'
 import { DatabaseOpError } from './sql-guard.js'
 
 export const databaseInclude = {
+  access: { select: { userId: true, allowExport: true } },
   project,
   server: { select: { id: true, name: true, ip: true, internalIp: true, env: true } },
   sshServer: { select: { id: true, name: true, ip: true, internalIp: true, sshPort: true } },
@@ -49,7 +52,8 @@ const ENV_SORT_RANK: Record<string, number> = {
 
 export function databaseDTO(
   row: DatabaseRowWithInclude,
-  canViewCloudAccount: boolean
+  canViewCloudAccount: boolean,
+  actor?: DatabaseActor
 ): AssetDatabaseDTO {
   const services: DatabaseLinkedServiceDTO[] = row.serviceLinks.map((link) => ({
     serviceId: link.service.id,
@@ -73,7 +77,13 @@ export function databaseDTO(
     databaseName: row.databaseName,
     username: row.username,
     hasPassword: Boolean(row.passwordEncrypted),
-    passwordMask: row.passwordMask,
+    passwordMask: row.passwordEncrypted ? ASSET_SECRET_MASK : null,
+    canExport: Boolean(actor?.isSuperAdmin || (hasPermission(actor, 'asset:database:export') &&
+      row.access?.some(g => g.userId === actor?.id && g.allowExport))),
+    ...(actor?.isSuperAdmin ? {
+      accessUserIds: row.access.map(g => g.userId),
+      exportUserIds: row.access.filter(g => g.allowExport).map(g => g.userId)
+    } : {}),
     useSsl: row.useSsl,
     connectionMode: row.connectionMode,
     serverId: row.serverId,
@@ -82,7 +92,7 @@ export function databaseDTO(
     sshPort: row.sshPort,
     sshAccount: row.sshAccount,
     hasSshPassword: Boolean(row.sshPasswordEncrypted),
-    sshPasswordMask: row.sshPasswordMask,
+    sshPasswordMask: row.sshPasswordEncrypted ? ASSET_SECRET_MASK : null,
     cloudAccountId: canViewCloudAccount ? row.cloudAccountId : null,
     projectId: row.projectId,
     isReadOnly: row.isReadOnly,
@@ -92,7 +102,7 @@ export function databaseDTO(
     lastCheckOk: row.lastCheckOk,
     lastCheckLatencyMs: row.lastCheckLatencyMs,
     lastCheckVersion: row.lastCheckVersion,
-    lastCheckError: row.lastCheckError,
+    lastCheckError: row.lastCheckError ? '连接失败，请重新测试以查看原因' : null,
     remark: row.remark,
     onlineSupported: isDatabaseOnlineSupported(row.engine),
     serviceCount: services.length,
@@ -185,16 +195,16 @@ export async function syncDatabaseServiceBindings(
 
 export async function testAndPersistDatabaseConnection(
   databaseId: number,
-  userId: number
+  actor: DatabaseActor
 ): Promise<DatabaseConnectionTestResultDTO> {
-  const target = await loadResolvedDatabaseTarget(databaseId, userId)
+  const target = await loadResolvedDatabaseTarget(databaseId, actor)
   const driver = getDriverForEngine(target.engine)
 
   let result: DatabaseConnectionTestResultDTO
   try {
     result = await withDatabaseTransport(target, (resolved) => driver.testConnection(resolved))
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
+    const msg = err instanceof DatabaseOpError ? err.message : '连接失败，请检查传输安全设置和凭据'
     result = {
       ok: false,
       latencyMs: 0,
@@ -205,24 +215,24 @@ export async function testAndPersistDatabaseConnection(
   }
 
   await prisma.assetDatabase.update({
-    where: { id: databaseId },
+    where: databaseKey(databaseId, actor),
     data: {
       lastCheckAt: new Date(result.checkedAt),
       lastCheckOk: result.ok,
       lastCheckLatencyMs: result.latencyMs,
       lastCheckVersion: result.version ? result.version.slice(0, 128) : undefined,
-      lastCheckError: result.ok ? null : result.message.slice(0, 1000)
+      lastCheckError: result.ok ? null : '连接失败'
     }
   })
 
   await recordAssetAudit(
     prisma,
-    userId,
+    actor.id,
     'DATABASE',
     databaseId,
     target.dbRecord.name,
     'TEST_CONNECTION',
-    result.ok ? `连接成功 (${result.latencyMs}ms)` : `连接失败：${result.message.slice(0, 200)}`
+    result.ok ? `连接成功 (${result.latencyMs}ms)` : '连接失败'
   )
 
   return result
@@ -230,12 +240,13 @@ export async function testAndPersistDatabaseConnection(
 
 export async function deleteDatabaseRecord(
   databaseId: number,
-  userId: number,
+  actor: DatabaseActor,
   force: boolean
 ): Promise<{ id: number; name: string }> {
   return prisma.$transaction(async (tx) => {
+    await lockDatabase(tx, databaseId, actor)
     const row = await tx.assetDatabase.findUnique({
-      where: { id: databaseId },
+      where: databaseKey(databaseId, actor),
       include: {
         serviceLinks: {
           include: {
@@ -268,7 +279,7 @@ export async function deleteDatabaseRecord(
     await tx.assetDatabase.delete({ where: { id: databaseId } })
     await recordAssetAudit(
       tx,
-      userId,
+      actor.id,
       'DATABASE',
       databaseId,
       row.name,
@@ -283,13 +294,11 @@ export async function recordQueryLog(input: {
   databaseId: number
   operatorId: number
   schemaName: string | null
-  sqlText: string
   statementType: 'SELECT' | 'SHOW' | 'EXPLAIN' | 'DML' | 'DDL' | 'OTHER'
   status: 'SUCCESS' | 'ERROR' | 'BLOCKED' | 'TIMEOUT' | 'CANCELLED'
   durationMs: number
   rowCount?: number | null
   affectedRows?: number | null
-  errorMessage?: string | null
   clientIp?: string | null
 }) {
   try {
@@ -298,18 +307,18 @@ export async function recordQueryLog(input: {
         databaseId: input.databaseId,
         operatorId: input.operatorId,
         schemaName: input.schemaName ? input.schemaName.slice(0, 128) : null,
-        sqlText: input.sqlText.slice(0, 100_000),
+        sqlText: `[${input.statementType}] 已脱敏`,
         statementType: input.statementType,
         status: input.status,
         durationMs: Math.max(0, Math.round(input.durationMs)),
         rowCount: input.rowCount ?? null,
         affectedRows: input.affectedRows ?? null,
-        errorMessage: input.errorMessage ? input.errorMessage.slice(0, 2000) : null,
+        errorMessage: null,
         clientIp: input.clientIp ? input.clientIp.slice(0, 64) : null
       }
     })
   } catch {
-    // Audit write failure should not crash query response
+    console.error('[数据库审计] 写入查询记录失败', { databaseId: input.databaseId, operatorId: input.operatorId })
   }
 }
 
@@ -328,37 +337,14 @@ export function queryLogDTO(
     operatorId: row.operatorId,
     operatorName: row.operator?.realName || '系统',
     schemaName: row.schemaName,
-    sqlText: row.sqlText,
+    sqlText: `[${row.statementType}] 已脱敏`,
     statementType: row.statementType,
     status: row.status,
     durationMs: row.durationMs,
     rowCount: row.rowCount,
     affectedRows: row.affectedRows,
-    errorMessage: row.errorMessage,
+    errorMessage: null,
     clientIp: row.clientIp,
     createdAt: row.createdAt.toISOString()
-  }
-}
-
-export function snippetDTO(
-  row: Prisma.AssetDatabaseSnippetGetPayload<{
-    include: { owner: { select: { realName: true } } }
-  }>,
-  currentUserId: number,
-  canManageAll: boolean
-): DatabaseSnippetDTO {
-  return {
-    id: row.id,
-    title: row.title,
-    databaseId: row.databaseId,
-    projectId: row.projectId,
-    sqlText: row.sqlText,
-    scope: row.scope,
-    ownerId: row.ownerId,
-    ownerName: row.owner?.realName || '系统',
-    remark: row.remark,
-    canEdit: canManageAll || row.ownerId === currentUserId,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString()
   }
 }

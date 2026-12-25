@@ -541,6 +541,16 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       updated_at: '最后更新时间'
     }
   },
+  asset_database_access: {
+    group: '资源台账管理',
+    tableComment: '数据库逐连接授权（须同时具备对应角色权限）',
+    columns: {
+      database_id: '已授权连接ID，连接删除时级联撤销',
+      user_id: '获授权的成员ID，用户删除时级联撤销',
+      allow_export: '是否额外批准该成员导出此库查询结果与数据字典',
+      created_at: '授权时间'
+    }
+  },
   asset_service_databases: {
     group: '资源台账管理',
     tableComment: '服务与数据库多对多关联表（记录微服务/应用连接的目标数据库与使用角色）',
@@ -560,13 +570,13 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       database_id: '目标数据库台账ID（关联 asset_databases.id，级联删除）',
       operator_id: '执行人用户ID（关联 users.id）',
       schema_name: '本次执行时选中的业务库/Schema 名称',
-      sql_text: '执行的完整 SQL 语句正文',
+      sql_text: '语句类型摘要，不保存 SQL 原文、注释或参数',
       statement_type: 'SQL 语句分类（SELECT/SHOW/EXPLAIN/DML/DDL/OTHER）',
       status: '执行结果状态（SUCCESS=成功, ERROR=执行报错, BLOCKED=安全策略拦截, TIMEOUT=执行超时, CANCELLED=手动取消）',
       duration_ms: '执行耗时（毫秒）',
       row_count: '查询结果返回行数（非查询语句为 NULL）',
       affected_rows: '写操作影响行数（只读查询为 NULL）',
-      error_message: '报错或拦截原因摘要',
+      error_message: '历史兼容字段，不保存原始错误信息',
       client_ip: '执行者客户端来源 IP 地址',
       created_at: '执行时间'
     }
@@ -579,8 +589,8 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       title: 'SQL 片段标题名称',
       database_id: '关联推荐数据库ID（关联 asset_databases.id，为空表示通用片段）',
       project_id: '关联项目/客户线ID（关联 projects.id，可选）',
-      sql_text: 'SQL 模板正文内容',
-      scope: '可见范围（PERSONAL=仅本人可见, TEAM=全团队共享）',
+      sql_text: '加密保存的 SQL 模板正文',
+      scope: '可见范围（PERSONAL=仅本人可见, TEAM=向该连接获授权的成员共享）',
       owner_id: '创建人用户ID（关联 users.id）',
       remark: '片段用途说明或参数提示',
       created_at: '创建时间',

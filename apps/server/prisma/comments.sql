@@ -411,6 +411,10 @@ ALTER TABLE `asset_databases`
   MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '最后更新时间',
   COMMENT = '数据库管理台账表（托管数据库连接地址、加密凭据、SSH 隧道、只读锁与探活状态）';
 
+-- 表：asset_database_access（数据库逐连接授权（须同时具备对应角色权限））
+ALTER TABLE `asset_database_access`
+  COMMENT = '数据库逐连接授权（须同时具备对应角色权限）';
+
 -- 表：asset_service_databases（服务与数据库多对多关联表（记录微服务/应用连接的目标数据库与使用角色））
 ALTER TABLE `asset_service_databases`
   MODIFY COLUMN `service_id` INTEGER NOT NULL COMMENT '关联服务ID（关联 asset_services.id，级联删除）',
@@ -426,13 +430,13 @@ ALTER TABLE `asset_database_query_logs`
   MODIFY COLUMN `database_id` INTEGER NOT NULL COMMENT '目标数据库台账ID（关联 asset_databases.id，级联删除）',
   MODIFY COLUMN `operator_id` INTEGER NULL COMMENT '执行人用户ID（关联 users.id）',
   MODIFY COLUMN `schema_name` VARCHAR(128) NULL COMMENT '本次执行时选中的业务库/Schema 名称',
-  MODIFY COLUMN `sql_text` MEDIUMTEXT NOT NULL COMMENT '执行的完整 SQL 语句正文',
+  MODIFY COLUMN `sql_text` MEDIUMTEXT NOT NULL COMMENT '语句类型摘要，不保存 SQL 原文、注释或参数',
   MODIFY COLUMN `statement_type` ENUM('SELECT', 'SHOW', 'EXPLAIN', 'DML', 'DDL', 'OTHER') NOT NULL DEFAULT 'SELECT' COMMENT 'SQL 语句分类（SELECT/SHOW/EXPLAIN/DML/DDL/OTHER）',
   MODIFY COLUMN `status` ENUM('SUCCESS', 'ERROR', 'BLOCKED', 'TIMEOUT', 'CANCELLED') NOT NULL DEFAULT 'SUCCESS' COMMENT '执行结果状态（SUCCESS=成功, ERROR=执行报错, BLOCKED=安全策略拦截, TIMEOUT=执行超时, CANCELLED=手动取消）',
   MODIFY COLUMN `duration_ms` INTEGER NOT NULL DEFAULT 0 COMMENT '执行耗时（毫秒）',
   MODIFY COLUMN `row_count` INTEGER NULL COMMENT '查询结果返回行数（非查询语句为 NULL）',
   MODIFY COLUMN `affected_rows` INTEGER NULL COMMENT '写操作影响行数（只读查询为 NULL）',
-  MODIFY COLUMN `error_message` TEXT NULL COMMENT '报错或拦截原因摘要',
+  MODIFY COLUMN `error_message` TEXT NULL COMMENT '历史兼容字段，不保存原始错误信息',
   MODIFY COLUMN `client_ip` VARCHAR(64) NULL COMMENT '执行者客户端来源 IP 地址',
   MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '执行时间',
   COMMENT = '数据库在线 SQL 执行审计与个人历史记录表';
@@ -443,8 +447,8 @@ ALTER TABLE `asset_database_snippets`
   MODIFY COLUMN `title` VARCHAR(120) NOT NULL COMMENT 'SQL 片段标题名称',
   MODIFY COLUMN `database_id` INTEGER NULL COMMENT '关联推荐数据库ID（关联 asset_databases.id，为空表示通用片段）',
   MODIFY COLUMN `project_id` INTEGER NULL COMMENT '关联项目/客户线ID（关联 projects.id，可选）',
-  MODIFY COLUMN `sql_text` MEDIUMTEXT NOT NULL COMMENT 'SQL 模板正文内容',
-  MODIFY COLUMN `scope` ENUM('PERSONAL', 'TEAM') NOT NULL DEFAULT 'PERSONAL' COMMENT '可见范围（PERSONAL=仅本人可见, TEAM=全团队共享）',
+  MODIFY COLUMN `sql_text` MEDIUMTEXT NOT NULL COMMENT '加密保存的 SQL 模板正文',
+  MODIFY COLUMN `scope` ENUM('PERSONAL', 'TEAM') NOT NULL DEFAULT 'PERSONAL' COMMENT '可见范围（PERSONAL=仅本人可见, TEAM=向该连接获授权的成员共享）',
   MODIFY COLUMN `owner_id` INTEGER NULL COMMENT '创建人用户ID（关联 users.id）',
   MODIFY COLUMN `remark` VARCHAR(255) NULL COMMENT '片段用途说明或参数提示',
   MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',

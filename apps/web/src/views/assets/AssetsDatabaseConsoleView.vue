@@ -94,7 +94,16 @@ async function loadAllOnlineDatabases() {
 }
 
 async function loadDatabaseAndSchemas(id: number) {
-  if (!Number.isInteger(id) || id <= 0) return
+  activeAbort?.abort()
+  activeAbort = null
+  running.value = explaining.value = false
+  currentDb.value = null
+  drawerOpen.value = quickSaveOpen.value = confirmWriteOpen.value = false
+  quickSaveSql.value = confirmWriteSql.value = ''
+  tabResults.value = {}
+  tabErrors.value = {}
+  tabs.value = [{ id: `tab-${++tabSeq}`, title: '查询 1', sql: '' }]
+  activeTabId.value = tabs.value[0].id
   loadingDb.value = true
   connectionError.value = ''
   schemas.value = []
@@ -103,9 +112,16 @@ async function loadDatabaseAndSchemas(id: number) {
   activeTableName.value = null
   activeTableMeta.value = null
   schemaCompletion.value = {}
+  if (!Number.isInteger(id) || id <= 0) {
+    loadingDb.value = false
+    connectionError.value = '数据库连接无效'
+    return
+  }
 
   try {
-    currentDb.value = await databaseApi.detail(id)
+    const nextDb = await databaseApi.detail(id)
+    if (id !== databaseId.value) return
+    currentDb.value = nextDb
     maxRows.value = currentDb.value.maxQueryRows || 500
     if (!currentDb.value.onlineSupported) {
       connectionError.value = `当前引擎（${DATABASE_ENGINE_META[currentDb.value.engine].label}）暂不支持在线 SQL 工作台`
@@ -124,7 +140,9 @@ async function fetchSchemas() {
   loadingSchemas.value = true
   connectionError.value = ''
   try {
-    const list = await databaseApi.listSchemas(currentDb.value.id)
+    const requestedId = currentDb.value.id
+    const list = await databaseApi.listSchemas(requestedId)
+    if (requestedId !== currentDb.value?.id) return
     schemas.value = list
     const preferred =
       (currentDb.value.databaseName && list.find((s) => s.name === currentDb.value?.databaseName)?.name) ||
@@ -146,7 +164,9 @@ async function fetchTables(schema: string) {
   if (!currentDb.value || !schema) return
   loadingTables.value = true
   try {
-    const list = await databaseApi.listTables(currentDb.value.id, schema)
+    const requestedId = currentDb.value.id
+    const list = await databaseApi.listTables(requestedId, schema)
+    if (requestedId !== currentDb.value?.id || schema !== activeSchema.value) return
     tables.value = list
     const nextComp: Record<string, string[]> = {}
     for (const t of list) {
@@ -190,7 +210,11 @@ async function handleSelectTable(tbl: DatabaseTableInfoDTO) {
   activeTableName.value = tbl.name
   loadingTableMeta.value = true
   try {
-    const meta = await databaseApi.getTableMeta(currentDb.value.id, activeSchema.value, tbl.name)
+    const database = currentDb.value
+    const schema = activeSchema.value
+    activeTableMeta.value = null
+    const meta = await databaseApi.getTableMeta(database.id, schema, tbl.name)
+    if (database !== currentDb.value || schema !== activeSchema.value || tbl.name !== activeTableName.value) return
     activeTableMeta.value = meta
     schemaCompletion.value = {
       ...schemaCompletion.value,
@@ -251,7 +275,8 @@ async function executeSql(
   const tabId = activeTabId.value
   running.value = true
   tabErrors.value[tabId] = ''
-  activeAbort = new AbortController()
+  const controller = new AbortController()
+  activeAbort = controller
   activeQueryId = null
 
   try {
@@ -264,14 +289,16 @@ async function executeSql(
         confirmed: extra?.confirmed,
         confirmDatabaseName: extra?.confirmDatabaseName
       },
-      activeAbort.signal
+      controller.signal
     )
+    if (activeAbort !== controller) return
     activeQueryId = res.queryId
     tabResults.value[tabId] = res
     if (res.columns.length === 0 && res.affectedRows != null) {
       ElMessage.success(`执行成功，影响 ${res.affectedRows} 行（${res.durationMs}ms）`)
     }
   } catch (err) {
+    if (activeAbort !== controller) return
     if (isAxiosError(err) && err.code === 'ERR_CANCELED') {
       tabErrors.value[tabId] = '已取消执行'
       return
@@ -290,9 +317,11 @@ async function executeSql(
     }
     tabErrors.value[tabId] = isAxiosError(err) ? err.response?.data?.message || 'SQL 执行失败' : 'SQL 执行失败'
   } finally {
-    running.value = false
-    activeAbort = null
-    activeQueryId = null
+    if (activeAbort === controller) {
+      running.value = false
+      activeAbort = null
+      activeQueryId = null
+    }
   }
 }
 
@@ -318,17 +347,20 @@ async function handleConfirmWrite() {
 async function handleExplain(sqlText: string) {
   if (!currentDb.value || !sqlText.trim()) return
   const tabId = activeTabId.value
+  const database = currentDb.value
   explaining.value = true
   tabErrors.value[tabId] = ''
   try {
-    tabResults.value[tabId] = await databaseApi.explainQuery(currentDb.value.id, {
+    const result = await databaseApi.explainQuery(database.id, {
       schema: activeSchema.value || undefined,
       sql: sqlText.trim()
     })
+    if (database === currentDb.value) tabResults.value[tabId] = result
   } catch (err) {
+    if (database !== currentDb.value) return
     tabErrors.value[tabId] = isAxiosError(err) ? err.response?.data?.message || 'EXPLAIN 执行失败' : 'EXPLAIN 失败'
   } finally {
-    explaining.value = false
+    if (database === currentDb.value) explaining.value = false
   }
 }
 
@@ -470,6 +502,7 @@ async function handleTestCurrent() {
         :selected-table="activeTableName"
         :loading-schemas="loadingSchemas"
         :loading-tables="loadingTables"
+        :can-export="Boolean(currentDb?.canExport)"
         :exporting-dict="exportingDict"
         @update:active-schema="handleSchemaChange"
         @refresh="activeSchema ? fetchTables(activeSchema) : fetchSchemas()"
@@ -490,7 +523,9 @@ async function handleTestCurrent() {
 
         <!-- Mode A: Table Structure & Data Preview -->
         <DbTableStructurePanel
+          :key="[databaseId, activeSchema, activeTableName].join('/')"
           v-if="activeTableName && currentDb && activeSchema"
+          :can-export="currentDb.canExport"
           :database-id="currentDb.id"
           :schema="activeSchema"
           :table="activeTableName"
@@ -505,6 +540,7 @@ async function handleTestCurrent() {
         <div v-else class="sql-split">
           <div class="sql-top-pane">
             <DbSqlEditorPanel
+              :key="databaseId"
               :tabs="tabs"
               :active-tab-id="activeTabId"
               :running="running"
@@ -550,7 +586,7 @@ async function handleTestCurrent() {
               :max-rows="activeResult?.maxRows"
               :statement-type="activeResult?.statementType"
               :warnings="activeResult?.warnings"
-              :can-export="Boolean(activeResult && ['SELECT', 'SHOW', 'EXPLAIN'].includes(activeResult.statementType))"
+              :can-export="Boolean(currentDb?.canExport && activeResult && ['SELECT', 'SHOW', 'EXPLAIN'].includes(activeResult.statementType))"
               :exporting="exporting"
               @export="handleExportResult"
             />
@@ -582,6 +618,7 @@ async function handleTestCurrent() {
           </el-radio-group>
         </el-form-item>
         <el-form-item label="SQL 语句" required>
+          <p class="text-xs text-slate-500">正文加密保存。共享后该库有查询权限的成员可查看，切勿填写真实密码或令牌。</p>
           <el-input v-model="quickSaveSql" type="textarea" :rows="5" class="font-mono-code" />
         </el-form-item>
       </el-form>

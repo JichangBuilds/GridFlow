@@ -1,10 +1,13 @@
 import crypto from 'node:crypto'
 import type { Duplex } from 'node:stream'
 import { Client } from 'ssh2'
-import { isDatabaseOnlineSupported, type DatabaseEngine } from '@proj-manager/shared'
+import { hasPermission, isDatabaseOnlineSupported, type DatabaseEngine } from '@proj-manager/shared'
 import { prisma } from '../../../lib/prisma.js'
 import { decryptAssetSecret } from '../../../lib/crypto.js'
 import { connectSsh, loadServerSshContext, ServerSshError } from '../server-logs.js'
+import { sshHostVerifier } from '../trusted-hosts.js'
+import { productionConnection, validateTransport } from './connection-policy.js'
+import { assertDatabasePermissions, databaseKey, type DatabaseActor } from './access.js'
 import { assertSafeHost } from './schema.js'
 import { DatabaseOpError } from './sql-guard.js'
 import type { DatabaseDriver, ResolvedDatabaseTarget } from './drivers/types.js'
@@ -44,7 +47,7 @@ function connectCustomSsh(host: string, port: number, username: string, password
       if (/authentication|auth/i.test(msg)) {
         reject(new DatabaseOpError(400, 'DB_SSH_FAILED', `自定义 SSH 跳板机认证失败（${host}:${port}），请检查账号密码`))
       } else {
-        reject(new DatabaseOpError(502, 'DB_SSH_FAILED', `无法连接自定义 SSH 跳板机（${host}:${port}）：${msg}`))
+        reject(new DatabaseOpError(502, 'DB_SSH_FAILED', `无法连接自定义 SSH 跳板机（${host}:${port}），请检查网络和主机指纹`))
       }
     }
     conn.once('ready', () => {
@@ -59,6 +62,7 @@ function connectCustomSsh(host: string, port: number, username: string, password
       port,
       username,
       password,
+      hostVerifier: sshHostVerifier(host, port),
       readyTimeout: SSH_TUNNEL_TIMEOUT_MS
     })
   })
@@ -76,7 +80,7 @@ function openSshForwardStream(
           new DatabaseOpError(
             502,
             'DB_SSH_FAILED',
-            `SSH 隧道转发至 ${destHost}:${destPort} 失败：${err.message || String(err)}`
+            `SSH 隧道转发至 ${destHost}:${destPort} 失败`
           )
         )
         return
@@ -88,15 +92,20 @@ function openSshForwardStream(
 
 export async function loadResolvedDatabaseTarget(
   databaseId: number,
-  userId: number
+  actor: DatabaseActor,
+  forExport = false
 ): Promise<ResolvedDatabaseTarget & { dbRecord: { id: number; name: string; env: 'PROD' | 'STAGING' | 'TEST' | 'GRAY'; isReadOnly: boolean; maxQueryRows: number; queryTimeoutSec: number } }> {
   const row = await prisma.assetDatabase.findUnique({
-    where: { id: databaseId }
+    where: databaseKey(databaseId, actor, forExport)
   })
   if (!row) {
     throw Object.assign(new Error('数据库连接记录不存在'), { statusCode: 404 })
   }
 
+  assertDatabasePermissions(actor, row)
+  if ((!actor.isSuperAdmin || productionConnection(row.env)) && !row.databaseName) {
+    throw new DatabaseOpError(403, 'DB_CONNECT_FAILED', '成员访问需要绑定单个业务库及专用数据库账号')
+  }
   let password = ''
   if (row.passwordEncrypted) {
     try {
@@ -107,7 +116,7 @@ export async function loadResolvedDatabaseTarget(
   }
 
   let sshPassword: string | null = null
-  if (row.sshPasswordEncrypted) {
+  if (row.connectionMode === 'SSH_CUSTOM' && row.sshPasswordEncrypted) {
     try {
       sshPassword = decryptAssetSecret(row.sshPasswordEncrypted)
     } catch {
@@ -120,6 +129,9 @@ export async function loadResolvedDatabaseTarget(
 
   return {
     databaseId: row.id,
+    env: row.env,
+    restrictSchema: !actor.isSuperAdmin || productionConnection(row.env),
+    allowWriteAccount: !row.isReadOnly && hasPermission(actor, 'asset:database:execute'),
     engine: row.engine,
     host: row.host,
     port: row.port,
@@ -133,7 +145,7 @@ export async function loadResolvedDatabaseTarget(
     sshPort: row.sshPort,
     sshAccount: row.sshAccount,
     sshPassword,
-    userId,
+    userId: actor.id,
     dbRecord: {
       id: row.id,
       name: row.name,
@@ -152,6 +164,7 @@ export async function withDatabaseTransport<T>(
   target: ResolvedDatabaseTarget,
   run: (resolved: ResolvedDatabaseTarget) => Promise<T>
 ): Promise<T> {
+  validateTransport(target)
   if (target.connectionMode === 'DIRECT') {
     return run({ ...target, usedSshTunnel: false, connectedSshHost: null })
   }

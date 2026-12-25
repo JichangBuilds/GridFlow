@@ -1,4 +1,7 @@
 import mysql, { type Connection, type ConnectionOptions, type FieldPacket, type OkPacket, type RowDataPacket } from 'mysql2'
+import { connect as connectTcp } from 'node:net'
+import { validateTransport } from '../connection-policy.js'
+import { assertSchema, assertScopedGrants, protectedValue, sensitiveColumn } from './mysql-privacy.js'
 import dayjs from 'dayjs'
 import type {
   DatabaseColumnMetaDTO,
@@ -100,7 +103,7 @@ function mapMysqlError(err: unknown, host: string, port: number): DatabaseOpErro
     return new DatabaseOpError(400, 'DB_AUTH_FAILED', `数据库认证失败（${host}:${port}），请检查账号或密码`)
   }
   if (code === 'ER_BAD_DB_ERROR' || e?.errno === 1049) {
-    return new DatabaseOpError(400, 'DB_CONNECT_FAILED', `指定的数据库不存在：${rawMsg}`)
+    return new DatabaseOpError(400, 'DB_CONNECT_FAILED', '指定的数据库不存在或无权访问')
   }
   if (code === 'ER_QUERY_INTERRUPTED' || code === 'ER_QUERY_TIMEOUT' || e?.errno === 3024 || e?.errno === 1317) {
     return new DatabaseOpError(408, 'DB_QUERY_TIMEOUT', 'SQL 执行超时或已被中止')
@@ -117,7 +120,9 @@ function mapMysqlError(err: unknown, host: string, port: number): DatabaseOpErro
   if (code === 'ENOTFOUND') {
     return new DatabaseOpError(502, 'DB_CONNECT_FAILED', `无法解析主机地址 ${host}`)
   }
-  return new DatabaseOpError(400, 'DB_CONNECT_FAILED', rawMsg)
+  if (/CERT|TLS|SSL/.test(code)) return new DatabaseOpError(400, 'DB_CONNECT_FAILED', '数据库 TLS 验证失败，请检查证书和主机名')
+  if (code === 'ER_PARSE_ERROR') return new DatabaseOpError(400, 'DB_CONNECT_FAILED', 'SQL 语法有误，请检查语句')
+  return new DatabaseOpError(400, 'DB_CONNECT_FAILED', '数据库操作失败，请检查连接、权限或语句')
 }
 
 function openConnection(
@@ -125,8 +130,12 @@ function openConnection(
   schemaOverride?: string | null
 ): Promise<Connection> {
   return new Promise((resolve, reject) => {
-    const dbName = schemaOverride !== undefined ? schemaOverride : target.databaseName
+    assertSchema(target, schemaOverride)
+    const host = validateTransport(target)
+    const dbName = target.restrictSchema ? target.databaseName : schemaOverride !== undefined ? schemaOverride : target.databaseName
     const opts: ConnectionOptions = {
+      host,
+      port: target.port,
       user: target.username,
       password: target.password,
       database: dbName || undefined,
@@ -136,14 +145,14 @@ function openConnection(
       supportBigNumbers: true,
       bigNumberStrings: true,
       charset: 'utf8mb4',
-      ssl: target.useSsl ? { rejectUnauthorized: false } : undefined
+      ssl: target.useSsl ? { rejectUnauthorized: true, verifyIdentity: true, minVersion: 'TLSv1.2' } : undefined
     }
 
     if (target.tunnelStream) {
       opts.stream = target.tunnelStream as unknown as ConnectionOptions['stream']
-    } else {
-      opts.host = target.host
-      opts.port = target.port
+    } else if (host !== target.host) {
+      // TCP 仍连接获批 IP，TLS 只使用受信配置中的证书域名。
+      opts.stream = connectTcp(target.port, target.host)
     }
 
     const conn = mysql.createConnection(opts)
@@ -167,7 +176,17 @@ function openConnection(
         reject(mapMysqlError(err, target.host, target.port))
         return
       }
-      resolve(conn)
+      if (!target.restrictSchema) return resolve(conn)
+      conn.query<RowDataPacket[]>({ sql: 'SHOW GRANTS', timeout: CONNECT_TIMEOUT_MS }, (grantError, rows) => {
+        try {
+          if (grantError) throw grantError
+          assertScopedGrants(rows.map(row => String(Object.values(row)[0])), target.databaseName!, Boolean(target.allowWriteAccount))
+          resolve(conn)
+        } catch (error) {
+          conn.destroy()
+          reject(mapMysqlError(error, target.host, target.port))
+        }
+      })
     })
   })
 }
@@ -220,7 +239,7 @@ export const mysqlDriver: DatabaseDriver = {
     try {
       const version = await withMysqlConn(target, target.databaseName, async (conn) => {
         const { rows } = await queryRows<RowDataPacket[]>(conn, 'SELECT VERSION() AS version')
-        return rows[0]?.version ? String(rows[0].version) : null
+        return String(rows[0]?.version ?? '').match(/^\d{1,3}\.\d{1,3}\.\d{1,4}/)?.[0] ?? null
       })
       const latencyMs = Math.max(1, Date.now() - start)
       return {
@@ -261,6 +280,7 @@ export const mysqlDriver: DatabaseDriver = {
          ORDER BY s.SCHEMA_NAME ASC`
       )
       return rows
+        .filter(r => !target.restrictSchema || r.name === target.databaseName)
         .map((r) => {
           const name = String(r.name)
           return {
@@ -371,7 +391,7 @@ export const mysqlDriver: DatabaseDriver = {
         dataType: String(r.dataType ?? ''),
         nullable: String(r.isNullable ?? '').toUpperCase() === 'YES',
         key: String(r.columnKey ?? ''),
-        defaultValue: r.defaultValue === null || r.defaultValue === undefined ? null : String(r.defaultValue),
+        defaultValue: target.restrictSchema || sensitiveColumn(String(r.name)) || r.defaultValue === null || r.defaultValue === undefined ? null : String(r.defaultValue),
         extra: String(r.extra ?? ''),
         comment: r.comment ? String(r.comment) : null,
         ordinalPosition: Number(r.ordinalPosition ?? 0)
@@ -405,7 +425,7 @@ export const mysqlDriver: DatabaseDriver = {
         tableType: String(tableInfo.tableType ?? '').toUpperCase().includes('VIEW') ? 'VIEW' : 'TABLE',
         engine: tableInfo.engine ? String(tableInfo.engine) : null,
         comment: tableInfo.comment ? String(tableInfo.comment) : null,
-        ddl,
+        ddl: target.restrictSchema || columns.some(c => sensitiveColumn(c.name)) ? '' : ddl,
         columns,
         indexes: Array.from(idxMap.values())
       }
@@ -423,7 +443,7 @@ export const mysqlDriver: DatabaseDriver = {
     const start = Date.now()
 
     return withMysqlConn(target, safeSchema, async (conn) => {
-      await queryRows(conn, 'SET SESSION TRANSACTION READ ONLY').catch(() => {})
+      await queryRows(conn, 'SET SESSION TRANSACTION READ ONLY')
 
       // Validate column names against actual table schema to guarantee zero injection
       const { rows: colRows } = await queryRows<RowDataPacket[]>(
@@ -439,6 +459,7 @@ export const mysqlDriver: DatabaseDriver = {
       const params: unknown[] = []
       let whereClause = ''
       if (options.filterColumn) {
+        if (sensitiveColumn(options.filterColumn)) throw new DatabaseOpError(403, 'SQL_READONLY', '敏感列不可筛选')
         if (!validCols.has(options.filterColumn)) {
           throw Object.assign(new Error(`筛选列 ${options.filterColumn} 不存在`), { statusCode: 400 })
         }
@@ -458,6 +479,7 @@ export const mysqlDriver: DatabaseDriver = {
 
       let orderClause = ''
       if (options.orderBy) {
+        if (sensitiveColumn(options.orderBy)) throw new DatabaseOpError(403, 'SQL_READONLY', '敏感列不可排序')
         if (!validCols.has(options.orderBy)) {
           throw Object.assign(new Error(`排序列 ${options.orderBy} 不存在`), { statusCode: 400 })
         }
@@ -507,8 +529,8 @@ export const mysqlDriver: DatabaseDriver = {
       }))
       const serialized = rows.map((row) => {
         const out: Record<string, unknown> = {}
-        for (const col of columns) {
-          out[col.name] = serializeCell(row[col.name])
+        for (const field of fields) {
+          out[field.name] = serializeCell(protectedValue(row[field.name], field, Boolean(target.restrictSchema)))
         }
         return out
       })
@@ -590,10 +612,12 @@ export const mysqlDriver: DatabaseDriver = {
           )
         }, timeoutMs)
 
-        const q = conn.query({ sql: options.sql, rowsAsArray: false })
+        let metadata: FieldPacket[] = []
+        const q = conn.query({ sql: options.sql, rowsAsArray: true })
 
         q.on('fields', (fields: FieldPacket[]) => {
           if (!Array.isArray(fields)) return
+          metadata = fields
           columns.length = 0
           const seen = new Map<string, number>()
           for (const f of fields) {
@@ -628,17 +652,13 @@ export const mysqlDriver: DatabaseDriver = {
             }
             return
           }
-          const rec = row as Record<string, unknown>
-          const out: Record<string, unknown> = {}
-          const keys = Object.keys(rec)
-          if (columns.length === keys.length) {
-            for (let i = 0; i < columns.length; i++) {
-              out[columns[i].name] = serializeCell(rec[keys[i]])
-            }
-          } else {
-            for (const key of keys) {
-              out[key] = serializeCell(rec[key])
-            }
+          if (!Array.isArray(row) || row.length !== metadata.length) {
+            done(new DatabaseOpError(400, 'DB_CONNECT_FAILED', '结果列信息不完整，已停止返回数据'))
+            return
+          }
+          const out: Record<string, unknown> = Object.create(null)
+          for (let i = 0; i < metadata.length; i++) {
+            out[columns[i].name] = serializeCell(protectedValue(row[i], metadata[i], Boolean(target.restrictSchema)))
           }
           rows.push(out)
         })

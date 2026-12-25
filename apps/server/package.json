@@ -6,6 +6,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.seed.json",
     "start": "node dist/index.js",
+    "test:mysql:security": "node --import tsx --test test/mysql-database-security.mjs",
     "test:mysql": "node --import tsx --test test/mysql.mjs",
     "test": "node --import tsx --test test/*.test.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",

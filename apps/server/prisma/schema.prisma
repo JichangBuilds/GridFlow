@@ -68,6 +68,7 @@ model User {
   serverSshCredentials UserServerSshCredential[]
   databaseQueryLogs    AssetDatabaseQueryLog[]
   databaseSnippets     AssetDatabaseSnippet[]
+  databaseAccess       AssetDatabaseAccess[]
 
   ownedFeedbackBoards   CustomerFeedbackBoard[] @relation("FeedbackBoardOwner")
   createdFeedbackItems  CustomerFeedbackItem[]  @relation("FeedbackItemCreator")
@@ -599,7 +600,7 @@ model AssetDatabase {
   username             String                      @db.VarChar(128)
   passwordEncrypted    String?                     @map("password_encrypted") @db.Text
   passwordMask         String?                     @map("password_mask") @db.VarChar(64)
-  useSsl               Boolean                     @default(false) @map("use_ssl")
+  useSsl               Boolean                     @default(true) @map("use_ssl")
   connectionMode       AssetDatabaseConnectionMode @default(DIRECT) @map("connection_mode")
   serverId             Int?                        @map("server_id")
   sshServerId          Int?                        @map("ssh_server_id")
@@ -629,6 +630,7 @@ model AssetDatabase {
   serviceLinks AssetServiceDatabase[]
   queryLogs    AssetDatabaseQueryLog[]
   snippets     AssetDatabaseSnippet[]
+  access       AssetDatabaseAccess[]
 
   @@index([engine])
   @@index([env])
@@ -638,6 +640,20 @@ model AssetDatabase {
   @@index([cloudAccountId])
   @@index([projectId])
   @@map("asset_databases")
+}
+
+model AssetDatabaseAccess {
+  databaseId  Int      @map("database_id")
+  userId      Int      @map("user_id")
+  allowExport Boolean  @default(false) @map("allow_export")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  database AssetDatabase @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([databaseId, userId])
+  @@index([userId])
+  @@map("asset_database_access")
 }
 
 model AssetServiceDatabase {

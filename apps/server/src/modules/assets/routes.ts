@@ -46,6 +46,8 @@ import { exportLedger } from './exporter.js'
 import { AliyunApiError, registerDomainRoutes } from './domains-routes.js'
 import { registerServerLogRoutes } from './server-logs-routes.js'
 import { ServerSshError } from './server-logs.js'
+import { limitSensitiveOperation } from './databases/sensitive-access.js'
+import { databaseScope } from './databases/access.js'
 import { registerDatabaseRoutes } from './databases/routes.js'
 import { DatabaseOpError } from './databases/sql-guard.js'
 
@@ -86,8 +88,12 @@ export async function assetRoutes(root: FastifyInstance) {
       const permAll = (codes: readonly PermissionCode[]) => ({
         preHandler: [app.requireAllPermissions(codes)]
       })
-      app.addHook('onSend', async (_req, reply) => {
+      app.addHook('onSend', async (req, reply) => {
         reply.header('Cache-Control', 'no-store')
+        const route = req.routeOptions.url
+        if (route?.startsWith('/api/assets/databases') && [403, 429].includes(reply.statusCode)) {
+          req.log.warn({ route, userId: req.user?.id, statusCode: reply.statusCode }, '数据库操作被安全策略拒绝')
+        }
       })
       app.setErrorHandler((error: Error & { statusCode?: number }, _req, reply) => {
         if (error instanceof AliyunApiError) {
@@ -106,7 +112,7 @@ export async function assetRoutes(root: FastifyInstance) {
         throw error // 交由全局处理参数、数据库与鉴权依赖异常
       })
       app.get('/summary', canReadAnyAsset, async (req) => assetSummary(prisma, req.user))
-      app.get('/servers', permAny(['asset:server:view', 'asset:service:manage', 'asset:database:manage'], '服务器'), async (req) => {
+      app.get('/servers', permAny(['asset:server:view', 'asset:service:manage'], '服务器'), async (req) => {
         const q = z
           .object({
             keyword,
@@ -147,7 +153,7 @@ export async function assetRoutes(root: FastifyInstance) {
         const row = await prisma.assetServer.findUniqueOrThrow({ where: { id }, include: serverInclude })
         const services = await prisma.assetService.findMany({
           where: { serverId: id },
-          include: serviceInclude,
+          include: serviceInclude(req.user),
           orderBy: { port: 'asc' }
         })
         return {
@@ -168,7 +174,7 @@ export async function assetRoutes(root: FastifyInstance) {
           .parse(req.query)
         const rows = await prisma.assetService.findMany({
           where,
-          include: serviceInclude,
+          include: serviceInclude(req.user),
           orderBy: { id: 'asc' }
         })
         const dtos = rows.map(serviceDTO)
@@ -287,16 +293,18 @@ export async function assetRoutes(root: FastifyInstance) {
                     ? await tx.assetService.update({ where: { id }, data })
                     : await tx.assetService.create({ data: { ...data, name: input.name! } })
                   if (databaseBindings !== undefined) {
+                    if (!hasPermission(req.user, 'asset:database:view')) fail(403, '缺少数据库访问权限')
+                    const scope = databaseScope(req.user)
                     const dedup = new Map(databaseBindings.map((b) => [b.databaseId, b]))
                     const dbIds = Array.from(dedup.keys())
                     if (dbIds.length > 0) {
                       const found = await tx.assetDatabase.findMany({
-                        where: { id: { in: dbIds } },
+                        where: { id: { in: dbIds }, AND: scope },
                         select: { id: true }
                       })
                       if (found.length !== dbIds.length) fail(400, '包含不存在的关联数据库，请刷新后重试')
                     }
-                    await tx.assetServiceDatabase.deleteMany({ where: { serviceId: row.id } })
+                    await tx.assetServiceDatabase.deleteMany({ where: { serviceId: row.id, database: scope } })
                     if (dbIds.length > 0) {
                       await tx.assetServiceDatabase.createMany({
                         data: dbIds.map((databaseId) => {
@@ -482,33 +490,19 @@ export async function assetRoutes(root: FastifyInstance) {
       })
       app.get('/excel/export', perm('asset:export'), async (req, reply) => {
         const { mode } = z.object({ mode: z.enum(['masked', 'full']).default('masked') }).parse(req.query)
-        const canExportFull = hasPermission(req.user, 'asset:export_full')
-        const canIncludeCloudAccounts =
-          mode === 'full' ? canExportFull : hasPermission(req.user, 'asset:cloud_account:view')
         if (mode === 'full') {
-          await recordAssetAudit(
-            prisma,
-            req.user.id,
-            'LEDGER',
-            null,
-            '台账导出',
-            'EXPORT_FULL',
-            canExportFull ? '完整备份' : '权限不足，已拒绝'
-          )
-          if (!canExportFull) fail(403, '当前账号缺少「导出完整明文台账」权限，请联系管理员配置')
+          await recordAssetAudit(prisma, req.user.id, 'LEDGER', null, '台账导出', 'EXPORT_FULL', '已拒绝明文批量导出')
+          fail(403, '已停用明文台账导出，请使用脱敏版')
         }
-        const buffer = await exportLedger(
-          canIncludeCloudAccounts,
-          mode === 'full',
-          hasPermission(req.user, 'asset:database:view')
-        )
+        limitSensitiveOperation(req, 'export')
+        const buffer = await exportLedger(req.user)
         return reply
           .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
           .header('Content-Disposition', `attachment; filename="assets-${mode}.xlsx"`)
           .send(buffer)
       })
       app.get('/audit-logs', perm('asset:audit:view'), async (req) => {
-        const { page, pageSize, ...where } = z
+        const { page, pageSize, ...filters } = z
           .object({
             targetType: z
               .enum(['LEDGER', 'SERVER', 'SERVICE', 'DATABASE', 'MINI_PROGRAM', 'CLOUD_ACCOUNT', 'DOMAIN', 'DNS_RECORD'])
@@ -520,11 +514,21 @@ export async function assetRoutes(root: FastifyInstance) {
           .parse(req.query)
         return prisma.$transaction(async tx => {
           const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
+          const where: Prisma.AssetAuditLogWhereInput = { ...filters }
+          if (!req.user.isSuperAdmin && (!filters.targetType || filters.targetType === 'DATABASE')) {
+            const authorized = await tx.assetDatabase.findMany({
+              where: databaseScope(req.user), select: { id: true }
+            })
+            where.OR = [
+              { targetType: { not: 'DATABASE' } },
+              { targetType: 'DATABASE', targetId: { in: authorized.map(row => row.id) } }
+            ]
+          }
           const total = await tx.assetAuditLog.count({ where })
           const skip = (page - 1) * pageSize
           if (skip >= total) return { total, items: [] }
           // 默认列表用时间索引覆盖分页；有筛选时沿用原条件，避免二次过滤。
-          const unfiltered = where.action === undefined && where.targetType === undefined
+          const unfiltered = !where.OR && where.action === undefined && where.targetType === undefined
           const keys = unfiltered ? await tx.assetAuditLog.findMany({
             select: { id: true, createdAt: true }, orderBy, skip, take: pageSize
           }) : null
@@ -533,7 +537,10 @@ export async function assetRoutes(root: FastifyInstance) {
             skip: keys ? undefined : skip, take: pageSize,
             orderBy, include: { operator: { select: { realName: true } } }
           })
-          return { total, items }
+          return { total, items: items.map(item => item.targetType === 'DATABASE' &&
+            ['SQL_WRITE', 'TEST_CONNECTION', 'DICT_EXPORT'].includes(item.action) &&
+            !/^(?:\[(?:DDL|DML|OTHER)\] 影响 \d+ 行|连接成功 \(\d+ms\)|连接失败|导出数据字典 \(\d+ 张表 · (?:markdown|xlsx)\))$/.test(item.detail ?? '')
+            ? { ...item, detail: null } : item) }
         })
       })
       registerDomainRoutes(app)

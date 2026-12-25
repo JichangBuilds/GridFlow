@@ -1,3 +1,5 @@
+import { ASSET_SECRET_MASK } from '../../lib/crypto.js'
+import { databaseScope, type DatabaseActor } from './databases/access.js'
 import dayjs from 'dayjs'
 import type {
   AssetAuditTargetType,
@@ -21,10 +23,11 @@ export const serverInclude = {
   cloudAccount: { select: { id: true, account: true, entityName: true } },
   _count: { select: { services: true } }
 } as const
-export const serviceInclude = {
+export const serviceInclude = (user: DatabaseActor) => ({
   project,
   server: { select: { id: true, name: true, ip: true, purpose: true, env: true } },
   databaseLinks: {
+    where: { database: databaseScope(user) },
     include: {
       database: {
         select: {
@@ -42,10 +45,10 @@ export const serviceInclude = {
     },
     orderBy: [{ usageRole: 'asc' }, { database: { name: 'asc' } }]
   }
-} satisfies Prisma.AssetServiceInclude
+} satisfies Prisma.AssetServiceInclude)
 
 export function serviceDTO(
-  row: Prisma.AssetServiceGetPayload<{ include: typeof serviceInclude }>
+  row: Prisma.AssetServiceGetPayload<{ include: ReturnType<typeof serviceInclude> }>
 ): AssetServiceDTO {
   const { databaseLinks, ...rest } = row
   return {
@@ -238,6 +241,8 @@ export function serverDTO(
     ...serverExpiry(row),
     expireAt: iso(row.expireAt),
     cloudAccount: admin ? cloudAccount : null,
+    sshPasswordMask: sshPasswordEncrypted ? ASSET_SECRET_MASK : null,
+    panelPasswordMask: panelPasswordEncrypted ? ASSET_SECRET_MASK : null,
     hasSshPassword: !!sshPasswordEncrypted,
     hasPanelPassword: !!panelPasswordEncrypted,
     serviceCount: _count.services
@@ -249,6 +254,7 @@ export function miniDTO<T extends AssetMiniProgram>(row: T) {
     ...data,
     ...miniExpiry(row),
     annualReviewDate: iso(row.annualReviewDate),
+    appSecretMask: appSecretEncrypted ? ASSET_SECRET_MASK : null,
     hasAppSecret: !!appSecretEncrypted
   }
 }
@@ -257,6 +263,8 @@ export function cloudDTO(row: Prisma.AssetCloudAccountGetPayload<{ include: type
   return {
     ...data,
     apiLastSyncAt: row.apiLastSyncAt ? row.apiLastSyncAt.toISOString() : null,
+    passwordMask: passwordEncrypted ? ASSET_SECRET_MASK : null,
+    apiAccessKeySecMask: apiAccessKeySecEnc ? ASSET_SECRET_MASK : null,
     hasPassword: !!passwordEncrypted,
     hasApiKey: Boolean(apiAccessKeyIdEnc && apiAccessKeySecEnc),
     serverCount: _count.servers,

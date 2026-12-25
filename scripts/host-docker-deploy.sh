@@ -75,12 +75,23 @@ if grep -qE '^FROM[[:space:]].*[[:space:]]AS[[:space:]]+runtime-base([[:space:]]
     echo "复用宿主机固定运行时基础镜像: ${RUNTIME_BASE_IMAGE}（跳过 apk 字体下载）"
   fi
 
-  DOCKERFILE=Dockerfile.runtime RUNTIME_BASE_IMAGE="$RUNTIME_BASE_IMAGE" \
-    $COMPOSE_CMD --env-file .env.production up -d --build
+  export RUNTIME_BASE_IMAGE
 else
   echo "当前 Dockerfile.runtime 未包含 runtime-base 阶段，回退为标准构建流程..."
-  DOCKERFILE=Dockerfile.runtime $COMPOSE_CMD --env-file .env.production up -d --build
 fi
+
+# 用待发镜像及实际容器环境复用启动校验。配置不完整时保留现有服务，不启动应用或执行迁移。
+export DOCKERFILE=Dockerfile.runtime
+$COMPOSE_CMD --env-file .env.production build proj-manager
+$COMPOSE_CMD --env-file .env.production run -T --rm --no-deps proj-manager node --input-type=module -e '
+  import { validateRuntimeSecurity } from "./apps/server/dist/config/env.js"
+  const { errors } = validateRuntimeSecurity()
+  if (errors.length) {
+    for (const message of errors) console.error("[Security]", message)
+    process.exit(1)
+  }
+'
+$COMPOSE_CMD --env-file .env.production up -d --no-build
 
 APP_PORT=$( (grep -E '^APP_PORT=' .env.production || true) | tail -n 1 | cut -d'=' -f2 | tr -d ' "\r' )
 APP_PORT=${APP_PORT:-3001}
