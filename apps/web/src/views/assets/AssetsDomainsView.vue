@@ -2,16 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import {
-  CircleCheck,
-  CircleClose,
-  Key,
-  Lock,
-  Plus,
-  Refresh,
-  Search,
-  Warning
-} from '@element-plus/icons-vue'
+import { Key, Lock, MoreFilled, Plus, Refresh, Search, Warning } from '@element-plus/icons-vue'
 import {
   assetDomainSourceLabels,
   type AliyunSyncSummaryDTO,
@@ -28,8 +19,8 @@ import AssetsHeaderBar from '@/components/assets/AssetsHeaderBar.vue'
 import CopyValue from '@/components/assets/CopyValue.vue'
 import DomainDnsDrawer from '@/components/assets/DomainDnsDrawer.vue'
 import DomainEditDialog from '@/components/assets/DomainEditDialog.vue'
+import DomainSyncResultDialog from '@/components/assets/DomainSyncResultDialog.vue'
 import ExpiryBadge from '@/components/assets/ExpiryBadge.vue'
-import AppDialog from '@/components/common/AppDialog.vue'
 import { DOMAIN_SOURCE_META, getSubjectPalette } from '@/components/assets/ui'
 
 const route = useRoute()
@@ -37,6 +28,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const assets = useAssetsStore()
 const workspace = useWorkspaceStore()
+const { projectColor } = useProjectColor()
 
 const accounts = ref<AssetDomainAccountSummaryDTO[]>([])
 const manualCount = ref(0)
@@ -53,15 +45,11 @@ const filters = reactive({
   onlyWarning: false
 })
 
-// Active DNS drawer & edit dialog
 const activeDnsDomain = ref<AssetDomainDTO | null>(null)
 const editDialogVisible = ref(false)
 const editingDomain = ref<AssetDomainDTO | null>(null)
-
-// Sync summary modal
 const syncSummary = ref<AliyunSyncSummaryDTO | null>(null)
 
-// Per-row NS check status
 const nsCheckingId = ref<number | null>(null)
 const nsResultMap = reactive<Record<number, DomainNsCheckResultDTO>>({})
 
@@ -75,7 +63,7 @@ function initSubjectFromQuery(): 'ALL' | 'MANUAL' | number {
   return 'ALL'
 }
 
-const { projectColor } = useProjectColor()
+const showSubjectColumn = computed(() => activeSubject.value === 'ALL')
 
 function orderedDomainProjects(row: AssetDomainDTO) {
   const list = row.projects?.length ? row.projects : row.project ? [row.project] : []
@@ -88,12 +76,12 @@ function orderedDomainProjects(row: AssetDomainDTO) {
 
 function visibleDomainProjects(row: AssetDomainDTO) {
   const list = orderedDomainProjects(row)
-  return list.length > 4 ? list.slice(0, 3) : list
+  return list.length > 3 ? list.slice(0, 2) : list
 }
 
 function hiddenDomainProjects(row: AssetDomainDTO) {
   const list = orderedDomainProjects(row)
-  return list.length > 4 ? list.slice(3) : []
+  return list.length > 3 ? list.slice(2) : []
 }
 
 const apiEnabledAccounts = computed(() => accounts.value.filter((a) => a.apiEnabled))
@@ -239,10 +227,17 @@ async function handleDeleteDomain(row: AssetDomainDTO) {
 }
 
 watch(
-  [activeSubject, () => filters.keyword, () => filters.projectId, () => filters.source, () => filters.onlyWarning, () => assets.revision],
+  [
+    activeSubject,
+    () => filters.keyword,
+    () => filters.projectId,
+    () => filters.source,
+    () => filters.onlyWarning,
+    () => assets.revision
+  ],
   (_v, _o, onCleanup) => {
     const timer = setTimeout(() => {
-      fetchDomains()
+      void fetchDomains()
     }, 100)
     onCleanup(() => clearTimeout(timer))
   }
@@ -285,22 +280,22 @@ onBeforeUnmount(() => {
 
     <div class="asset-body">
       <!-- Multi-Subject Switcher Strip -->
-      <div class="subject-strip">
+      <div class="asset-quick-strip">
         <button
           type="button"
-          class="subject-pill"
+          class="asset-quick-pill"
           :class="{ 'is-active': activeSubject === 'ALL' }"
           @click="activeSubject = 'ALL'"
         >
           <span>全部主体</span>
-          <span class="pill-cnt font-mono-code">{{ totalDomainCount }}</span>
+          <span class="asset-quick-cnt font-mono-code">{{ totalDomainCount }}</span>
         </button>
 
         <button
           v-for="acc in accounts"
           :key="acc.id"
           type="button"
-          class="subject-pill"
+          class="asset-quick-pill"
           :class="{ 'is-active': activeSubject === acc.id }"
           :title="`${acc.entityName}${acc.apiEnabled ? ' · 已接入 OpenAPI' : ' · 未接入 API'}${acc.apiDnsReadOnly ? ' · 主体只读锁' : ''}`"
           @click="activeSubject = acc.id"
@@ -314,19 +309,19 @@ onBeforeUnmount(() => {
           <el-icon v-if="acc.apiLastSyncStatus === 'FAILED'" :size="12" class="text-red-500">
             <Warning />
           </el-icon>
-          <span class="pill-cnt font-mono-code">{{ acc.domainCount }}</span>
+          <span class="asset-quick-cnt font-mono-code">{{ acc.domainCount }}</span>
         </button>
 
         <button
           v-if="manualCount > 0"
           type="button"
-          class="subject-pill"
+          class="asset-quick-pill"
           :class="{ 'is-active': activeSubject === 'MANUAL' }"
           @click="activeSubject = 'MANUAL'"
         >
           <span class="pill-dot" style="background: #94a3b8" />
           <span>手工登记</span>
-          <span class="pill-cnt font-mono-code">{{ manualCount }}</span>
+          <span class="asset-quick-cnt font-mono-code">{{ manualCount }}</span>
         </button>
 
         <el-button
@@ -342,7 +337,7 @@ onBeforeUnmount(() => {
         </el-button>
       </div>
 
-      <!-- Filter Bar -->
+      <!-- Clean Filter Bar -->
       <div class="asset-filter-bar">
         <el-input
           v-model="filters.keyword"
@@ -369,7 +364,7 @@ onBeforeUnmount(() => {
           size="small"
           clearable
           placeholder="托管方式"
-          style="width: 126px"
+          style="width: 122px"
         >
           <el-option v-for="(label, k) in assetDomainSourceLabels" :key="k" :value="k" :label="label" />
         </el-select>
@@ -407,29 +402,26 @@ onBeforeUnmount(() => {
 
         <div v-else class="ledger-scroll" :class="{ 'is-dimmed': loading }">
           <table
-            class="pm-grid-table pm-table-sticky-left pm-table-sticky-right"
-            :style="{ minWidth: auth.can('asset:domain:manage') ? '1168px' : '1092px' }"
+            class="pm-grid-table asset-ledger-table pm-table-sticky-left pm-table-sticky-right"
+            :style="{ minWidth: showSubjectColumn ? '960px' : '840px' }"
           >
             <colgroup>
-              <col style="width: 236px" />
-              <col class="subject-account-column" />
-              <col style="width: 132px" />
-              <col style="width: 200px" />
-              <col style="width: 84px" />
-              <col style="width: 144px" />
-              <col
-                class="domain-actions-column"
-                :class="{ 'has-admin-actions': auth.can('asset:domain:manage') }"
-              />
+              <col style="width: 248px" />
+              <col v-if="showSubjectColumn" style="width: 148px" />
+              <col style="width: 120px" />
+              <col style="width: 196px" />
+              <col style="width: 78px" />
+              <col style="width: 126px" />
+              <col style="width: 112px" />
             </colgroup>
 
             <thead>
               <tr>
                 <th>主域名 / 备注</th>
-                <th>所属阿里云主体</th>
+                <th v-if="showSubjectColumn">所属主体</th>
                 <th>托管方式</th>
                 <th>关联项目</th>
-                <th style="text-align: center">解析记录</th>
+                <th style="text-align: center">解析</th>
                 <th>到期时间</th>
                 <th>操作</th>
               </tr>
@@ -437,7 +429,7 @@ onBeforeUnmount(() => {
 
             <tbody>
               <tr v-if="rows.length === 0">
-                <td colspan="7" class="asset-empty-td">
+                <td :colspan="showSubjectColumn ? 7 : 6" class="asset-empty-td">
                   <div class="text-sm font-medium text-slate-600">
                     {{
                       hasActiveFilters
@@ -485,92 +477,78 @@ onBeforeUnmount(() => {
                 class="pm-grid-row"
                 :class="{ 'asset-row-muted': row.syncStatus === 'REMOVED' }"
               >
-                <!-- Domain Name & Badges & Remark -->
+                <!-- Domain Name & Restrained Micro Status Icons & Remark -->
                 <td class="pm-grid-cell">
                   <div class="asset-cell-stack">
-                    <div class="asset-cell-row">
+                    <div class="domain-title-line">
                       <button
                         type="button"
-                        class="domain-name-btn font-mono-code"
+                        class="domain-name-btn font-mono-code truncate"
                         :class="{ 'is-disabled': !row.canManageRecords }"
-                        :title="row.canManageRecords ? '点击打开阿里云解析管理大宽抽屉' : '当前域名不支持在线解析管理'"
+                        :title="row.canManageRecords ? '点击打开阿里云解析管理抽屉' : '当前域名不支持在线解析管理'"
                         @click="openDnsDrawer(row)"
                       >
                         {{ row.domainName }}
                       </button>
                       <CopyValue :value="row.domainName" icon-only subtle />
+                      <el-tooltip
+                        v-if="row.effectiveReadOnly"
+                        placement="top"
+                        :content="row.cloudAccount?.apiDnsReadOnly ? '主体级 DNS 只读保护锁已开启' : '单域名只读保护锁已开启'"
+                      >
+                        <span class="micro-icon is-lock"><el-icon :size="11"><Lock /></el-icon></span>
+                      </el-tooltip>
+                      <el-tooltip
+                        v-if="row.isMultiAccount"
+                        placement="top"
+                        content="该域名同时存在于多个阿里云主体，请点击更多菜单执行「NS 归属校验」确认生效主体"
+                      >
+                        <span class="micro-icon is-warn"><el-icon :size="11"><Warning /></el-icon></span>
+                      </el-tooltip>
                     </div>
 
-                    <div class="asset-cell-row">
-                      <span
-                        v-if="row.isMultiAccount"
-                        class="inline-tag tag-multi"
-                        title="该域名同时出现在多个阿里云主体账号中，请务必通过「NS 校验」确认哪个主体正在生效"
-                      >
-                        <el-icon :size="11"><Warning /></el-icon>
-                        <span>多主体并存</span>
-                      </span>
-
-                      <span v-if="row.syncStatus === 'REMOVED'" class="inline-tag tag-removed">
-                        云端已移除
-                      </span>
-
+                    <div
+                      v-if="row.remark || row.syncStatus === 'REMOVED' || nsResultMap[row.id]"
+                      class="domain-sub-line"
+                    >
+                      <span v-if="row.syncStatus === 'REMOVED'" class="micro-badge is-muted">已移除</span>
                       <span
                         v-if="nsResultMap[row.id]"
-                        class="inline-tag"
+                        class="micro-badge"
                         :class="
                           nsResultMap[row.id].status === 'MATCH'
-                            ? 'tag-ns-ok'
+                            ? 'is-ok'
                             : nsResultMap[row.id].status === 'MISMATCH'
-                              ? 'tag-ns-warn'
-                              : 'tag-removed'
+                              ? 'is-warn'
+                              : 'is-muted'
                         "
                         :title="nsResultMap[row.id].message"
                       >
                         {{
                           nsResultMap[row.id].status === 'MATCH'
-                            ? 'NS 生效中'
+                            ? 'NS 生效'
                             : nsResultMap[row.id].status === 'MISMATCH'
-                              ? 'NS 未指向此主体'
+                              ? 'NS 指向不一致'
                               : 'NS 待核对'
                         }}
                       </span>
-                    </div>
-
-                    <div v-if="row.remark" class="asset-secondary-text truncate" :title="row.remark">
-                      {{ row.remark }}
+                      <span v-if="row.remark" class="asset-secondary-text truncate" :title="row.remark">
+                        {{ row.remark }}
+                      </span>
                     </div>
                   </div>
                 </td>
 
-                <!-- Subject / Cloud Account -->
-                <td class="pm-grid-cell">
-                  <div class="asset-cell-stack">
-                    <div class="asset-cell-row">
-                      <span
-                        class="pm-pill compact-pill subject-account-pill"
-                        :title="row.cloudAccount?.entityName"
-                        :style="{
-                          color: getSubjectPalette(row.cloudAccountId, row.cloudAccount?.entityName || '手工登记').color,
-                          backgroundColor: getSubjectPalette(row.cloudAccountId, row.cloudAccount?.entityName || '手工登记').bg,
-                          borderColor: getSubjectPalette(row.cloudAccountId, row.cloudAccount?.entityName || '手工登记').border
-                        }"
-                      >
-                        <span
-                          class="pm-pill-dot"
-                          :style="{
-                            background: getSubjectPalette(row.cloudAccountId, row.cloudAccount?.entityName || '手工登记').dot
-                          }"
-                        />
-                        <span class="truncate">{{ row.cloudAccount?.entityName || '手工登记' }}</span>
-                      </span>
-                    </div>
-                    <div v-if="row.effectiveReadOnly" class="asset-cell-row">
-                      <span class="inline-tag tag-lock">
-                        <el-icon :size="10"><Lock /></el-icon>
-                        <span>{{ row.cloudAccount?.apiDnsReadOnly ? '主体只读锁' : '域名只读锁' }}</span>
-                      </span>
-                    </div>
+                <!-- Subject (auto-hidden when a specific subject pill is selected) -->
+                <td v-if="showSubjectColumn" class="pm-grid-cell">
+                  <div class="subject-clean" :title="row.cloudAccount?.entityName || '手工登记'">
+                    <span
+                      class="subject-dot"
+                      :style="{
+                        background: getSubjectPalette(row.cloudAccountId, row.cloudAccount?.entityName || '手工登记').dot
+                      }"
+                    />
+                    <span class="truncate">{{ row.cloudAccount?.entityName || '手工登记' }}</span>
                   </div>
                 </td>
 
@@ -578,14 +556,12 @@ onBeforeUnmount(() => {
                 <td class="pm-grid-cell">
                   <div class="asset-cell-stack">
                     <span
-                      class="pm-pill compact-pill self-start"
+                      class="asset-dot-label"
                       :style="{
-                        color: DOMAIN_SOURCE_META[row.source].color,
-                        backgroundColor: DOMAIN_SOURCE_META[row.source].bg,
-                        borderColor: DOMAIN_SOURCE_META[row.source].border
+                        color: row.source === 'DOMAIN_ONLY' ? DOMAIN_SOURCE_META.DOMAIN_ONLY.color : undefined
                       }"
                     >
-                      <span class="pm-pill-dot" :style="{ background: DOMAIN_SOURCE_META[row.source].dot }" />
+                      <span class="dot" :style="{ background: DOMAIN_SOURCE_META[row.source].dot }" />
                       <span>{{ DOMAIN_SOURCE_META[row.source].label }}</span>
                     </span>
                     <span v-if="row.versionCode" class="asset-secondary-text truncate">
@@ -640,7 +616,7 @@ onBeforeUnmount(() => {
 
                 <!-- Actions -->
                 <td class="pm-grid-cell">
-                  <div class="asset-action-group domain-actions">
+                  <div class="asset-action-group">
                     <el-button
                       link
                       type="primary"
@@ -648,24 +624,35 @@ onBeforeUnmount(() => {
                       :disabled="!row.canManageRecords"
                       @click="openDnsDrawer(row)"
                     >
-                      解析管理
+                      解析
                     </el-button>
-                    <el-button
-                      link
-                      type="primary"
-                      size="small"
-                      :loading="nsCheckingId === row.id"
-                      title="实时检查公网 NS 是否指向当前阿里云主体"
-                      @click="handleCheckNs(row)"
-                    >
-                      NS校验
-                    </el-button>
-                    <el-button v-if="auth.can('asset:domain:manage')" link type="primary" size="small" @click="openEditDomain(row)">
-                      编辑
-                    </el-button>
-                    <el-button v-if="auth.can('asset:domain:manage')" link type="danger" size="small" @click="handleDeleteDomain(row)">
-                      删除
-                    </el-button>
+                    <el-dropdown trigger="click" placement="bottom-end">
+                      <button
+                        type="button"
+                        class="asset-more-btn"
+                        aria-label="更多操作"
+                        :title="nsCheckingId === row.id ? '正在校验 NS...' : '更多操作'"
+                      >
+                        <el-icon :size="14"><MoreFilled /></el-icon>
+                      </button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item :disabled="nsCheckingId === row.id" @click="handleCheckNs(row)">
+                            {{ nsCheckingId === row.id ? 'NS 校验中...' : '公网 NS 归属校验' }}
+                          </el-dropdown-item>
+                          <el-dropdown-item v-if="auth.can('asset:domain:manage')" @click="openEditDomain(row)">
+                            编辑域名信息
+                          </el-dropdown-item>
+                          <el-dropdown-item
+                            v-if="auth.can('asset:domain:manage')"
+                            divided
+                            @click="handleDeleteDomain(row)"
+                          >
+                            <span class="text-red-600">从台账移除</span>
+                          </el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
                   </div>
                 </td>
               </tr>
@@ -675,7 +662,7 @@ onBeforeUnmount(() => {
 
         <footer class="ledger-footer">
           <span class="footer-hint">
-            全员可查看域名并在线维护未锁定的阿里云解析记录 · 点击域名或「解析管理」打开大宽解析抽屉 · 每次解析改动自动留痕审计
+            切换上方主体自动隐藏冗余主体列 · 点击域名或「解析」打开阿里云实时解析管理抽屉 · 每次改动自动审计留痕
           </span>
           <span class="footer-count font-mono-code">
             {{ hasActiveFilters ? `${rows.length} / ${totalDomainCount} 个` : `共 ${rows.length} 个` }}
@@ -684,7 +671,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Wide DNS Records Drawer -->
     <DomainDnsDrawer
       v-if="activeDnsDomain"
       :domain="activeDnsDomain"
@@ -692,7 +678,6 @@ onBeforeUnmount(() => {
       @updated="handleRefresh"
     />
 
-    <!-- Manual Create / Edit Domain Dialog -->
     <DomainEditDialog
       v-if="editDialogVisible"
       :domain="editingDomain"
@@ -701,46 +686,7 @@ onBeforeUnmount(() => {
       @saved="handleRefresh"
     />
 
-    <!-- Multi-Account Sync Result Dialog -->
-    <AppDialog
-      :model-value="Boolean(syncSummary)"
-      title="阿里云多主体域名同步结果"
-      size="sm"
-      mode="info"
-      @closed="syncSummary = null"
-    >
-      <div v-if="syncSummary" class="sync-result-body">
-        <div class="sync-overview">
-          <span>同步主体：<strong>{{ syncSummary.succeededAccounts }} / {{ syncSummary.totalAccounts }}</strong> 成功</span>
-          <span>新增：<strong class="text-emerald-700 font-mono-code">{{ syncSummary.created }}</strong></span>
-          <span>更新：<strong class="text-blue-600 font-mono-code">{{ syncSummary.updated }}</strong></span>
-          <span>云端移除：<strong class="text-slate-500 font-mono-code">{{ syncSummary.removed }}</strong></span>
-        </div>
-
-        <div class="sync-acc-list">
-          <div v-for="acc in syncSummary.accounts" :key="acc.cloudAccountId" class="sync-acc-card">
-            <div class="sync-acc-head">
-              <div class="flex items-center gap-2">
-                <el-icon :size="16" :class="acc.ok ? 'text-emerald-600' : 'text-red-500'">
-                  <CircleCheck v-if="acc.ok" />
-                  <CircleClose v-else />
-                </el-icon>
-                <span class="font-semibold text-sm text-slate-800">{{ acc.entityName }}</span>
-              </div>
-              <span v-if="acc.ok" class="text-xs text-slate-500 font-mono-code">
-                云解析 {{ acc.alidnsCount }} · 注册域 {{ acc.domainCount }} ｜ +{{ acc.created }} / ~{{ acc.updated }} / -{{ acc.removed }}
-              </span>
-            </div>
-            <div v-if="acc.error" class="sync-err">{{ acc.error }}</div>
-            <div v-for="w in acc.warnings" :key="w" class="sync-warn">{{ w }}</div>
-          </div>
-        </div>
-      </div>
-
-      <template #footer>
-        <el-button type="primary" @click="syncSummary = null">我知道了</el-button>
-      </template>
-    </AppDialog>
+    <DomainSyncResultDialog :summary="syncSummary" @close="syncSummary = null" />
   </div>
 </template>
 
@@ -763,45 +709,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.subject-strip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-
-.subject-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  background: #ffffff;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    border-color 140ms var(--ease-out-expo),
-    background-color 140ms var(--ease-out-expo),
-    color 140ms var(--ease-out-expo);
-}
-
-.subject-pill:hover {
-  border-color: var(--brand-primary);
-  color: var(--text-primary);
-}
-
-.subject-pill.is-active {
-  background: var(--brand-soft);
-  border-color: var(--brand-primary);
-  color: var(--brand-primary);
-  font-weight: 600;
-}
-
 .pill-dot {
   width: 7px;
   height: 7px;
@@ -814,19 +721,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.pill-cnt {
-  font-size: 11px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: oklch(0.955 0.008 250);
-  color: var(--text-secondary);
-}
-
-.subject-pill.is-active .pill-cnt {
-  background: oklch(0.9 0.05 258);
-  color: var(--brand-primary);
 }
 
 .asset-filter-bar {
@@ -882,25 +776,8 @@ onBeforeUnmount(() => {
 .ledger-scroll {
   flex: 1;
   min-height: 0;
-  container-type: inline-size;
   overflow: auto;
   transition: opacity 140ms ease;
-}
-
-.subject-account-column {
-  width: clamp(108px, 12cqw, 168px);
-}
-
-.domain-actions-column {
-  width: clamp(138px, 12cqw, 152px);
-}
-
-.domain-actions-column.has-admin-actions {
-  width: clamp(204px, 17cqw, 216px);
-}
-
-.domain-actions {
-  gap: 8px;
 }
 
 .ledger-scroll.is-dimmed {
@@ -932,12 +809,19 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
+.domain-title-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
 .domain-name-btn {
   border: none;
   background: transparent;
   padding: 0;
-  font-size: 13.5px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
@@ -953,14 +837,73 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
-.compact-pill {
-  padding: 1px 7px;
-  font-size: 11.5px;
-  line-height: 17px;
+.micro-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  flex-shrink: 0;
 }
 
-.subject-account-pill {
+.micro-icon.is-lock {
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.micro-icon.is-warn {
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.domain-sub-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.micro-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 17px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.micro-badge.is-ok {
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+.micro-badge.is-warn {
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.micro-badge.is-muted {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.subject-clean {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.subject-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .domain-project-list {
@@ -977,16 +920,14 @@ onBeforeUnmount(() => {
   max-width: 100%;
   padding: 1px 6px;
   border-radius: 5px;
-  border: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.004 250);
+  background: oklch(0.968 0.005 250);
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   line-height: 1.45;
 }
 
 .domain-project-chip.is-matched {
-  border-color: var(--brand-primary);
   background: var(--brand-soft);
   color: var(--brand-primary);
 }
@@ -1002,64 +943,22 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 1px 6px;
   border-radius: 5px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   background: #ffffff;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.45;
   cursor: default;
 }
 
-.inline-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 6px;
-  height: 18px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  border: 1px solid transparent;
-}
-
-.tag-multi {
-  background: #fffbeb;
-  color: #b45309;
-  border-color: #fde68a;
-}
-
-.tag-lock {
-  background: var(--status-warning-bg);
-  color: var(--status-warning-fg);
-  border-color: var(--status-warning-border);
-}
-
-.tag-removed {
-  background: #f1f5f9;
-  color: #64748b;
-  border-color: #cbd5e1;
-}
-
-.tag-ns-ok {
-  background: #f0fdf4;
-  color: #15803d;
-  border-color: #bbf7d0;
-}
-
-.tag-ns-warn {
-  background: #fff7ed;
-  color: #c2410c;
-  border-color: #fdba74;
-}
-
 .record-count-btn {
-  min-width: 32px;
-  height: 24px;
-  padding: 0 9px;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.97 0.006 250);
+  background: oklch(0.975 0.004 250);
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
@@ -1072,73 +971,12 @@ onBeforeUnmount(() => {
 
 .record-count-btn.is-clickable.has-records {
   background: var(--brand-soft);
-  border-color: oklch(0.82 0.08 258);
+  border-color: oklch(0.84 0.07 258);
   color: var(--brand-primary);
 }
 
 .record-count-btn.is-clickable:hover {
   border-color: var(--brand-primary);
   color: var(--brand-primary);
-}
-
-.sync-result-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.sync-overview {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: oklch(0.98 0.005 250);
-  border: 1px solid var(--border-subtle);
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
-.sync-acc-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 360px;
-  overflow-y: auto;
-}
-
-.sync-acc-card {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle);
-  background: #ffffff;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.sync-acc-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.sync-err {
-  font-size: 12px;
-  color: #b91c1c;
-  background: #fef2f2;
-  padding: 6px 8px;
-  border-radius: 6px;
-}
-
-.sync-warn {
-  font-size: 11.5px;
-  color: #92400e;
-  background: #fffbeb;
-  padding: 5px 8px;
-  border-radius: 6px;
 }
 </style>

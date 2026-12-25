@@ -264,7 +264,8 @@ export async function userRoutes(app: FastifyInstance, prisma = defaultPrisma) {
         data: {
           ...(parsed.data.username !== undefined ? { username: parsed.data.username } : {}),
           ...(parsed.data.realName !== undefined ? { realName: parsed.data.realName } : {}),
-          ...(parsed.data.isActive !== undefined ? { isActive: parsed.data.isActive } : {})
+          ...(parsed.data.isActive !== undefined ? { isActive: parsed.data.isActive } : {}),
+          ...(parsed.data.isActive === false ? { tokenVersion: { increment: 1 } } : {})
         }
       })
 
@@ -309,7 +310,14 @@ export async function userRoutes(app: FastifyInstance, prisma = defaultPrisma) {
 
     const nextPwd = parsed.data.password || generateTemporaryPassword()
     const passwordHash = await bcrypt.hash(nextPwd, 10)
-    await prisma.user.update({ where: { id }, data: { passwordHash } })
+    await prisma.user.update({
+      where: { id },
+      data: {
+        passwordHash,
+        tokenVersion: { increment: 1 }
+      }
+    })
+    invalidateRbacCache(id)
     return { message: '密码已重置', newPassword: nextPwd }
   })
 }

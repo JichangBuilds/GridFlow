@@ -56,6 +56,12 @@ import { lockSprints } from '../sprints/locks.js'
 import { projectSortAllocator, toDbDateOnly } from '../work-items/service.js'
 import { assertFeedbackReferences, loadReleaseItems } from './ownership.js'
 import { findLeakedInternalAttachments, sanitizePublicCustomerReply } from './attachment-guard.js'
+import { lockFeedbackBoard, lockFeedbackItems } from './locks.js'
+import {
+  checkPublicRateLimit,
+  extractPasscodeHeader,
+  verifyPublicSharePasscode
+} from './public-passcode.js'
 import { syncFeedbackByIds, syncFeedbackStatusById } from './sync.js'
 import {
   clearTencentDocsToken,
@@ -485,12 +491,6 @@ function generateShareToken(): string {
   return crypto.randomBytes(16).toString('hex')
 }
 
-function safeEqualPasscode(expected: string, actual: string): boolean {
-  const a = crypto.createHash('sha256').update(expected, 'utf8').digest()
-  const b = crypto.createHash('sha256').update(actual, 'utf8').digest()
-  return crypto.timingSafeEqual(a, b)
-}
-
 function suggestBoardCode(name: string): string {
   const pinyin = nameToFullPinyinUsername(name, 1)
     .replace(/[^a-z0-9]/gi, '')
@@ -515,31 +515,6 @@ async function ensureUniqueBoardCode(
     candidate = `${clean.slice(0, 20)}${i}`
   }
   return `${clean.slice(0, 16)}${crypto.randomBytes(2).toString('hex').toUpperCase()}`
-}
-
-// Per-IP sliding window rate limiter for public endpoints
-const publicRateBuckets = new Map<string, number[]>()
-
-function checkPublicRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
-  const now = Date.now()
-  const cutoff = now - windowMs
-  const existing = (publicRateBuckets.get(key) ?? []).filter((t) => t > cutoff)
-  if (existing.length >= maxRequests) {
-    publicRateBuckets.set(key, existing)
-    return false
-  }
-  existing.push(now)
-  publicRateBuckets.set(key, existing)
-
-  // Opportunistic cleanup to keep map small
-  if (publicRateBuckets.size > 500) {
-    for (const [k, list] of publicRateBuckets.entries()) {
-      const alive = list.filter((t) => t > cutoff)
-      if (alive.length === 0) publicRateBuckets.delete(k)
-      else publicRateBuckets.set(k, alive)
-    }
-  }
-  return true
 }
 
 export async function feedbackRoutes(
@@ -1161,6 +1136,9 @@ export async function feedbackRoutes(
     }
 
     const created = await prisma.$transaction(async (tx) => {
+      if (!(await lockFeedbackBoard(tx, d.boardId))) {
+        throw new HttpError(404, 'BOARD_NOT_FOUND', '客户反馈本不存在')
+      }
       await assertFeedbackReferences(tx, d.boardId, d)
       const maxAgg = await tx.customerFeedbackItem.aggregate({
         where: { boardId: d.boardId },
@@ -1233,6 +1211,9 @@ export async function feedbackRoutes(
     }
 
     const created = await prisma.$transaction(async (tx) => {
+      if (!(await lockFeedbackBoard(tx, boardId))) {
+        throw new HttpError(404, 'BOARD_NOT_FOUND', '客户反馈本不存在')
+      }
       await assertFeedbackReferences(tx, boardId, { sectionId })
       const maxAgg = await tx.customerFeedbackItem.aggregate({
         where: { boardId },
@@ -1664,6 +1645,7 @@ export async function feedbackRoutes(
     const manageAll = canManageAllWorkItems(request.user)
 
     const result = await prisma.$transaction(async (tx) => {
+      await lockFeedbackItems(tx, [id])
       const feedback = await tx.customerFeedbackItem.findUnique({
         where: { id },
         include: { board: { select: { name: true, code: true } } }
@@ -1829,6 +1811,7 @@ export async function feedbackRoutes(
           }
         }
 
+        await lockFeedbackItems(tx, d.ids)
         const feedbackRows = await tx.customerFeedbackItem.findMany({
           where: { id: { in: d.ids } },
           include: {
@@ -2336,6 +2319,10 @@ export async function feedbackRoutes(
         sectionMap.set(sName, createdSec.id)
         createdSections++
       }
+    }
+
+    if (!(await lockFeedbackBoard(tx, boardId))) {
+      throw new HttpError(404, 'BOARD_NOT_FOUND', '目标客户反馈本不存在')
     }
 
     const existingItems = await tx.customerFeedbackItem.findMany({
@@ -2959,11 +2946,6 @@ export async function feedbackRoutes(
     })
   }
 
-  function extractPasscodeHeader(request: { headers: Record<string, unknown> }): string {
-    const raw = request.headers['x-share-passcode']
-    return typeof raw === 'string' ? raw.trim() : ''
-  }
-
   app.get('/api/public/feedback/:token', async (request, reply) => {
     const token = String((request.params as { token: string }).token || '')
     const board = await loadSharedBoard(token)
@@ -2972,8 +2954,19 @@ export async function feedbackRoutes(
     }
 
     if (board.sharePasscode) {
+      const ip = clientIp(request) || 'unknown'
       const provided = extractPasscodeHeader(request)
-      if (!provided || !safeEqualPasscode(board.sharePasscode, provided)) {
+      const outcome = verifyPublicSharePasscode({
+        expectedPasscode: board.sharePasscode,
+        providedPasscode: provided,
+        ip,
+        token,
+        countMissingAsFailure: false
+      })
+      if (outcome === 'rate_limited') {
+        return reply.code(429).send({ message: '尝试次数过多，请稍后再试' })
+      }
+      if (outcome !== 'ok') {
         return {
           requiresPasscode: true,
           boardName: board.name,
@@ -3064,14 +3057,24 @@ export async function feedbackRoutes(
     }
 
     const ip = clientIp(request) || 'unknown'
-    if (!checkPublicRateLimit(`verify:${ip}:${token}`, 20, 10 * 60 * 1000)) {
+    if (!checkPublicRateLimit(`verify:${ip}:${token}`, 60, 10 * 60 * 1000)) {
       return reply.code(429).send({ message: '尝试次数过多，请稍后再试' })
     }
 
     const parsed = z.object({ passcode: z.string().trim() }).safeParse(request.body)
     const provided = parsed.success ? parsed.data.passcode : ''
 
-    if (board.sharePasscode && !safeEqualPasscode(board.sharePasscode, provided)) {
+    const outcome = verifyPublicSharePasscode({
+      expectedPasscode: board.sharePasscode,
+      providedPasscode: provided,
+      ip,
+      token,
+      countMissingAsFailure: true
+    })
+    if (outcome === 'rate_limited') {
+      return reply.code(429).send({ message: '尝试次数过多，请稍后再试' })
+    }
+    if (outcome !== 'ok') {
       return reply.code(403).send({ message: '访问码不正确，请核对后重试' })
     }
 
@@ -3087,14 +3090,23 @@ export async function feedbackRoutes(
     if (!board.allowPublicSubmit) {
       return reply.code(403).send({ message: '当前跟踪表为只读模式，暂未开放客户在线提交' })
     }
+    const ip = clientIp(request) || 'unknown'
     if (board.sharePasscode) {
-      const provided = extractPasscodeHeader(request)
-      if (!provided || !safeEqualPasscode(board.sharePasscode, provided)) {
+      const outcome = verifyPublicSharePasscode({
+        expectedPasscode: board.sharePasscode,
+        providedPasscode: extractPasscodeHeader(request),
+        ip,
+        token,
+        countMissingAsFailure: true
+      })
+      if (outcome === 'rate_limited') {
+        return reply.code(429).send({ message: '尝试次数过多，请稍后再试' })
+      }
+      if (outcome !== 'ok') {
         return reply.code(403).send({ message: '访问码无效，请重新验证' })
       }
     }
 
-    const ip = clientIp(request) || 'unknown'
     if (!checkPublicRateLimit(`submit:${ip}:${token}`, 20, 10 * 60 * 1000)) {
       return reply.code(429).send({ message: '提交过于频繁，请稍后再试' })
     }
@@ -3113,6 +3125,9 @@ export async function feedbackRoutes(
     }
 
     const created = await prisma.$transaction(async (tx) => {
+      if (!(await lockFeedbackBoard(tx, board.id))) {
+        throw new HttpError(404, 'BOARD_NOT_FOUND', '该分享链接已失效或已关闭访问')
+      }
       const maxAgg = await tx.customerFeedbackItem.aggregate({
         where: { boardId: board.id },
         _max: { seqNo: true, sortOrder: true }
@@ -3172,14 +3187,23 @@ export async function feedbackRoutes(
     if (!board || !board.allowPublicSubmit) {
       return reply.code(403).send({ message: '当前页面未开放图片上传' })
     }
+    const ip = clientIp(request) || 'unknown'
     if (board.sharePasscode) {
-      const provided = extractPasscodeHeader(request)
-      if (!provided || !safeEqualPasscode(board.sharePasscode, provided)) {
+      const outcome = verifyPublicSharePasscode({
+        expectedPasscode: board.sharePasscode,
+        providedPasscode: extractPasscodeHeader(request),
+        ip,
+        token,
+        countMissingAsFailure: true
+      })
+      if (outcome === 'rate_limited') {
+        return reply.code(429).send({ message: '尝试次数过多，请稍后再试' })
+      }
+      if (outcome !== 'ok') {
         return reply.code(403).send({ message: '访问码无效，请重新验证' })
       }
     }
 
-    const ip = clientIp(request) || 'unknown'
     if (!checkPublicRateLimit(`upload:${ip}:${token}`, 30, 10 * 60 * 1000)) {
       return reply.code(429).send({ message: '图片上传过于频繁，请稍后再试' })
     }
@@ -3217,14 +3241,23 @@ export async function feedbackRoutes(
     if (!board || !board.allowPublicSubmit) {
       return reply.code(403).send({ message: '当前页面未开放附件上传' })
     }
+    const ip = clientIp(request) || 'unknown'
     if (board.sharePasscode) {
-      const provided = extractPasscodeHeader(request)
-      if (!provided || !safeEqualPasscode(board.sharePasscode, provided)) {
+      const outcome = verifyPublicSharePasscode({
+        expectedPasscode: board.sharePasscode,
+        providedPasscode: extractPasscodeHeader(request),
+        ip,
+        token,
+        countMissingAsFailure: true
+      })
+      if (outcome === 'rate_limited') {
+        return reply.code(429).send({ message: '尝试次数过多，请稍后再试' })
+      }
+      if (outcome !== 'ok') {
         return reply.code(403).send({ message: '访问码无效，请重新验证' })
       }
     }
 
-    const ip = clientIp(request) || 'unknown'
     if (!checkPublicRateLimit(`upload-file:${ip}:${token}`, 20, 10 * 60 * 1000)) {
       return reply.code(429).send({ message: '附件上传过于频繁，请稍后再试' })
     }

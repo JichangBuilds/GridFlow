@@ -2,9 +2,57 @@ import type { Prisma } from '@prisma/client'
 import dayjs from 'dayjs'
 import { z } from 'zod'
 import {
-  DONE_STATUSES, getLocalTodayDateOnly, type WorkItemType, type WorkItemPriority, type WorkItemStatus
+  DONE_STATUSES,
+  getLocalTodayDateOnly,
+  WORK_ITEM_PRIORITY_LIST,
+  WORK_ITEM_STATUS_LIST,
+  WORK_ITEM_TYPE_LIST,
+  type WorkItemPriority,
+  type WorkItemStatus,
+  type WorkItemType
 } from '@proj-manager/shared'
+import { HttpError } from '../../lib/errors.js'
 import { toDbDateOnly } from './service.js'
+
+const ALLOWED_TYPES = new Set<string>(WORK_ITEM_TYPE_LIST.map((x) => x.value))
+const ALLOWED_PRIORITIES = new Set<string>(WORK_ITEM_PRIORITY_LIST.map((x) => x.value))
+const ALLOWED_STATUSES = new Set<string>(WORK_ITEM_STATUS_LIST.map((x) => x.value))
+
+/** 将 YYYY-MM 转为与 MySQL @db.Date（UTC 零点）精确对齐的起止 Date 边界 */
+export function buildUtcDateRangeForMonth(month: string): { start: Date; end: Date } | null {
+  const match = month.match(/^(\d{4})-(\d{2})$/)
+  if (!match) return null
+  const year = Number(match[1])
+  const monthNum = Number(match[2])
+  if (monthNum < 1 || monthNum > 12) return null
+  return {
+    start: new Date(Date.UTC(year, monthNum - 1, 1)),
+    end: new Date(Date.UTC(year, monthNum, 0))
+  }
+}
+
+/** 将 YYYY 转为与 MySQL @db.Date（UTC 零点）精确对齐的起止 Date 边界 */
+export function buildUtcDateRangeForYear(yearStr: string): { start: Date; end: Date } | null {
+  if (!/^\d{4}$/.test(yearStr)) return null
+  const year = Number(yearStr)
+  return {
+    start: new Date(Date.UTC(year, 0, 1)),
+    end: new Date(Date.UTC(year, 11, 31))
+  }
+}
+
+function parseCsvEnumValues<T extends string>(
+  raw: string | undefined,
+  allowed: Set<string>,
+  label: string
+): T[] {
+  const values = parseCsvStrings(raw)
+  const invalid = values.filter((v) => !allowed.has(v))
+  if (invalid.length > 0) {
+    throw new HttpError(400, 'INVALID_QUERY_ENUM', `筛选参数「${label}」包含非法取值：${invalid.join(', ')}`)
+  }
+  return values as T[]
+}
 
 // GET 使用逗号分隔参数；汇报 POST 同时兼容原有数值、数组和布尔值。
 const id = z.number().int().positive()
@@ -102,10 +150,10 @@ export function buildWorkItemWhere(q: WorkItemQuery, userId: number): Prisma.Wor
     andConditions.push({ moduleName: { contains: q.moduleName.trim() } })
   }
 
-  const types = parseCsvStrings(q.types) as WorkItemType[]
+  const types = parseCsvEnumValues<WorkItemType>(q.types, ALLOWED_TYPES, '类型')
   if (types.length) andConditions.push({ type: { in: types } })
 
-  const priorities = parseCsvStrings(q.priorities) as WorkItemPriority[]
+  const priorities = parseCsvEnumValues<WorkItemPriority>(q.priorities, ALLOWED_PRIORITIES, '优先级')
   if (priorities.length) andConditions.push({ priority: { in: priorities } })
 
   if (q.onlyMine === 'true') {
@@ -127,7 +175,7 @@ export function buildWorkItemWhere(q: WorkItemQuery, userId: number): Prisma.Wor
     }
   }
 
-  const statuses = parseCsvStrings(q.statuses) as WorkItemStatus[]
+  const statuses = parseCsvEnumValues<WorkItemStatus>(q.statuses, ALLOWED_STATUSES, '状态')
   if (statuses.length) {
     andConditions.push({ status: { in: statuses } })
   }
@@ -177,13 +225,16 @@ export function buildWorkItemWhere(q: WorkItemQuery, userId: number): Prisma.Wor
     })
   }
 
-  if (q.month && /^\d{4}-\d{2}$/.test(q.month)) {
-    const mStart = dayjs(`${q.month}-01`).startOf('month').toDate()
-    const mEnd = dayjs(`${q.month}-01`).endOf('month').toDate()
+  const monthDateRange = q.month ? buildUtcDateRangeForMonth(q.month) : null
+  const yearDateRange = !monthDateRange && q.year ? buildUtcDateRangeForYear(q.year) : null
+
+  if (monthDateRange && q.month) {
+    const createdStart = dayjs(`${q.month}-01`).startOf('month').toDate()
+    const createdEnd = dayjs(`${q.month}-01`).endOf('month').toDate()
     const ymCompact = q.month.replace('-', '')
     andConditions.push({
       OR: [
-        { sprint: { startDate: { gte: mStart, lte: mEnd } } },
+        { sprint: { startDate: { gte: monthDateRange.start, lte: monthDateRange.end } } },
         {
           AND: [
             { sprintId: null },
@@ -193,7 +244,7 @@ export function buildWorkItemWhere(q: WorkItemQuery, userId: number): Prisma.Wor
                 {
                   AND: [
                     { NOT: { code: { contains: '-20' } } },
-                    { createdAt: { gte: mStart, lte: mEnd } }
+                    { createdAt: { gte: createdStart, lte: createdEnd } }
                   ]
                 }
               ]
@@ -202,12 +253,12 @@ export function buildWorkItemWhere(q: WorkItemQuery, userId: number): Prisma.Wor
         }
       ]
     })
-  } else if (q.year && /^\d{4}$/.test(q.year)) {
-    const yStart = dayjs(`${q.year}-01-01`).startOf('year').toDate()
-    const yEnd = dayjs(`${q.year}-12-31`).endOf('year').toDate()
+  } else if (yearDateRange && q.year) {
+    const createdStart = dayjs(`${q.year}-01-01`).startOf('year').toDate()
+    const createdEnd = dayjs(`${q.year}-12-31`).endOf('year').toDate()
     andConditions.push({
       OR: [
-        { sprint: { startDate: { gte: yStart, lte: yEnd } } },
+        { sprint: { startDate: { gte: yearDateRange.start, lte: yearDateRange.end } } },
         {
           AND: [
             { sprintId: null },
@@ -217,7 +268,7 @@ export function buildWorkItemWhere(q: WorkItemQuery, userId: number): Prisma.Wor
                 {
                   AND: [
                     { NOT: { code: { contains: '-20' } } },
-                    { createdAt: { gte: yStart, lte: yEnd } }
+                    { createdAt: { gte: createdStart, lte: createdEnd } }
                   ]
                 }
               ]

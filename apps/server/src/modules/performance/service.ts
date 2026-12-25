@@ -8,6 +8,7 @@ import type {
 } from '@prisma/client'
 import dayjs from 'dayjs'
 import {
+  computeMemberAvgScore,
   computeMemberRankingsAndRules,
   computeWeightedTaskScore,
   DEFAULT_SELF_WEIGHT,
@@ -36,6 +37,7 @@ import {
 } from '@proj-manager/shared'
 import { formatDateOnly } from '../../lib/formatters.js'
 import { HttpError } from '../../lib/errors.js'
+import { lockPerformanceCycle } from './locks.js'
 
 type DbClient = PrismaClient | Prisma.TransactionClient
 
@@ -414,6 +416,10 @@ export async function recomputeCycleStats(
   cycleId: number,
   options?: { memberReviewIds?: number[] }
 ): Promise<number[]> {
+  // 锁定周期行，确保多人并发打分时的均分与排名/等第重算严格串行化
+  const lockedCycle = await lockPerformanceCycle(tx, cycleId)
+  if (!lockedCycle) return []
+
   const [cycle, memberReviews] = await Promise.all([
     tx.performanceCycle.findUnique({
       where: { id: cycleId },
@@ -571,10 +577,7 @@ export async function recomputeCycleStats(
       managerScoredTaskCount > 0
         ? roundPerformanceScore(managerTotal / managerScoredTaskCount, 2)
         : null
-    const avgScore =
-      taskCount > 0 && scoredTaskCount > 0
-        ? roundPerformanceScore(roundedTotal / taskCount, 2)
-        : null
+    const avgScore = taskCount > 0 ? computeMemberAvgScore(roundedTotal, scoredTaskCount) : null
 
     return {
       mr,
@@ -693,6 +696,12 @@ export async function syncCycleSnapshot(
     memberUserIds?: number[]
   }
 ): Promise<{ addedTasks: number; updatedTasks: number; removedTasks: number }> {
+  const lockedCycle = await lockPerformanceCycle(tx, cycleId)
+  if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+  if (lockedCycle.status === 'FINALIZED') {
+    throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，请先解封后再同步或修改')
+  }
+
   const cycle = await tx.performanceCycle.findUnique({
     where: { id: cycleId },
     include: {
@@ -701,9 +710,6 @@ export async function syncCycleSnapshot(
     }
   })
   if (!cycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
-  if (cycle.status === 'FINALIZED') {
-    throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，请先解封后再同步或修改')
-  }
 
   let activeSprintIds: number[]
   if (options?.sprintIds !== undefined) {
@@ -922,10 +928,7 @@ export async function fillReferenceScores(
   operatorId: number,
   memberReviewId?: number
 ): Promise<{ filledCount: number; updatedTaskIds: number[] }> {
-  const cycle = await tx.performanceCycle.findUnique({
-    where: { id: cycleId },
-    select: { id: true, status: true }
-  })
+  const cycle = await lockPerformanceCycle(tx, cycleId)
   if (!cycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
   if (cycle.status === 'FINALIZED') {
     throw new HttpError(409, 'CYCLE_FINALIZED', '已定稿归档的周期不可修改打分')

@@ -21,13 +21,14 @@ import {
   computeLifecycleTimestampPatch,
   createWorkItems,
   deleteWorkItems,
+  lockWorkItemRows,
   returnWorkItemsToFeedback,
   toDbDateOnly
 } from './service.js'
 import { formatDateOnly, formatWorkItem, WORK_ITEM_INCLUDE } from '../../lib/formatters.js'
 import { syncFeedbackStatusesByWorkItems } from '../feedback/sync.js'
 import { lockSprints } from '../sprints/locks.js'
-import { Prisma, type WorkItem } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { buildWorkItemWhere, codeLookup, workItemFilterSchema } from './query.js'
 
 const dueDateSchema = z
@@ -147,13 +148,6 @@ async function lockAndCheckSprints(
   }
 
   return byId
-}
-
-async function lockBatchRows(tx: Prisma.TransactionClient, ids: number[]) {
-  return tx.$queryRaw<Array<Pick<WorkItem, 'id' | 'ownerId' | 'createdById' | 'sprintId' | 'status' | 'completedAt' | 'releasedAt'>>>`
-    SELECT id, owner_id AS ownerId, created_by_id AS createdById, sprint_id AS sprintId,
-           status, completed_at AS completedAt, released_at AS releasedAt
-    FROM work_items WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`
 }
 
 export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrisma) {
@@ -324,18 +318,24 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         targetActionLabel: '将需求排入该迭代'
       })
 
+      const [lockedRow] = await lockWorkItemRows(tx, [id])
+      if (!lockedRow) throw new HttpError(404, 'NOT_FOUND', '需求不存在')
+      if (lockedRow.sprintId !== null && !lockedSprints.has(lockedRow.sprintId)) {
+        throw new HttpError(409, 'SPRINT_CHANGED', '需求排期已变更，请刷新后重试')
+      }
+
       const existing = await tx.workItem.findUnique({
         where: { id },
         include: WORK_ITEM_INCLUDE
       })
       if (!existing) throw new HttpError(404, 'NOT_FOUND', '需求不存在')
 
-      const effectiveSprintStatus = existing.sprintId
-        ? (lockedSprints.get(existing.sprintId)?.status ?? existing.sprint?.status ?? null)
+      const effectiveSprintStatus = lockedRow.sprintId
+        ? (lockedSprints.get(lockedRow.sprintId)?.status ?? existing.sprint?.status ?? null)
         : null
       const permTarget = {
-        ownerId: existing.ownerId,
-        createdById: existing.createdById,
+        ownerId: lockedRow.ownerId,
+        createdById: lockedRow.createdById,
         sprintStatus: effectiveSprintStatus
       }
       const patch = { ...parsed.data }
@@ -363,9 +363,9 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
 
       // Smart sprint <-> status linkage when status isn't explicitly overridden
       if (patch.sprintId !== undefined && patch.status === undefined) {
-        if (patch.sprintId !== null && existing.status === 'UNSCHEDULED') {
+        if (patch.sprintId !== null && lockedRow.status === 'UNSCHEDULED') {
           patch.status = 'NOT_STARTED'
-        } else if (patch.sprintId === null && existing.status === 'NOT_STARTED') {
+        } else if (patch.sprintId === null && lockedRow.status === 'NOT_STARTED') {
           patch.status = 'UNSCHEDULED'
         }
       }
@@ -377,10 +377,10 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
 
       if (patch.status !== undefined) {
         const lifecycle = computeLifecycleTimestampPatch(
-          existing.status,
+          lockedRow.status,
           patch.status,
-          existing.completedAt,
-          existing.releasedAt
+          lockedRow.completedAt,
+          lockedRow.releasedAt
         )
         Object.assign(updateData, lifecycle)
       }
@@ -501,7 +501,7 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
           targetActionLabel: '将需求批量排入该迭代'
         })
 
-        const existingItems = await lockBatchRows(tx, ids)
+        const existingItems = await lockWorkItemRows(tx, ids)
         if (existingItems.some(i => i.sprintId !== null && !lockedSprints.has(i.sprintId))) {
           throw new HttpError(409, 'SPRINT_CHANGED', '需求排期已变更，请刷新后重试')
         }
@@ -621,7 +621,7 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
           sourceClosedMessage: () => '包含已归档迭代的需求，无权调整排序'
         })
       }
-      const targetItems = await lockBatchRows(tx, ids)
+      const targetItems = await lockWorkItemRows(tx, ids)
       if (targetItems.length !== ids.length) throw new HttpError(404, 'ITEM_NOT_FOUND', '部分需求已不存在，请刷新后重试')
       if (!manageAll) {
         if (targetItems.some(i => i.sprintId !== null && !lockedSprints.has(i.sprintId))) {
@@ -669,23 +669,17 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
         sourceClosedMessage: () => '该需求所在迭代已归档，无「全局需求管理」权限不可删除'
       })
 
-      const item = await tx.workItem.findUnique({
-        where: { id },
-        select: {
-          id: true,
-          ownerId: true,
-          createdById: true,
-          sprintId: true,
-          sprint: { select: { status: true } }
-        }
-      })
-      if (!item) throw new HttpError(404, 'NOT_FOUND', '需求不存在')
+      const [lockedRow] = await lockWorkItemRows(tx, [id])
+      if (!lockedRow) throw new HttpError(404, 'NOT_FOUND', '需求不存在')
+      if (lockedRow.sprintId !== null && !lockedSprints.has(lockedRow.sprintId)) {
+        throw new HttpError(409, 'SPRINT_CHANGED', '需求排期已变更，请刷新后重试')
+      }
 
       if (!manageAll) {
         const permTarget = {
-          ownerId: item.ownerId,
-          createdById: item.createdById,
-          sprintStatus: item.sprintId ? (lockedSprints.get(item.sprintId)?.status ?? item.sprint?.status ?? null) : null
+          ownerId: lockedRow.ownerId,
+          createdById: lockedRow.createdById,
+          sprintStatus: lockedRow.sprintId ? (lockedSprints.get(lockedRow.sprintId)?.status ?? null) : null
         }
         if (isWorkItemInClosedSprint(permTarget)) {
           throw new HttpError(403, 'SPRINT_CLOSED', '该需求所在迭代已归档，无「全局需求管理」权限不可删除')
@@ -725,21 +719,15 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
           sourceClosedMessage: (n) => `所选需求中有 ${n} 条位于已归档迭代，无权批量删除`
         })
 
-        const items = await tx.workItem.findMany({
-          where: { id: { in: parsed.data.ids } },
-          select: {
-            id: true,
-            ownerId: true,
-            createdById: true,
-            sprintId: true,
-            sprint: { select: { status: true } }
-          }
-        })
+        const lockedItems = await lockWorkItemRows(tx, parsed.data.ids)
+        if (lockedItems.some((i) => i.sprintId !== null && !lockedSprints.has(i.sprintId))) {
+          throw new HttpError(409, 'SPRINT_CHANGED', '需求排期已变更，请刷新后重试')
+        }
         if (!manageAll) {
-          const withStatus = items.map((i) => ({
+          const withStatus = lockedItems.map((i) => ({
             ownerId: i.ownerId,
             createdById: i.createdById,
-            sprintStatus: i.sprintId ? (lockedSprints.get(i.sprintId)?.status ?? i.sprint?.status ?? null) : null
+            sprintStatus: i.sprintId ? (lockedSprints.get(i.sprintId)?.status ?? null) : null
           }))
           const inClosed = withStatus.filter((i) => isWorkItemInClosedSprint(i))
           if (inClosed.length > 0) {
@@ -759,7 +747,7 @@ export async function workItemRoutes(app: FastifyInstance, prisma = defaultPrism
           }
         }
 
-        return deleteWorkItems(tx, items.map(item => item.id), request.user)
+        return deleteWorkItems(tx, lockedItems.map((item) => item.id), request.user)
       })
       return { deletedCount: res.count }
     }

@@ -10,10 +10,12 @@ import { copyText } from '@/utils/clipboard'
 const REVEAL_SECONDS = 10
 
 const props = defineProps<{
-  kind: AssetKind
+  kind: AssetKind | 'databases'
   id: number
   field: string
   mask: string | null
+  compact?: boolean
+  label?: string
 }>()
 
 const auth = useAuthStore()
@@ -103,15 +105,19 @@ async function reveal(action: 'VIEW' | 'COPY') {
 </script>
 
 <template>
-  <span v-if="!mask" class="secret-empty">未录入</span>
+  <span v-if="!mask" class="secret-empty" :class="{ 'is-compact': compact }">
+    {{ compact ? '—' : '未录入' }}
+  </span>
 
   <span
     v-else-if="!auth.can('asset:secret:reveal')"
     class="secret-locked"
+    :class="{ 'is-compact': compact }"
     title="凭据已加密存储，需具备「查看/复制加密凭据明文」权限方可查看"
   >
     <el-icon :size="11"><Lock /></el-icon>
-    <span class="font-mono-code">••••••••</span>
+    <span v-if="compact">{{ label || '已加密' }}</span>
+    <span v-else class="font-mono-code">••••••••</span>
   </span>
 
   <el-popover
@@ -122,7 +128,44 @@ async function reveal(action: 'VIEW' | 'COPY') {
     popper-class="secret-reveal-popper"
   >
     <template #reference>
-      <span class="secret-chip" :class="{ 'is-revealed': Boolean(value) }">
+      <span
+        v-if="compact"
+        class="secret-compact-chip"
+        :class="{ 'is-revealed': Boolean(value) }"
+      >
+        <button
+          type="button"
+          class="secret-compact-copy"
+          :class="{ 'is-copied': copied }"
+          :disabled="busy"
+          :title="`解密并复制${label || '凭据'}（${mask}）`"
+          @click.stop="reveal('COPY')"
+        >
+          <el-icon :size="11" :class="{ 'is-loading': busyAction === 'COPY' }">
+            <Loading v-if="busyAction === 'COPY'" />
+            <Check v-else-if="copied" />
+            <CopyDocument v-else />
+          </el-icon>
+          <span>{{ copied ? '已复制' : label || '密码' }}</span>
+        </button>
+        <span v-if="remaining" class="secret-timer font-mono-code">{{ remaining }}s</span>
+        <button
+          type="button"
+          class="secret-compact-eye"
+          :class="{ 'is-active': Boolean(value) }"
+          :disabled="busy"
+          :title="value ? '立即隐藏明文' : `浮层查看${label || '凭据'}明文（10 秒自动隐藏）`"
+          :aria-label="value ? '立即隐藏明文' : '查看明文'"
+          @click.stop="value ? hide() : reveal('VIEW')"
+        >
+          <el-icon :size="12" :class="{ 'is-loading': busyAction === 'VIEW' }">
+            <Loading v-if="busyAction === 'VIEW'" />
+            <Hide v-else-if="value" />
+            <View v-else />
+          </el-icon>
+        </button>
+      </span>
+      <span v-else class="secret-chip" :class="{ 'is-revealed': Boolean(value) }">
         <span class="secret-text font-mono-code" :title="value ? '明文已在上方浮层展示' : '已加密存储，点击右侧复制或查看'">
           {{ mask }}
         </span>
@@ -192,6 +235,11 @@ async function reveal(action: 'VIEW' | 'COPY') {
   opacity: 0.72;
 }
 
+.secret-empty.is-compact {
+  font-size: 11px;
+  opacity: 0.55;
+}
+
 .secret-locked {
   display: inline-flex;
   align-items: center;
@@ -202,6 +250,92 @@ async function reveal(action: 'VIEW' | 'COPY') {
   color: var(--text-muted);
   background: oklch(0.965 0.006 250);
   border: 1px solid var(--border-subtle);
+}
+
+.secret-locked.is-compact {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.secret-compact-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: oklch(0.978 0.005 250);
+  overflow: hidden;
+  vertical-align: middle;
+  transition:
+    border-color 120ms var(--ease-out-expo),
+    background-color 120ms var(--ease-out-expo);
+}
+
+.secret-compact-chip:hover {
+  border-color: var(--border-default);
+}
+
+.secret-compact-chip.is-revealed {
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+.secret-compact-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 100%;
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.secret-compact-copy:hover:not(:disabled) {
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+
+.secret-compact-copy.is-copied {
+  background: #f0fdf4;
+  color: #16a34a;
+}
+
+.secret-compact-eye {
+  display: inline-grid;
+  place-items: center;
+  width: 21px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.secret-compact-eye:hover:not(:disabled) {
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+
+.secret-compact-eye.is-active {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.secret-compact-copy:disabled,
+.secret-compact-eye:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .secret-chip {

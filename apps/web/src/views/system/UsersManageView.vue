@@ -19,6 +19,7 @@ import { roleApi, userApi, yunxiaoApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { copyText } from '@/utils/clipboard'
+import { getAvatarTone } from '@/utils/avatar'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import UserPermissionsDrawer from '@/components/system/UserPermissionsDrawer.vue'
 import AppDrawer from '@/components/common/AppDrawer.vue'
@@ -27,15 +28,6 @@ import AppDialog from '@/components/common/AppDialog.vue'
 const router = useRouter()
 const auth = useAuthStore()
 const workspace = useWorkspaceStore()
-
-const AVATAR_TONES = [
-  { bg: '#eff6ff', fg: '#1d4ed8', border: '#bfdbfe' },
-  { bg: '#f0fdfa', fg: '#0f766e', border: '#99f6e4' },
-  { bg: '#f5f3ff', fg: '#6d28d9', border: '#ddd6fe' },
-  { bg: '#fffbeb', fg: '#b45309', border: '#fde68a' },
-  { bg: '#fef2f2', fg: '#b91c1c', border: '#fecaca' },
-  { bg: '#f0fdf4', fg: '#15803d', border: '#bbf7d0' }
-]
 
 const users = ref<UserDTO[]>([])
 const rolesList = ref<RoleDTO[]>([])
@@ -212,10 +204,6 @@ function isRoleOptionDisabled(r: RoleDTO): boolean {
     return true
   }
   return false
-}
-
-function getAvatarTone(id: number) {
-  return AVATAR_TONES[Math.abs(id) % AVATAR_TONES.length]
 }
 
 async function loadUsers() {
@@ -969,7 +957,7 @@ onMounted(async () => {
         </div>
       </div>
       <p class="text-xs text-slate-500 mt-3 mb-0">
-        请复制并发送给对应成员，提醒其首次登录后前往「系统管理 → 个人设置」及时修改密码。
+        请复制并发送给对应成员，提醒其首次登录后点击左下角账号菜单进入「个人设置」及时修改密码。
       </p>
       <template #footer>
         <el-button @click="credentialDialogVisible = false">关闭</el-button>

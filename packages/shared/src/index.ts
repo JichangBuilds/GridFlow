@@ -741,6 +741,28 @@ export interface YunxiaoCodeGroupDTO {
   derived?: boolean
 }
 
+export interface YunxiaoCreateCodeGroupPayload {
+  name: string
+  path: string
+  parentId?: string | null
+  visibility?: 'private' | 'internal'
+  description?: string | null
+}
+
+export interface YunxiaoCreateRepoPayload {
+  name: string
+  path: string
+  namespaceId?: string | null
+  visibility?: 'private' | 'internal'
+  description?: string | null
+  readmeType?: 'EMPTY' | 'USER_GUIDE' | null
+  gitignoreType?: string | null
+  importUrl?: string | null
+  importAccount?: string | null
+  importToken?: string | null
+  createParentPath?: boolean
+}
+
 export interface YunxiaoRepoDTO {
   id: string
   name: string
@@ -877,9 +899,49 @@ export interface YunxiaoPipelineDetailDTO {
   creatorAccountId: string | null
   createTime: number | null
   updateTime: number | null
+  groupId?: number | null
+  groupName?: string | null
+  pipelineType?: string | null
+  content?: string | null
+  isLegacyFlowSchema?: boolean
   webUrl: string
   sources: YunxiaoPipelineSourceDTO[]
   globalParams: YunxiaoPipelineGlobalParamDTO[]
+}
+
+export interface YunxiaoCreatePipelinePayload {
+  name: string
+  content: string
+  groupId?: number | null
+}
+
+export interface YunxiaoCreatePipelineResultDTO {
+  pipelineId: string
+  name: string
+  groupId: number | null
+  groupJoined: boolean
+  groupWarning?: string | null
+  webUrl: string
+}
+
+export interface YunxiaoServiceConnectionDTO {
+  id: string
+  uuid: string | null
+  yamlRef: string
+  name: string
+  type: string
+  ownerAccountId: string | null
+  createTime: number | null
+}
+
+export interface YunxiaoHostGroupDTO {
+  id: string
+  uuid: string | null
+  yamlRef: string
+  name: string
+  type: string | null
+  hostNum: number
+  description: string | null
 }
 
 export interface YunxiaoPipelineJobDTO {
@@ -1058,7 +1120,13 @@ export interface WorkItemDTO {
   description: string
   priority: WorkItemPriority
   ownerId: number | null
-  owner?: { id: number; realName: string; username: string } | null
+  owner?: {
+    id: number
+    realName: string
+    username: string
+    role?: UserRole
+    isSuperAdmin?: boolean
+  } | null
   sprintId: number | null
   sprint?: { id: number; name: string; status: SprintStatus; endDate?: string } | null
   status: WorkItemStatus
@@ -1112,6 +1180,7 @@ export interface CarryOverRecordDTO {
   carriedAt: string
 }
 export * from './assets.js'
+export * from './databases.js'
 export * from './auth.js'
 export * from './storage.js'
 export * from './system-logs.js'

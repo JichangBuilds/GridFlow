@@ -359,6 +359,8 @@ test('反馈转研发需求校验目标迭代存在与已归档，批量导入�
       async $queryRaw(strings, param) {
         const sql = strings.join(' ')
         if (sql.includes('FROM sprints')) return lockedSprints
+        if (sql.includes('FROM customer_feedback_boards')) return [{ id: Number(param) || 1 }]
+        if (sql.includes('FROM customer_feedback_items')) return [{ id: 1 }]
         if (sql.includes('FROM system_settings')) {
           return receipts.has(param) ? [{ value: receipts.get(param) }] : []
         }

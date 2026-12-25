@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
+  isNonAdminUser,
   isValidDateOnly,
   PRIORITY_LABEL_TO_ENUM,
   TYPE_LABEL_TO_ENUM,
@@ -30,7 +31,11 @@ const workspace = useWorkspaceStore()
 
 const canManageAll = computed(() => auth.can('work_item:manage_all'))
 const assignableUsers = computed(() =>
-  canManageAll.value ? workspace.users : auth.user ? [auth.user] : []
+  canManageAll.value
+    ? workspace.memberUsers
+    : auth.user && isNonAdminUser(auth.user)
+      ? [auth.user]
+      : []
 )
 
 const rawText = ref('')
@@ -53,7 +58,12 @@ watch(
       defaults.sprintId = props.defaultSprintId ?? null
       defaults.dueDate = null
       if (!canManageAll.value) {
-        defaults.ownerId = auth.user?.id ?? null
+        defaults.ownerId = auth.user && isNonAdminUser(auth.user) ? auth.user.id : null
+      } else if (
+        defaults.ownerId !== null &&
+        !workspace.memberUsers.some((u) => u.id === defaults.ownerId)
+      ) {
+        defaults.ownerId = null
       }
     }
   }
@@ -79,11 +89,11 @@ const parsedRows = computed<ParsedRow[]>(() => {
     .filter(Boolean)
 
   const projectByName = new Map(workspace.projects.map((p) => [p.name, p]))
-  const userByName = new Map(workspace.users.map((u) => [u.realName, u]))
+  const userByName = new Map(workspace.memberUsers.map((u) => [u.realName, u]))
   const defaultProject = workspace.projects.find((p) => p.id === defaults.projectId)
   const defaultUser =
-    workspace.users.find((u) => u.id === defaults.ownerId) ??
-    (auth.user && auth.user.id === defaults.ownerId ? auth.user : undefined)
+    workspace.memberUsers.find((u) => u.id === defaults.ownerId) ??
+    (auth.user && isNonAdminUser(auth.user) && auth.user.id === defaults.ownerId ? auth.user : undefined)
 
   return lines
     .map((line) => {

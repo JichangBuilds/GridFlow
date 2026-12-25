@@ -117,6 +117,17 @@ export function roundPerformanceScore(value: number, decimals = 2): number {
   return Math.round((value + Number.EPSILON) * factor) / factor
 }
 
+/**
+ * 统一计算成员综合平均分：
+ * - 与 selfAvgScore / managerAvgScore 口径一致，以「已有最终分的任务数 scoredTaskCount」为分母，
+ *   避免部分打分阶段把未评任务等价按 0 分拉低均分并误触发最低分/C档锁定；
+ * - 定稿前校验强制要求 scoredTaskCount === taskCount，因此定稿口径与按总任务数平均完全等价。
+ */
+export function computeMemberAvgScore(totalScore: number, scoredTaskCount: number): number | null {
+  if (scoredTaskCount <= 0) return null
+  return roundPerformanceScore(roundPerformanceScore(totalScore, 2) / scoredTaskCount, 2)
+}
+
 export function normalizeSelfWeight(raw: number | null | undefined): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_SELF_WEIGHT
   const clamped = Math.min(1, Math.max(0, raw))

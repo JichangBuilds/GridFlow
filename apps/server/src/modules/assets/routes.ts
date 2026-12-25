@@ -27,6 +27,9 @@ import {
 import {
   cloudDTO,
   cloudInclude,
+  compareCloudAccountsDefault,
+  compareServersDefault,
+  compareServicesDefault,
   iso,
   isWarning,
   miniDTO,
@@ -35,6 +38,7 @@ import {
   redisMap,
   serverDTO,
   serverInclude,
+  serviceDTO,
   serviceInclude
 } from './formatters.js'
 import { commitLedger, previewLedger } from './importer.js'
@@ -42,6 +46,8 @@ import { exportLedger } from './exporter.js'
 import { AliyunApiError, registerDomainRoutes } from './domains-routes.js'
 import { registerServerLogRoutes } from './server-logs-routes.js'
 import { ServerSshError } from './server-logs.js'
+import { registerDatabaseRoutes } from './databases/routes.js'
+import { DatabaseOpError } from './databases/sql-guard.js'
 
 const idParam = (params: unknown) => z.object({ id: z.coerce.number().int().positive() }).parse(params).id
 const idQuery = z.coerce.number().int().positive().optional()
@@ -92,10 +98,15 @@ export async function assetRoutes(root: FastifyInstance) {
             .code(error.statusCode)
             .send({ message: error.message, code: error.code, credentialSource: error.credentialSource })
         }
+        if (error instanceof DatabaseOpError) {
+          return reply
+            .code(error.statusCode)
+            .send({ message: error.message, code: error.code, meta: error.meta })
+        }
         throw error // 交由全局处理参数、数据库与鉴权依赖异常
       })
       app.get('/summary', canReadAnyAsset, async (req) => assetSummary(prisma, req.user))
-      app.get('/servers', permAny(['asset:server:view', 'asset:service:manage'], '服务器'), async (req) => {
+      app.get('/servers', permAny(['asset:server:view', 'asset:service:manage', 'asset:database:manage'], '服务器'), async (req) => {
         const q = z
           .object({
             keyword,
@@ -128,6 +139,7 @@ export async function assetRoutes(root: FastifyInstance) {
           items: rows
             .map((r) => serverDTO(r, canViewCloudAccount))
             .filter((r) => onlyWarning !== 'true' || isWarning(r.expireUrgency))
+            .sort(compareServersDefault)
         }
       })
       app.get('/servers/:id/detail', perm('asset:server:view'), async (req) => {
@@ -138,9 +150,12 @@ export async function assetRoutes(root: FastifyInstance) {
           include: serviceInclude,
           orderBy: { port: 'asc' }
         })
-        return { server: serverDTO(row, hasPermission(req.user, 'asset:cloud_account:view')), services }
+        return {
+          server: serverDTO(row, hasPermission(req.user, 'asset:cloud_account:view')),
+          services: services.map(serviceDTO)
+        }
       })
-      app.get('/services', perm('asset:service:view'), async (req) => {
+      app.get('/services', permAny(['asset:service:view', 'asset:database:manage'], '服务与端口'), async (req) => {
         const { keyword: k, ...where } = z
           .object({
             keyword,
@@ -156,14 +171,26 @@ export async function assetRoutes(root: FastifyInstance) {
           include: serviceInclude,
           orderBy: { id: 'asc' }
         })
-        return {
-          items: k
-            ? rows.filter((s) =>
-                [s.name, s.systemModule, s.hostIp, s.port].some((v) =>
-                  String(v).toLowerCase().includes(k.toLowerCase())
-                )
+        const dtos = rows.map(serviceDTO)
+        const filtered = k
+          ? dtos.filter((s) =>
+              [
+                s.name,
+                s.systemModule,
+                s.hostIp,
+                s.port,
+                s.server?.name,
+                s.remark,
+                ...(s.databases ?? []).flatMap((d) => [d.name, d.host, d.databaseName])
+              ].some((v) =>
+                String(v ?? '')
+                  .toLowerCase()
+                  .includes(k.toLowerCase())
               )
-            : rows
+            )
+          : dtos
+        return {
+          items: [...filtered].sort(compareServicesDefault)
         }
       })
       app.get('/services/redis-map', perm('asset:service:view'), async () => ({ hosts: await redisMap() }))
@@ -208,7 +235,7 @@ export async function assetRoutes(root: FastifyInstance) {
           include: cloudInclude,
           orderBy: { id: 'asc' }
         })
-        return { items: rows.map(cloudDTO) }
+        return { items: rows.map(cloudDTO).sort(compareCloudAccountsDefault) }
       })
       app.post('/servers', perm('asset:server:manage'), async (req) => {
         const p = serverSchema.parse(req.body)
@@ -254,10 +281,36 @@ export async function assetRoutes(root: FastifyInstance) {
                   const port = input.port ?? old!.port
                   endpoint = { hostIp: host.hostIp, port }
                   await portCheck(tx, host.hostIp, port, id)
-                  const data = { ...input, ...host, port }
+                  const { databaseBindings, ...serviceFields } = input
+                  const data = { ...serviceFields, ...host, port }
                   const row = id
                     ? await tx.assetService.update({ where: { id }, data })
                     : await tx.assetService.create({ data: { ...data, name: input.name! } })
+                  if (databaseBindings !== undefined) {
+                    const dedup = new Map(databaseBindings.map((b) => [b.databaseId, b]))
+                    const dbIds = Array.from(dedup.keys())
+                    if (dbIds.length > 0) {
+                      const found = await tx.assetDatabase.findMany({
+                        where: { id: { in: dbIds } },
+                        select: { id: true }
+                      })
+                      if (found.length !== dbIds.length) fail(400, '包含不存在的关联数据库，请刷新后重试')
+                    }
+                    await tx.assetServiceDatabase.deleteMany({ where: { serviceId: row.id } })
+                    if (dbIds.length > 0) {
+                      await tx.assetServiceDatabase.createMany({
+                        data: dbIds.map((databaseId) => {
+                          const b = dedup.get(databaseId)!
+                          return {
+                            serviceId: row.id,
+                            databaseId,
+                            usageRole: b.usageRole ?? 'PRIMARY',
+                            remark: b.remark ?? null
+                          }
+                        })
+                      })
+                    }
+                  }
                   await recordAssetAudit(tx, req.user.id, 'SERVICE', row.id, row.name, action)
                   return { id: row.id }
                 },
@@ -444,7 +497,11 @@ export async function assetRoutes(root: FastifyInstance) {
           )
           if (!canExportFull) fail(403, '当前账号缺少「导出完整明文台账」权限，请联系管理员配置')
         }
-        const buffer = await exportLedger(canIncludeCloudAccounts, mode === 'full')
+        const buffer = await exportLedger(
+          canIncludeCloudAccounts,
+          mode === 'full',
+          hasPermission(req.user, 'asset:database:view')
+        )
         return reply
           .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
           .header('Content-Disposition', `attachment; filename="assets-${mode}.xlsx"`)
@@ -454,7 +511,7 @@ export async function assetRoutes(root: FastifyInstance) {
         const { page, pageSize, ...where } = z
           .object({
             targetType: z
-              .enum(['LEDGER', 'SERVER', 'SERVICE', 'MINI_PROGRAM', 'CLOUD_ACCOUNT', 'DOMAIN', 'DNS_RECORD'])
+              .enum(['LEDGER', 'SERVER', 'SERVICE', 'DATABASE', 'MINI_PROGRAM', 'CLOUD_ACCOUNT', 'DOMAIN', 'DNS_RECORD'])
               .optional(),
             action: keyword,
             page: z.coerce.number().int().positive().default(1),
@@ -481,6 +538,7 @@ export async function assetRoutes(root: FastifyInstance) {
       })
       registerDomainRoutes(app)
       registerServerLogRoutes(app)
+      registerDatabaseRoutes(app)
     },
     { prefix: '/api/assets' }
   )

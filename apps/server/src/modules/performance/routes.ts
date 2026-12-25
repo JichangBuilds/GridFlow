@@ -14,6 +14,7 @@ import {
 } from '@proj-manager/shared'
 import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { HttpError } from '../../lib/errors.js'
+import { lockPerformanceCycle } from './locks.js'
 import {
   fillReferenceScores,
   formatMonthTitle,
@@ -162,53 +163,61 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
 
-    const existing = await prisma.performanceTaskScore.findUnique({
-      where: { id },
-      include: {
-        cycle: { select: { id: true, status: true, scoreMax: true, selfReviewEnabled: true } },
-        memberReview: { select: { id: true, selfReviewStatus: true } }
+    const cycleId = await prisma.$transaction(async (tx) => {
+      const preRead = await tx.performanceTaskScore.findUnique({
+        where: { id },
+        select: { id: true, cycleId: true }
+      })
+      if (!preRead) throw new HttpError(404, 'TASK_SCORE_NOT_FOUND', '任务记录不存在')
+
+      const lockedCycle = await lockPerformanceCycle(tx, preRead.cycleId)
+      if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+
+      const existing = await tx.performanceTaskScore.findUnique({
+        where: { id },
+        include: {
+          memberReview: { select: { id: true, selfReviewStatus: true } }
+        }
+      })
+      if (!existing) throw new HttpError(404, 'TASK_SCORE_NOT_FOUND', '任务记录不存在')
+      if (existing.userId !== request.user.id) {
+        throw new HttpError(403, 'FORBIDDEN_SELF_REVIEW', '仅可维护本人的任务自评')
       }
-    })
-    if (!existing) throw new HttpError(404, 'TASK_SCORE_NOT_FOUND', '任务记录不存在')
-    if (existing.userId !== request.user.id) {
-      throw new HttpError(403, 'FORBIDDEN_SELF_REVIEW', '仅可维护本人的任务自评')
-    }
-    if (existing.cycle.status === 'FINALIZED') {
-      throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可修改自评')
-    }
-    if (!existing.cycle.selfReviewEnabled) {
-      throw new HttpError(409, 'SELF_REVIEW_DISABLED', '该月考核未开启员工自评环节')
-    }
-    if (existing.memberReview.selfReviewStatus !== 'PENDING') {
-      throw new HttpError(
-        409,
-        'SELF_REVIEW_LOCKED',
-        existing.memberReview.selfReviewStatus === 'SUBMITTED'
-          ? '您的自评已提交并锁定，如需修改请联系管理员退回重填'
-          : '管理员已跳过本周期自评，无需填写'
-      )
-    }
-    if (existing.isExcluded) {
-      throw new HttpError(400, 'TASK_EXCLUDED', '该任务已被管理员排除不计入考核，无需自评')
-    }
+      if (lockedCycle.status === 'FINALIZED') {
+        throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可修改自评')
+      }
+      if (!lockedCycle.selfReviewEnabled) {
+        throw new HttpError(409, 'SELF_REVIEW_DISABLED', '该月考核未开启员工自评环节')
+      }
+      if (existing.memberReview.selfReviewStatus !== 'PENDING') {
+        throw new HttpError(
+          409,
+          'SELF_REVIEW_LOCKED',
+          existing.memberReview.selfReviewStatus === 'SUBMITTED'
+            ? '您的自评已提交并锁定，如需修改请联系管理员退回重填'
+            : '管理员已跳过本周期自评，无需填写'
+        )
+      }
+      if (existing.isExcluded) {
+        throw new HttpError(400, 'TASK_EXCLUDED', '该任务已被管理员排除不计入考核，无需自评')
+      }
 
-    const scoreMax = existing.cycle.scoreMax || PERFORMANCE_SCORE_MAX
-    if (
-      parsed.data.selfScore !== undefined &&
-      parsed.data.selfScore !== null &&
-      parsed.data.selfScore > scoreMax
-    ) {
-      return reply.code(400).send({ message: `自评分不能超过满分 ${scoreMax} 分` })
-    }
+      const scoreMax = lockedCycle.scoreMax || PERFORMANCE_SCORE_MAX
+      if (
+        parsed.data.selfScore !== undefined &&
+        parsed.data.selfScore !== null &&
+        parsed.data.selfScore > scoreMax
+      ) {
+        throw new HttpError(400, 'SCORE_OUT_OF_RANGE', `自评分不能超过满分 ${scoreMax} 分`)
+      }
 
-    const normalizedSelfScore =
-      parsed.data.selfScore === undefined
-        ? undefined
-        : parsed.data.selfScore === null
-          ? null
-          : roundPerformanceScore(parsed.data.selfScore, 1)
+      const normalizedSelfScore =
+        parsed.data.selfScore === undefined
+          ? undefined
+          : parsed.data.selfScore === null
+            ? null
+            : roundPerformanceScore(parsed.data.selfScore, 1)
 
-    await prisma.$transaction(async (tx) => {
       await tx.performanceTaskScore.update({
         where: { id },
         data: {
@@ -228,9 +237,10 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
           memberReviewIds: [existing.memberReview.id]
         })
       }
+      return existing.cycleId
     })
 
-    const patch = await getSelfPerformancePatch(prisma, existing.cycleId, request.user.id, [id])
+    const patch = await getSelfPerformancePatch(prisma, cycleId, request.user.id, [id])
     return { patch }
   })
 
@@ -252,28 +262,6 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
         return reply.code(400).send({ message: '请至少指定要批量修改的自评分或自评说明' })
       }
 
-      const memberReview = await prisma.performanceMemberReview.findUnique({
-        where: { cycleId_userId: { cycleId, userId: request.user.id } },
-        include: {
-          cycle: { select: { id: true, status: true, scoreMax: true, selfReviewEnabled: true } }
-        }
-      })
-      if (!memberReview) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '您未参与该月绩效考核')
-      if (memberReview.cycle.status === 'FINALIZED') {
-        throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可修改自评')
-      }
-      if (!memberReview.cycle.selfReviewEnabled) {
-        throw new HttpError(409, 'SELF_REVIEW_DISABLED', '该月考核未开启员工自评环节')
-      }
-      if (memberReview.selfReviewStatus !== 'PENDING') {
-        throw new HttpError(409, 'SELF_REVIEW_LOCKED', '您的自评已锁定，不可批量修改')
-      }
-
-      const scoreMax = memberReview.cycle.scoreMax || PERFORMANCE_SCORE_MAX
-      if (hasScore && data.selfScore !== null && data.selfScore! > scoreMax) {
-        return reply.code(400).send({ message: `自评分不能超过满分 ${scoreMax} 分` })
-      }
-
       const uniqueIds = [...new Set(ids)]
       const normalizedScore = !hasScore
         ? undefined
@@ -287,6 +275,28 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
           : data.selfComment
 
       const updatedCount = await prisma.$transaction(async (tx) => {
+        const lockedCycle = await lockPerformanceCycle(tx, cycleId)
+        if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+
+        const memberReview = await tx.performanceMemberReview.findUnique({
+          where: { cycleId_userId: { cycleId, userId: request.user.id } }
+        })
+        if (!memberReview) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '您未参与该月绩效考核')
+        if (lockedCycle.status === 'FINALIZED') {
+          throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可修改自评')
+        }
+        if (!lockedCycle.selfReviewEnabled) {
+          throw new HttpError(409, 'SELF_REVIEW_DISABLED', '该月考核未开启员工自评环节')
+        }
+        if (memberReview.selfReviewStatus !== 'PENDING') {
+          throw new HttpError(409, 'SELF_REVIEW_LOCKED', '您的自评已锁定，不可批量修改')
+        }
+
+        const scoreMax = lockedCycle.scoreMax || PERFORMANCE_SCORE_MAX
+        if (hasScore && data.selfScore !== null && data.selfScore! > scoreMax) {
+          throw new HttpError(400, 'SCORE_OUT_OF_RANGE', `自评分不能超过满分 ${scoreMax} 分`)
+        }
+
         const res = await tx.performanceTaskScore.updateMany({
           where: {
             id: { in: uniqueIds },
@@ -326,21 +336,25 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
       return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
     }
 
-    const memberReview = await prisma.performanceMemberReview.findUnique({
-      where: { cycleId_userId: { cycleId, userId: request.user.id } },
-      include: { cycle: { select: { status: true, selfReviewEnabled: true } } }
-    })
-    if (!memberReview) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '您未参与该月绩效考核')
-    if (memberReview.cycle.status === 'FINALIZED') {
-      throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可修改自评总结')
-    }
-    if (!memberReview.cycle.selfReviewEnabled || memberReview.selfReviewStatus !== 'PENDING') {
-      throw new HttpError(409, 'SELF_REVIEW_LOCKED', '当前不可修改自评总结')
-    }
+    await prisma.$transaction(async (tx) => {
+      const lockedCycle = await lockPerformanceCycle(tx, cycleId)
+      if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
 
-    await prisma.performanceMemberReview.update({
-      where: { id: memberReview.id },
-      data: { selfSummary: parsed.data.selfSummary || null }
+      const memberReview = await tx.performanceMemberReview.findUnique({
+        where: { cycleId_userId: { cycleId, userId: request.user.id } }
+      })
+      if (!memberReview) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '您未参与该月绩效考核')
+      if (lockedCycle.status === 'FINALIZED') {
+        throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可修改自评总结')
+      }
+      if (!lockedCycle.selfReviewEnabled || memberReview.selfReviewStatus !== 'PENDING') {
+        throw new HttpError(409, 'SELF_REVIEW_LOCKED', '当前不可修改自评总结')
+      }
+
+      await tx.performanceMemberReview.update({
+        where: { id: memberReview.id },
+        data: { selfSummary: parsed.data.selfSummary || null }
+      })
     })
 
     const patch = await getSelfPerformancePatch(prisma, cycleId, request.user.id, [])
@@ -352,18 +366,20 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
     const cycleId = parseId((request.params as { id: string }).id, '考核周期')
 
     await prisma.$transaction(async (tx) => {
+      const lockedCycle = await lockPerformanceCycle(tx, cycleId)
+      if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+
       const memberReview = await tx.performanceMemberReview.findUnique({
         where: { cycleId_userId: { cycleId, userId: request.user.id } },
         include: {
-          cycle: { select: { status: true, selfReviewEnabled: true } },
           taskScores: { where: { isExcluded: false }, select: { id: true, selfScore: true } }
         }
       })
       if (!memberReview) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '您未参与该月绩效考核')
-      if (memberReview.cycle.status === 'FINALIZED') {
+      if (lockedCycle.status === 'FINALIZED') {
         throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档')
       }
-      if (!memberReview.cycle.selfReviewEnabled) {
+      if (!lockedCycle.selfReviewEnabled) {
         throw new HttpError(409, 'SELF_REVIEW_DISABLED', '该月考核未开启员工自评')
       }
       if (memberReview.selfReviewStatus === 'SUBMITTED') {
@@ -513,9 +529,6 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
       }
 
-      const existing = await prisma.performanceCycle.findUnique({ where: { id } })
-      if (!existing) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
-
       const changingDraftOnly =
         parsed.data.sprintIds !== undefined ||
         parsed.data.memberUserIds !== undefined ||
@@ -524,20 +537,23 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
         parsed.data.selfReviewDeadline !== undefined ||
         parsed.data.selfWeight !== undefined
 
-      if (existing.status === 'FINALIZED' && changingDraftOnly) {
-        throw new HttpError(
-          409,
-          'CYCLE_FINALIZED',
-          '已定稿归档的考核周期不可修改迭代范围、参评名单或自评权重，请先解封'
-        )
-      }
-
       const changingScope =
         parsed.data.sprintIds !== undefined || parsed.data.memberUserIds !== undefined
       const changingScoringRule =
         parsed.data.selfReviewEnabled !== undefined || parsed.data.selfWeight !== undefined
 
       await prisma.$transaction(async (tx) => {
+        const lockedCycle = await lockPerformanceCycle(tx, id)
+        if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+
+        if (lockedCycle.status === 'FINALIZED' && changingDraftOnly) {
+          throw new HttpError(
+            409,
+            'CYCLE_FINALIZED',
+            '已定稿归档的考核周期不可修改迭代范围、参评名单或自评权重，请先解封'
+          )
+        }
+
         await tx.performanceCycle.update({
           where: { id },
           data: {
@@ -563,7 +579,10 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
         })
 
         // 切换开关自评时同步未提交成员的自评状态
-        if (parsed.data.selfReviewEnabled !== undefined && parsed.data.selfReviewEnabled !== existing.selfReviewEnabled) {
+        if (
+          parsed.data.selfReviewEnabled !== undefined &&
+          parsed.data.selfReviewEnabled !== lockedCycle.selfReviewEnabled
+        ) {
           if (parsed.data.selfReviewEnabled) {
             await tx.performanceMemberReview.updateMany({
               where: { cycleId: id, selfReviewStatus: 'SKIPPED' },
@@ -631,32 +650,8 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
       }
 
-      const existing = await prisma.performanceTaskScore.findUnique({
-        where: { id },
-        include: { cycle: { select: { id: true, status: true, scoreMax: true } } }
-      })
-      if (!existing) throw new HttpError(404, 'TASK_SCORE_NOT_FOUND', '任务打分记录不存在')
-      if (existing.cycle.status === 'FINALIZED') {
-        throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可修改任务得分')
-      }
-
-      const nextExcluded = parsed.data.isExcluded ?? existing.isExcluded
-      const nextExcludeReason =
-        parsed.data.excludeReason !== undefined
-          ? parsed.data.excludeReason
-          : existing.excludeReason
-
-      if (nextExcluded && (!nextExcludeReason || nextExcludeReason.trim().length === 0)) {
-        return reply.code(400).send({ message: '排除不计入考核时请填写排除原因' })
-      }
-
       const rawManagerScore =
         parsed.data.managerScore !== undefined ? parsed.data.managerScore : parsed.data.score
-
-      const scoreMax = existing.cycle.scoreMax || PERFORMANCE_SCORE_MAX
-      if (rawManagerScore !== undefined && rawManagerScore !== null && rawManagerScore > scoreMax) {
-        return reply.code(400).send({ message: `得分不能超过满分 ${scoreMax} 分` })
-      }
 
       const normalizedManagerScore =
         rawManagerScore === undefined
@@ -668,7 +663,37 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
       const needsRecompute =
         normalizedManagerScore !== undefined || parsed.data.isExcluded !== undefined
 
-      await prisma.$transaction(async (tx) => {
+      const cycleId = await prisma.$transaction(async (tx) => {
+        const preRead = await tx.performanceTaskScore.findUnique({
+          where: { id },
+          select: { id: true, cycleId: true }
+        })
+        if (!preRead) throw new HttpError(404, 'TASK_SCORE_NOT_FOUND', '任务打分记录不存在')
+
+        const lockedCycle = await lockPerformanceCycle(tx, preRead.cycleId)
+        if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+        if (lockedCycle.status === 'FINALIZED') {
+          throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可修改任务得分')
+        }
+
+        const existing = await tx.performanceTaskScore.findUnique({ where: { id } })
+        if (!existing) throw new HttpError(404, 'TASK_SCORE_NOT_FOUND', '任务打分记录不存在')
+
+        const nextExcluded = parsed.data.isExcluded ?? existing.isExcluded
+        const nextExcludeReason =
+          parsed.data.excludeReason !== undefined
+            ? parsed.data.excludeReason
+            : existing.excludeReason
+
+        if (nextExcluded && (!nextExcludeReason || nextExcludeReason.trim().length === 0)) {
+          throw new HttpError(400, 'EXCLUDE_REASON_REQUIRED', '排除不计入考核时请填写排除原因')
+        }
+
+        const scoreMax = lockedCycle.scoreMax || PERFORMANCE_SCORE_MAX
+        if (rawManagerScore !== undefined && rawManagerScore !== null && rawManagerScore > scoreMax) {
+          throw new HttpError(400, 'SCORE_OUT_OF_RANGE', `得分不能超过满分 ${scoreMax} 分`)
+        }
+
         await tx.performanceTaskScore.update({
           where: { id },
           data: {
@@ -695,9 +720,10 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
             memberReviewIds: [existing.memberReviewId]
           })
         }
+        return existing.cycleId
       })
 
-      const patch = await getPerformanceCyclePatch(prisma, existing.cycleId, [id])
+      const patch = await getPerformanceCyclePatch(prisma, cycleId, [id])
       return { patch }
     }
   )
@@ -721,20 +747,6 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
         return reply.code(400).send({ message: '请至少指定要批量修改的分数或评语' })
       }
 
-      const cycleRecord = await prisma.performanceCycle.findUnique({
-        where: { id: cycleId },
-        select: { id: true, status: true, scoreMax: true }
-      })
-      if (!cycleRecord) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
-      if (cycleRecord.status === 'FINALIZED') {
-        throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可批量修改任务得分或评语')
-      }
-
-      const scoreMax = cycleRecord.scoreMax || PERFORMANCE_SCORE_MAX
-      if (hasScore && rawManagerScore !== null && rawManagerScore! > scoreMax) {
-        return reply.code(400).send({ message: `得分不能超过满分 ${scoreMax} 分` })
-      }
-
       const uniqueIds = [...new Set(ids)]
       const normalizedScore = !hasScore
         ? undefined
@@ -748,6 +760,16 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
           : data.comment
 
       const { updatedCount, updatedTaskIds } = await prisma.$transaction(async (tx) => {
+        const lockedCycle = await lockPerformanceCycle(tx, cycleId)
+        if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+        if (lockedCycle.status === 'FINALIZED') {
+          throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可批量修改任务得分或评语')
+        }
+        const scoreMax = lockedCycle.scoreMax || PERFORMANCE_SCORE_MAX
+        if (hasScore && rawManagerScore !== null && rawManagerScore! > scoreMax) {
+          throw new HttpError(400, 'SCORE_OUT_OF_RANGE', `得分不能超过满分 ${scoreMax} 分`)
+        }
+
         const targets = await tx.performanceTaskScore.findMany({
           where: {
             id: { in: uniqueIds },
@@ -796,18 +818,15 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
       }
 
-      const cycleRecord = await prisma.performanceCycle.findUnique({
-        where: { id: cycleId },
-        select: { id: true, status: true }
-      })
-      if (!cycleRecord) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
-      if (cycleRecord.status === 'FINALIZED') {
-        throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可批量采纳自评分')
-      }
-
       const uniqueIds = [...new Set(parsed.data.ids)]
       const { adoptedCount, skippedNoSelfCount, adoptedIds } = await prisma.$transaction(
         async (tx) => {
+          const lockedCycle = await lockPerformanceCycle(tx, cycleId)
+          if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+          if (lockedCycle.status === 'FINALIZED') {
+            throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可批量采纳自评分')
+          }
+
           const rows = await tx.performanceTaskScore.findMany({
             where: { id: { in: uniqueIds }, cycleId, isExcluded: false },
             select: { id: true, memberReviewId: true, selfScore: true }
@@ -863,20 +882,26 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
       }
 
-      const existing = await prisma.performanceMemberReview.findUnique({
-        where: { id },
-        include: { cycle: { select: { id: true, status: true, selfReviewEnabled: true } } }
-      })
-      if (!existing) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '成员考核记录不存在')
-      if (existing.cycle.status === 'FINALIZED') {
-        throw new HttpError(409, 'CYCLE_FINALIZED', '已定稿归档的考核周期不可变更自评状态')
-      }
-      if (!existing.cycle.selfReviewEnabled && parsed.data.action !== 'skip') {
-        throw new HttpError(409, 'SELF_REVIEW_DISABLED', '当前考核周期未开启员工自评')
-      }
-
       const action = parsed.data.action
-      const changedTaskIds = await prisma.$transaction(async (tx) => {
+      const { cycleId, userName, changedTaskIds } = await prisma.$transaction(async (tx) => {
+        const preRead = await tx.performanceMemberReview.findUnique({
+          where: { id },
+          select: { id: true, cycleId: true }
+        })
+        if (!preRead) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '成员考核记录不存在')
+
+        const lockedCycle = await lockPerformanceCycle(tx, preRead.cycleId)
+        if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+        if (lockedCycle.status === 'FINALIZED') {
+          throw new HttpError(409, 'CYCLE_FINALIZED', '已定稿归档的考核周期不可变更自评状态')
+        }
+        if (!lockedCycle.selfReviewEnabled && action !== 'skip') {
+          throw new HttpError(409, 'SELF_REVIEW_DISABLED', '当前考核周期未开启员工自评')
+        }
+
+        const existing = await tx.performanceMemberReview.findUnique({ where: { id } })
+        if (!existing) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '成员考核记录不存在')
+
         if (action === 'return') {
           await tx.performanceMemberReview.update({
             where: { id },
@@ -893,14 +918,19 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
             data: { selfReviewStatus: 'PENDING', selfSubmittedAt: null }
           })
         }
-        return recomputeCycleStats(tx, existing.cycleId, { memberReviewIds: [id] })
+        const taskIds = await recomputeCycleStats(tx, existing.cycleId, { memberReviewIds: [id] })
+        return {
+          cycleId: existing.cycleId,
+          userName: existing.userRealNameSnapshot,
+          changedTaskIds: taskIds
+        }
       })
 
-      const patch = await getPerformanceCyclePatch(prisma, existing.cycleId, changedTaskIds)
+      const patch = await getPerformanceCyclePatch(prisma, cycleId, changedTaskIds)
       const msgMap = {
-        return: `已退回 ${existing.userRealNameSnapshot} 的自评，员工可重新修改提交`,
-        skip: `已跳过 ${existing.userRealNameSnapshot} 的自评，本月按 100% 管理复评分计算`,
-        reopen_self: `已恢复 ${existing.userRealNameSnapshot} 的自评环节`
+        return: `已退回 ${userName} 的自评，员工可重新修改提交`,
+        skip: `已跳过 ${userName} 的自评，本月按 100% 管理复评分计算`,
+        reopen_self: `已恢复 ${userName} 的自评环节`
       }
       return { patch, message: msgMap[action] }
     }
@@ -916,68 +946,82 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '参数有误' })
       }
 
-      const existing = await prisma.performanceMemberReview.findUnique({
-        where: { id },
-        include: {
-          cycle: {
-            include: {
-              memberReviews: {
-                select: {
-                  id: true,
-                  userId: true,
-                  userRealNameSnapshot: true,
-                  taskCount: true,
-                  scoredTaskCount: true,
-                  avgScore: true,
-                  finalGrade: true
+      const cycleId = await prisma.$transaction(async (tx) => {
+        const preRead = await tx.performanceMemberReview.findUnique({
+          where: { id },
+          select: { id: true, cycleId: true }
+        })
+        if (!preRead) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '成员考核记录不存在')
+
+        const lockedCycle = await lockPerformanceCycle(tx, preRead.cycleId)
+        if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+        if (lockedCycle.status === 'FINALIZED') {
+          throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可修改定级或评语')
+        }
+
+        const existing = await tx.performanceMemberReview.findUnique({
+          where: { id },
+          include: {
+            cycle: {
+              include: {
+                memberReviews: {
+                  select: {
+                    id: true,
+                    userId: true,
+                    userRealNameSnapshot: true,
+                    taskCount: true,
+                    scoredTaskCount: true,
+                    avgScore: true,
+                    finalGrade: true
+                  }
                 }
               }
             }
           }
+        })
+        if (!existing) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '成员考核记录不存在')
+
+        if (parsed.data.finalGrade !== undefined) {
+          const rules = computeMemberRankingsAndRules(
+            existing.cycle.memberReviews.map((m) => ({
+              id: m.id,
+              userId: m.userId,
+              userName: m.userRealNameSnapshot,
+              taskCount: m.taskCount,
+              scoredTaskCount: m.scoredTaskCount,
+              avgScore: m.avgScore !== null ? Number(m.avgScore) : null,
+              finalGrade: m.finalGrade
+            }))
+          )
+          const rule = rules.get(id)
+          if (rule && !rule.allowedGrades.includes(parsed.data.finalGrade)) {
+            throw new HttpError(
+              400,
+              'INVALID_GRADE',
+              `当前成员不符合评定 ${parsed.data.finalGrade} 档规则（${rule.ruleHint}，仅允许：${rule.allowedGrades.join('/')}）`
+            )
+          }
         }
+
+        await tx.performanceMemberReview.update({
+          where: { id },
+          data: {
+            ...(parsed.data.finalGrade !== undefined
+              ? {
+                  finalGrade: parsed.data.finalGrade,
+                  gradedById: request.user.id,
+                  gradedAt: new Date()
+                }
+              : {}),
+            ...(parsed.data.behaviorComment !== undefined
+              ? { behaviorComment: parsed.data.behaviorComment }
+              : {})
+          }
+        })
+        return existing.cycleId
       })
-      if (!existing) throw new HttpError(404, 'MEMBER_REVIEW_NOT_FOUND', '成员考核记录不存在')
-      if (existing.cycle.status === 'FINALIZED') {
-        throw new HttpError(409, 'CYCLE_FINALIZED', '该月绩效考核已定稿归档，不可修改定级或评语')
-      }
 
-      if (parsed.data.finalGrade !== undefined) {
-        const rules = computeMemberRankingsAndRules(
-          existing.cycle.memberReviews.map((m) => ({
-            id: m.id,
-            userId: m.userId,
-            userName: m.userRealNameSnapshot,
-            taskCount: m.taskCount,
-            scoredTaskCount: m.scoredTaskCount,
-            avgScore: m.avgScore !== null ? Number(m.avgScore) : null,
-            finalGrade: m.finalGrade
-          }))
-        )
-        const rule = rules.get(id)
-        if (rule && !rule.allowedGrades.includes(parsed.data.finalGrade)) {
-          return reply.code(400).send({
-            message: `当前成员不符合评定 ${parsed.data.finalGrade} 档规则（${rule.ruleHint}，仅允许：${rule.allowedGrades.join('/')}）`
-          })
-        }
-      }
-
-      await prisma.performanceMemberReview.update({
-        where: { id },
-        data: {
-          ...(parsed.data.finalGrade !== undefined
-            ? {
-                finalGrade: parsed.data.finalGrade,
-                gradedById: request.user.id,
-                gradedAt: new Date()
-              }
-            : {}),
-          ...(parsed.data.behaviorComment !== undefined
-            ? { behaviorComment: parsed.data.behaviorComment }
-            : {})
-        }
-      })
-
-      const patch = await getPerformanceCyclePatch(prisma, existing.cycleId, [])
+      const patch = await getPerformanceCyclePatch(prisma, cycleId, [])
       return { patch }
     }
   )
@@ -989,12 +1033,9 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
       const id = parseId((request.params as { id: string }).id, '考核周期')
 
       const detail = await prisma.$transaction(async (tx) => {
-        const cycle = await tx.performanceCycle.findUnique({
-          where: { id },
-          include: { memberReviews: true }
-        })
-        if (!cycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
-        if (cycle.status === 'FINALIZED') {
+        const lockedCycle = await lockPerformanceCycle(tx, id)
+        if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+        if (lockedCycle.status === 'FINALIZED') {
           throw new HttpError(409, 'ALREADY_FINALIZED', '该考核周期已定稿归档')
         }
 
@@ -1015,7 +1056,7 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
             finalGrade: m.finalGrade,
             selfReviewStatus: m.selfReviewStatus
           })),
-          { selfReviewEnabled: cycle.selfReviewEnabled }
+          { selfReviewEnabled: lockedCycle.selfReviewEnabled }
         )
 
         if (!validation.canFinalize) {
@@ -1052,21 +1093,27 @@ export async function performanceRoutes(app: FastifyInstance, prisma = defaultPr
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '请填写解封原因' })
       }
 
-      const existing = await prisma.performanceCycle.findUnique({ where: { id } })
-      if (!existing) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
-      if (existing.status !== 'FINALIZED') {
-        throw new HttpError(409, 'NOT_FINALIZED', '当前考核周期处于打分中，无需解封')
-      }
-
-      const auditLine = `[${dayjs().format('YYYY-MM-DD HH:mm')} ${request.user.realName} 解封重评] ${parsed.data.reason}`
-      const nextRemark = existing.remark ? `${existing.remark}\n${auditLine}` : auditLine
-
-      await prisma.performanceCycle.update({
-        where: { id },
-        data: {
-          status: 'DRAFT',
-          remark: nextRemark
+      await prisma.$transaction(async (tx) => {
+        const lockedCycle = await lockPerformanceCycle(tx, id)
+        if (!lockedCycle) throw new HttpError(404, 'CYCLE_NOT_FOUND', '考核周期不存在')
+        if (lockedCycle.status !== 'FINALIZED') {
+          throw new HttpError(409, 'NOT_FINALIZED', '当前考核周期处于打分中，无需解封')
         }
+
+        const existing = await tx.performanceCycle.findUnique({
+          where: { id },
+          select: { remark: true }
+        })
+        const auditLine = `[${dayjs().format('YYYY-MM-DD HH:mm')} ${request.user.realName} 解封重评] ${parsed.data.reason}`
+        const nextRemark = existing?.remark ? `${existing.remark}\n${auditLine}` : auditLine
+
+        await tx.performanceCycle.update({
+          where: { id },
+          data: {
+            status: 'DRAFT',
+            remark: nextRemark
+          }
+        })
       })
 
       const cycle = await getPerformanceCycleDetail(prisma, id)

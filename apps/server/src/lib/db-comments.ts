@@ -90,6 +90,7 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       real_name: '真实姓名（用于界面展示、责任人显示与成员匹配）',
       role: '兼容旧版的基础角色枚举（ADMIN=管理员, MEMBER=普通成员；实际权限以多角色RBAC表为准）',
       is_active: '账号是否启用（1=启用, 0=停用；停用后拒绝鉴权）',
+      token_version: 'JWT 令牌版本号（登出、改密、重置密码或停用账号时自增，立即吊销历史旧令牌）',
       created_at: '创建时间',
       updated_at: '最后更新时间'
     }
@@ -500,6 +501,92 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       updated_at: '最后更新时间'
     }
   },
+  asset_databases: {
+    group: '资源台账管理',
+    tableComment: '数据库管理台账表（托管数据库连接地址、加密凭据、SSH 隧道、只读锁与探活状态）',
+    columns: {
+      id: '主键ID',
+      name: '数据库连接名称（全局唯一，如「核心平台-生产主库」）',
+      engine:
+        '数据库引擎类型（MYSQL/MARIADB/POSTGRESQL/SQLSERVER/ORACLE/DM/KINGBASE/CLICKHOUSE/MONGODB/REDIS/OTHER）',
+      env: '所属部署环境（PROD=生产, STAGING=预发布, TEST=测试, GRAY=灰度）',
+      host: '数据库主机地址或内网域名',
+      port: '数据库服务端口号（如 MySQL 默认 3306）',
+      database_name: '默认业务库名或 Schema（可为空，空表示实例级连接）',
+      username: '数据库登录账号',
+      password_encrypted: 'AES-256-GCM 加密后的数据库登录密码密文',
+      password_mask: '数据库密码脱敏掩码',
+      use_ssl: '连接数据库时是否启用 TLS/SSL 加密传输（1=启用, 0=不启用）',
+      connection_mode:
+        '网络接入模式（DIRECT=直连数据库, SSH_SERVER=复用台账服务器SSH隧道, SSH_CUSTOM=自定义跳板机SSH隧道）',
+      server_id: '数据库部署宿主机ID（关联 asset_servers.id，可选）',
+      ssh_server_id: 'SSH 隧道跳板服务器ID（关联 asset_servers.id，connection_mode=SSH_SERVER 时使用）',
+      ssh_host: '自定义 SSH 跳板机主机地址（connection_mode=SSH_CUSTOM 时使用）',
+      ssh_port: '自定义 SSH 跳板机端口（默认 22）',
+      ssh_account: '自定义 SSH 跳板机登录账号',
+      ssh_password_encrypted: 'AES-256-GCM 加密后的自定义跳板机 SSH 密码密文',
+      ssh_password_mask: '自定义跳板机 SSH 密码脱敏掩码',
+      cloud_account_id: '所属云厂商账号ID（关联 asset_cloud_accounts.id，可选）',
+      project_id: '归属研发项目/客户线ID（关联 projects.id，可选）',
+      is_read_only: '实例级只读保护锁（1=仅允许只读查询并启用会话只读事务, 0=允许持写权限成员执行变更）',
+      max_query_rows: '在线查询单次最大返回行数上限（默认 500，防大表拉爆内存）',
+      query_timeout_sec: '在线查询单次执行超时秒数（默认 15 秒，超时自动 KILL QUERY）',
+      last_check_at: '最近一次连通性探活检测时间',
+      last_check_ok: '最近一次连通性检测是否成功（1=在线, 0=异常, NULL=未检测）',
+      last_check_latency_ms: '最近一次连通性检测往返耗时（毫秒）',
+      last_check_version: '最近一次检测识别的数据库引擎版本号（如 MySQL 8.0.36）',
+      last_check_error: '最近一次连通性检测失败时的错误摘要',
+      remark: '备注说明',
+      created_at: '创建时间',
+      updated_at: '最后更新时间'
+    }
+  },
+  asset_service_databases: {
+    group: '资源台账管理',
+    tableComment: '服务与数据库多对多关联表（记录微服务/应用连接的目标数据库与使用角色）',
+    columns: {
+      service_id: '关联服务ID（关联 asset_services.id，级联删除）',
+      database_id: '关联数据库ID（关联 asset_databases.id，级联删除）',
+      usage_role: '连接用途角色（PRIMARY=主库, READONLY=只读库, ANALYTICS=分析库, ARCHIVE=归档库, OTHER=其他）',
+      remark: '关联用途补充说明',
+      created_at: '关联建立时间'
+    }
+  },
+  asset_database_query_logs: {
+    group: '资源台账管理',
+    tableComment: '数据库在线 SQL 执行审计与个人历史记录表',
+    columns: {
+      id: '主键ID',
+      database_id: '目标数据库台账ID（关联 asset_databases.id，级联删除）',
+      operator_id: '执行人用户ID（关联 users.id）',
+      schema_name: '本次执行时选中的业务库/Schema 名称',
+      sql_text: '执行的完整 SQL 语句正文',
+      statement_type: 'SQL 语句分类（SELECT/SHOW/EXPLAIN/DML/DDL/OTHER）',
+      status: '执行结果状态（SUCCESS=成功, ERROR=执行报错, BLOCKED=安全策略拦截, TIMEOUT=执行超时, CANCELLED=手动取消）',
+      duration_ms: '执行耗时（毫秒）',
+      row_count: '查询结果返回行数（非查询语句为 NULL）',
+      affected_rows: '写操作影响行数（只读查询为 NULL）',
+      error_message: '报错或拦截原因摘要',
+      client_ip: '执行者客户端来源 IP 地址',
+      created_at: '执行时间'
+    }
+  },
+  asset_database_snippets: {
+    group: '资源台账管理',
+    tableComment: '数据库工作台常用 SQL 收藏片段表（支持个人收藏与团队共享模板）',
+    columns: {
+      id: '主键ID',
+      title: 'SQL 片段标题名称',
+      database_id: '关联推荐数据库ID（关联 asset_databases.id，为空表示通用片段）',
+      project_id: '关联项目/客户线ID（关联 projects.id，可选）',
+      sql_text: 'SQL 模板正文内容',
+      scope: '可见范围（PERSONAL=仅本人可见, TEAM=全团队共享）',
+      owner_id: '创建人用户ID（关联 users.id）',
+      remark: '片段用途说明或参数提示',
+      created_at: '创建时间',
+      updated_at: '最后更新时间'
+    }
+  },
   asset_audit_logs: {
     group: '资源台账管理',
     tableComment: '资源台账敏感操作审计日志表（记录密文查看、凭据变更、DNS 解析操作与导入导出）',
@@ -507,7 +594,7 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       id: '主键ID',
       operator_id: '操作人用户ID（关联 users.id）',
       target_type:
-        '审计对象类型（SERVER=服务器, SERVICE=服务, MINI_PROGRAM=小程序, CLOUD_ACCOUNT=云账号, DOMAIN=域名, DNS_RECORD=解析记录, LEDGER=台账批量操作）',
+        '审计对象类型（SERVER=服务器, SERVICE=服务, DATABASE=数据库, MINI_PROGRAM=小程序, CLOUD_ACCOUNT=云账号, DOMAIN=域名, DNS_RECORD=解析记录, LEDGER=台账批量操作）',
       target_id: '审计对象主键ID（批量或无单对象时为 NULL）',
       target_label: '审计对象可读名称标识（如服务器IP、域名或小程序名称）',
       action: '具体审计动作（如 VIEW_SECRET / CREATE / UPDATE / DELETE / SYNC / DNS_ADD 等）',
@@ -742,6 +829,10 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       tenant_name: '默认演示租户名称',
       demo_username: '默认演示登录账号',
       demo_password_enc: 'AES-256-GCM 加密后的演示登录密码（iv:tag:cipher）',
+      credential_mode: '演示凭据获取方式（STATIC=手工静态配置, REMOTE_API=授权码接口动态拉取）',
+      credential_api_url: '外部演示凭据查询接口地址（POST）',
+      credential_auth_code_enc: 'AES-256-GCM 加密后的外部演示凭据查询授权码（iv:tag:cipher）',
+      credential_cache_ttl_sec: '动态拉取凭据服务端短缓存时长（秒，0表示每次实时拉取）',
       miniapp_name: '配套微信小程序名称',
       miniapp_desc: '微信小程序一句话功能简介',
       miniapp_qr_url: '微信小程序码图片访问地址（华为云 OBS）',

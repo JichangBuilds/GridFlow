@@ -1,10 +1,102 @@
 import crypto from 'node:crypto'
 import 'dotenv/config'
 
+export const DEFAULT_DEV_JWT_SECRET = 'proj-manager-dev-secret-change-me'
+
 export interface LoginCaptchaEnvResolution {
   enabled: boolean
   forcedByProduction: boolean
   ignoredDisableFlag: boolean
+}
+
+export interface ProductionSecurityValidationResult {
+  errors: string[]
+  warnings: string[]
+}
+
+/**
+ * 解析 CORS 允许源配置：
+ * - 显式配置了逗号分隔的白名单源时，返回源列表（自动剔除首尾引号与空白）；
+ * - 生产环境留空时返回 false（禁用跨域反射，仅同源访问，避免 origin: true + credentials: true 导致任意跨站携带凭证）；
+ * - 非生产环境未配置时默认放行本地前端开发地址 http://localhost:5173，显式留空时返回 false。
+ */
+export function resolveCorsOriginOption(
+  nodeEnv: string | undefined,
+  rawCorsOrigin: string | undefined
+): string[] | false {
+  const isProd = (nodeEnv || '').trim().toLowerCase() === 'production'
+  if (rawCorsOrigin === undefined) {
+    return isProd ? false : ['http://localhost:5173']
+  }
+  const origins = rawCorsOrigin
+    .split(',')
+    .map((s) => s.trim().replace(/^["']+|["']+$/g, '').trim())
+    .filter(Boolean)
+  if (origins.length === 0) {
+    return false
+  }
+  if (isProd && origins.includes('*')) {
+    return false
+  }
+  return origins
+}
+
+/**
+ * 生产环境启动安全配置校验：
+ * - errors：高危缺口（如默认/占位/过短 JWT_SECRET，或在 credentials:true 下配置通配符 CORS_ORIGIN=*），阻止启动；
+ * - warnings：建议加固项（如未设置独立 ASSET_SECRET_KEY 或未开启 TRUST_PROXY），启动后打印告警日志。
+ */
+export function validateProductionSecurityEnv(cfg: {
+  nodeEnv: string | undefined
+  jwtSecret: string | undefined
+  assetSecretKey: string | undefined
+  yunxiaoTokenSecret: string | undefined
+  corsOrigin: string | undefined
+  trustProxy: boolean
+}): ProductionSecurityValidationResult {
+  const isProd = (cfg.nodeEnv || '').trim().toLowerCase() === 'production'
+  if (!isProd) {
+    return { errors: [], warnings: [] }
+  }
+
+  const errors: string[] = []
+  const warnings: string[] = []
+
+  const jwtSecret = (cfg.jwtSecret || '').trim()
+  if (
+    !jwtSecret ||
+    jwtSecret === DEFAULT_DEV_JWT_SECRET ||
+    jwtSecret.startsWith('please-replace') ||
+    jwtSecret.length < 16
+  ) {
+    errors.push(
+      '生产环境禁止使用默认、占位或长度不足 16 位的 JWT_SECRET，请使用 openssl rand -hex 32 生成独立密钥'
+    )
+  }
+
+  const rawCors = (cfg.corsOrigin || '').trim()
+  if (
+    rawCors
+      .split(',')
+      .map((s) => s.trim().replace(/^["']+|["']+$/g, '').trim())
+      .includes('*')
+  ) {
+    errors.push('生产环境启用了 credentials:true，禁止将 CORS_ORIGIN 配置为通配符 *，同源部署请留空')
+  }
+
+  if (!(cfg.assetSecretKey || '').trim()) {
+    warnings.push(
+      '生产环境未配置独立 ASSET_SECRET_KEY，当前资源台账与 OBS 加密凭据将回退派生自 YUNXIAO_TOKEN_SECRET/JWT_SECRET；建议配置独立密钥（支持无损兼容历史密文）'
+    )
+  }
+
+  if (!cfg.trustProxy) {
+    warnings.push(
+      '生产环境 TRUST_PROXY 当前为 false；若部署在 Nginx/SLB 反向代理之后，请设为 true 以获取真实客户端 IP，避免登录限流误伤与审计 IP 失真'
+    )
+  }
+
+  return { errors, warnings }
 }
 
 /**

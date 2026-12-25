@@ -44,6 +44,7 @@ import {
 import { workItemApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useUiPreferences } from '@/composables/useUiPreferences'
 
 const props = defineProps<{
   modelValue: boolean
@@ -57,6 +58,7 @@ const emit = defineEmits<{
 const router = useRouter()
 const auth = useAuthStore()
 const workspace = useWorkspaceStore()
+const { sidebarTheme, toggleSidebarTheme } = useUiPreferences()
 
 const query = ref('')
 const activeIdx = ref(0)
@@ -226,7 +228,7 @@ const navEntries = computed<CommandEntry[]>(() => {
       id: 'nav-system-profile',
       group: '页面导航',
       label: '个人设置',
-      sub: '系统管理 · 个人资料、登录密码与云效 PAT 绑定',
+      sub: '个人账号 · 个人资料、登录密码与云效 PAT 绑定',
       icon: Setting,
       keywords: 'profile settings 个人 设置 资料 密码 安全 云效 pat 令牌',
       action: () => void router.push('/system/profile')
@@ -267,6 +269,15 @@ const quickActionEntries = computed<CommandEntry[]>(() => [
     icon: Operation,
     keywords: 'sidebar 侧边栏 折叠 收起 展开',
     action: () => emit('toggle-sidebar')
+  },
+  {
+    id: 'act-toggle-sidebar-theme',
+    group: '快捷动作',
+    label: sidebarTheme.value === 'light' ? '切换为玄曜深色侧边栏' : '切换为云雾白侧边栏',
+    sub: '切换左侧导航栏深浅外观皮肤',
+    icon: Setting,
+    keywords: 'theme dark light skin 主题 皮肤 外观 深色 浅色 玄曜 侧栏',
+    action: () => toggleSidebarTheme()
   },
   {
     id: 'act-refresh-ws',

@@ -16,6 +16,7 @@ export interface JwtPayload {
   username: string
   realName: string
   role: 'ADMIN' | 'MEMBER'
+  tv?: number
   isSuperAdmin?: boolean
   roles?: RoleSummaryDTO[]
   permissions?: PermissionCode[]
@@ -30,6 +31,7 @@ declare module '@fastify/jwt' {
       username: string
       realName: string
       role: 'ADMIN' | 'MEMBER'
+      tv?: number
     }
     user: JwtPayload
   }
@@ -62,11 +64,17 @@ export async function registerAuthPlugin(app: FastifyInstance, resolveAuth = res
     if (!authUser || !authUser.isActive) {
       return reply.code(401).send({ message: '账号已停用或不存在，请重新登录' })
     }
+    const expectedTokenVersion = authUser.tokenVersion ?? 0
+    const providedTokenVersion = typeof request.user.tv === 'number' ? request.user.tv : 0
+    if (providedTokenVersion !== expectedTokenVersion) {
+      return reply.code(401).send({ message: '登录状态已失效，请重新登录' })
+    }
     request.user = {
       id: authUser.id,
       username: authUser.username,
       realName: authUser.realName,
       role: authUser.role,
+      tv: expectedTokenVersion,
       isSuperAdmin: authUser.isSuperAdmin,
       roles: authUser.roles,
       permissions: authUser.permissions

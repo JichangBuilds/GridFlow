@@ -129,7 +129,13 @@
                     复制
                   </button>
                 </div>
-                <a class="cta-primary" :href="prod.pcEntryUrl" target="_blank" rel="noopener">
+                <a
+                  class="cta-primary"
+                  :href="prod.pcEntryUrl"
+                  target="_blank"
+                  rel="noopener"
+                  @click="handleOpenDemoLink($event, prod, prod.pcEntryUrl)"
+                >
                   {{ getLaunchLabel(prod) }}
                 </a>
               </div>
@@ -143,6 +149,7 @@
                   :href="link.url"
                   target="_blank"
                   rel="noopener"
+                  @click="handleOpenDemoLink($event, prod, link.url)"
                 >
                   {{ link.label }} ↗
                 </a>
@@ -182,48 +189,82 @@
               </template>
 
               <template v-else>
-                <div class="spec-row">
-                  <span class="spec-key">账号</span>
-                  <span class="spec-val" :class="{ muted: !prod.demoUsername }">
-                    {{ prod.demoUsername || '尚未在后台配置演示账号' }}
-                  </span>
-                  <div class="spec-actions">
-                    <button
-                      v-if="prod.demoUsername"
-                      type="button"
-                      class="text-action"
-                      @click="copyText(prod.demoUsername, '已复制演示账号')"
-                    >
-                      复制
-                    </button>
+                <div v-if="prod.credentialError" class="credential-error-bar">
+                  <div>
+                    <div class="credential-error-title">动态拉取最新演示凭据失败</div>
+                    <div class="credential-error-sub">{{ prod.credentialError }}</div>
                   </div>
+                  <button
+                    type="button"
+                    class="sync-refresh-btn"
+                    :disabled="refreshingCredentials"
+                    @click="refreshCredentials"
+                  >
+                    {{ refreshingCredentials ? '拉取中…' : '重试' }}
+                  </button>
                 </div>
 
-                <div class="spec-row">
-                  <span class="spec-key">密码</span>
-                  <span class="spec-val" :class="{ muted: !prod.demoPassword }">
-                    <template v-if="!prod.demoPassword">尚未在后台配置演示密码</template>
-                    <template v-else>{{
-                      revealedPass[prod.code] ? prod.demoPassword : '••••••••'
-                    }}</template>
-                  </span>
-                  <div v-if="prod.demoPassword" class="spec-actions">
+                <template v-else>
+                  <div class="spec-row">
+                    <span class="spec-key">账号</span>
+                    <span class="spec-val" :class="{ muted: !prod.demoUsername }">
+                      {{ prod.demoUsername || '尚未在后台配置演示账号' }}
+                    </span>
+                    <div class="spec-actions">
+                      <button
+                        v-if="prod.demoUsername"
+                        type="button"
+                        class="text-action"
+                        @click="copyText(prod.demoUsername, '已复制演示账号')"
+                      >
+                        复制
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="spec-row">
+                    <span class="spec-key">密码</span>
+                    <span class="spec-val" :class="{ muted: !prod.demoPassword }">
+                      <template v-if="!prod.demoPassword">尚未在后台配置演示密码</template>
+                      <template v-else>{{
+                        revealedPass[prod.code] ? prod.demoPassword : '••••••••'
+                      }}</template>
+                    </span>
+                    <div v-if="prod.demoPassword" class="spec-actions">
+                      <button
+                        type="button"
+                        class="text-action subtle"
+                        @click="toggleReveal(prod.code)"
+                      >
+                        {{ revealedPass[prod.code] ? '隐藏' : '显示' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="text-action"
+                        @click="copyText(prod.demoPassword, '已复制演示密码')"
+                      >
+                        复制
+                      </button>
+                    </div>
+                  </div>
+
+                  <div v-if="prod.credentialMode === 'REMOTE_API'" class="credential-sync-meta">
+                    <span class="tabular">
+                      周期自动同步
+                      <template v-if="prod.nextResetTime">
+                        · 下次重置 {{ prod.nextResetTime }}
+                      </template>
+                    </span>
                     <button
                       type="button"
-                      class="text-action subtle"
-                      @click="toggleReveal(prod.code)"
+                      class="sync-refresh-link"
+                      :disabled="refreshingCredentials"
+                      @click="refreshCredentials"
                     >
-                      {{ revealedPass[prod.code] ? '隐藏' : '显示' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="text-action"
-                      @click="copyText(prod.demoPassword, '已复制演示密码')"
-                    >
-                      复制
+                      {{ refreshingCredentials ? '同步中…' : '刷新最新密码' }}
                     </button>
                   </div>
-                </div>
+                </template>
               </template>
             </div>
 
@@ -405,9 +446,11 @@ import { RouterLink } from 'vue-router'
 import type { DemoCompanyProfileDTO, PublicDemoProductDTO } from '@proj-manager/shared'
 import { publicDemoPortalApi } from '@/api/demo-portal'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
+import { buildDemoPrefillUrl } from '@/utils/demo-prefill'
 import QrPlaceholder from './QrPlaceholder.vue'
 
 const loading = ref(true)
+const refreshingCredentials = ref(false)
 const loadError = ref('')
 const unlocked = ref(false)
 const projectionMode = ref(false)
@@ -464,6 +507,26 @@ function getLaunchLabel(_prod: PublicDemoProductDTO) {
   return '进入演示系统 ↗'
 }
 
+function handleOpenDemoLink(event: MouseEvent, prod: PublicDemoProductDTO, targetUrl: string) {
+  if (!unlocked.value || prod.credentialError || !prod.demoUsername || !prod.demoPassword) {
+    return
+  }
+  const prefillUrl = buildDemoPrefillUrl(
+    targetUrl,
+    {
+      tenantName: prod.tenantName,
+      username: prod.demoUsername,
+      password: prod.demoPassword
+    },
+    [prod.pcUrl, prod.pcEntryUrl]
+  )
+  if (prefillUrl === targetUrl) {
+    return
+  }
+  event.preventDefault()
+  window.open(prefillUrl, '_blank', 'noopener')
+}
+
 function stripProtocol(url: string) {
   return url.replace(/^https?:\/\//, '')
 }
@@ -505,18 +568,33 @@ async function copyText(text: string, msg: string) {
   }
 }
 
-async function fetchPortal() {
-  loading.value = true
+async function fetchPortal(options?: { refresh?: boolean; silent?: boolean }) {
+  if (!options?.silent) {
+    loading.value = true
+  }
   loadError.value = ''
   try {
-    const res = await publicDemoPortalApi.getPortal()
+    const res = await publicDemoPortalApi.getPortal(options?.refresh ? { refresh: true } : undefined)
     unlocked.value = res.unlocked
     products.value = res.products
     company.value = res.company
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : '加载门户数据失败'
   } finally {
-    loading.value = false
+    if (!options?.silent) {
+      loading.value = false
+    }
+  }
+}
+
+async function refreshCredentials() {
+  if (refreshingCredentials.value) return
+  refreshingCredentials.value = true
+  try {
+    await fetchPortal({ refresh: true, silent: true })
+    showToast('已同步最新演示账号与密码')
+  } finally {
+    refreshingCredentials.value = false
   }
 }
 
@@ -1616,6 +1694,74 @@ onUnmounted(() => {
   padding: 9px 16px;
   border-radius: 6px;
   z-index: 120;
+}
+
+.credential-sync-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--hairline);
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+}
+
+.sync-refresh-link {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cobalt) !important;
+  transition: opacity 0.16s ease;
+}
+
+.sync-refresh-link:hover {
+  opacity: 0.78;
+}
+
+.sync-refresh-link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.credential-error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.credential-error-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.credential-error-sub {
+  font-size: 11.5px;
+  color: #991b1b;
+  margin-top: 2px;
+}
+
+.sync-refresh-btn {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--danger) !important;
+  padding: 5px 10px !important;
+  border: 1px solid #fca5a5 !important;
+  border-radius: 5px;
+  background: #ffffff !important;
+}
+
+.sync-refresh-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* Responsive */

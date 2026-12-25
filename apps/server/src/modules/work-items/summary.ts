@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { DONE_STATUSES, getLocalTodayDateOnly } from '@proj-manager/shared'
 import dayjs from 'dayjs'
+import { ADMIN_USER_SELECT, isAdminUserRecord } from '../../lib/rbac.js'
 import { toDbDateOnly } from './service.js'
 
 /** 聚合结果与列表使用相同的 where，不把整批工作项和关联对象拉回应用层。 */
@@ -43,19 +44,23 @@ export async function workItemSummary(db: Prisma.TransactionClient, where: Prism
       where: { id: { in: [...projects.keys()] } }, select: { id: true, name: true, color: true }
     }) : [],
     ownerIds.length ? db.user.findMany({
-      where: { id: { in: ownerIds } }, select: { id: true, realName: true }
+      where: { id: { in: ownerIds } }, select: ADMIN_USER_SELECT
     }) : []
   ])
   const names = new Map(ownerRows.map(row => [row.id, row.realName]))
+  const adminOwnerIds = new Set(ownerRows.filter(isAdminUserRecord).map(row => row.id))
   const rate = (n: number) => counts.total ? Math.round(n * 100 / counts.total) : 0
   return {
     ...counts, carriedOver, overdue, dueSoon,
     completionRate: rate(counts.released), releaseRate: rate(counts.released),
     byProject: projectRows.map(({ id, name, color }) => ({ projectId: id, name, color, ...projects.get(id)! }))
       .sort((a, b) => b.total - a.total || a.projectId - b.projectId),
-    byOwner: [...owners].map(([ownerId, stats]) => ({
-      ownerId, name: (ownerId && names.get(ownerId)) || '未分配', ...stats
-    })).sort((a, b) => b.total - a.total || (a.ownerId ?? 0) - (b.ownerId ?? 0))
+    byOwner: [...owners]
+      .filter(([ownerId]) => ownerId === null || !adminOwnerIds.has(ownerId))
+      .map(([ownerId, stats]) => ({
+        ownerId, name: (ownerId && names.get(ownerId)) || '未分配', ...stats
+      }))
+      .sort((a, b) => b.total - a.total || (a.ownerId ?? 0) - (b.ownerId ?? 0))
   }
 }
 

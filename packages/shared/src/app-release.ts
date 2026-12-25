@@ -1,4 +1,5 @@
 /** 应用版本与热更新（App Release / OTA）共享类型与展示元数据 */
+import { hasPermission, type PermissionSubject } from './permissions.js'
 
 export type AppReleaseAppStatus = 'ACTIVE' | 'DISABLED'
 
@@ -8,10 +9,14 @@ export type AppReleasePackageType = 'WGT' | 'APK' | 'IPA' | 'HAP' | 'STORE'
 
 export type AppReleasePackageStatus = 'DRAFT' | 'PUBLISHED' | 'DISABLED' | 'ROLLED_BACK' | 'ARCHIVED'
 
-export const APP_RELEASE_PACKAGE_LIFECYCLE_OPERATOR = 'admin' as const
-
-export function canOperateAppReleasePackageLifecycle(username?: string | null): boolean {
-  return (username?.trim().toLowerCase() ?? '') === APP_RELEASE_PACKAGE_LIFECYCLE_OPERATOR
+/**
+ * 统一通过 RBAC 权限码 `release:app:lifecycle` 判定是否可执行版本包发布/停用/回滚/归档/删除及删除应用，
+ * 超级管理员与被授予该权限码的角色均可操作，不再硬编码用户名。
+ */
+export function canOperateAppReleasePackageLifecycle(
+  subject?: PermissionSubject | null
+): boolean {
+  return hasPermission(subject, 'release:app:lifecycle')
 }
 
 export type AppReleaseRolloutReason = 'WHITELIST' | 'FULL' | 'GRAY' | 'NONE'

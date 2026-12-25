@@ -18,7 +18,8 @@ import { appReleaseRoutes } from '../src/modules/app-release/routes.ts'
 import {
   ALL_PERMISSION_CODES,
   canOperateAppReleasePackageLifecycle,
-  expandPermissionDependencies
+  expandPermissionDependencies,
+  hasPermission
 } from '@proj-manager/shared'
 import { resolveOperationMeta } from '../src/modules/system/operation-catalog.ts'
 
@@ -219,9 +220,15 @@ test('跨版本升级聚合中间版本的 forceUpdate 强制标志', () => {
 test('版本发布权限码依赖链与操作日志目录登记完整', () => {
   assert.ok(ALL_PERMISSION_CODES.includes('release:app:view'))
   assert.ok(ALL_PERMISSION_CODES.includes('release:app:manage'))
+  assert.ok(ALL_PERMISSION_CODES.includes('release:app:lifecycle'))
   assert.deepEqual(expandPermissionDependencies(['release:app:manage']), [
     'release:app:view',
     'release:app:manage'
+  ])
+  assert.deepEqual(expandPermissionDependencies(['release:app:lifecycle']), [
+    'release:app:view',
+    'release:app:manage',
+    'release:app:lifecycle'
   ])
   assert.deepEqual(resolveOperationMeta('POST', '/api/app-release/packages/:id/publish'), {
     module: '版本发布',
@@ -510,10 +517,31 @@ test('hospital-app 兼容层：跨基座降级到 STORE、可选/强制 storeUrl
   assert.equal(aggregatedStoreFallback.forceUpdate, true)
 })
 
-test('版本包发布/停用/删除权限与状态流转：仅 admin 可操作，仅停用状态可删除', async () => {
-  assert.equal(canOperateAppReleasePackageLifecycle('admin'), true)
-  assert.equal(canOperateAppReleasePackageLifecycle('ADMIN'), true)
-  assert.equal(canOperateAppReleasePackageLifecycle('member'), false)
+test('版本包发布/停用/删除权限与状态流转：通过 RBAC release:app:lifecycle 授权，仅停用状态可删除', async () => {
+  assert.equal(
+    canOperateAppReleasePackageLifecycle({
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }),
+    true
+  )
+  assert.equal(
+    canOperateAppReleasePackageLifecycle({
+      role: 'ADMIN',
+      isSuperAdmin: true,
+      permissions: [...ALL_PERMISSION_CODES]
+    }),
+    true
+  )
+  assert.equal(
+    canOperateAppReleasePackageLifecycle({
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage']
+    }),
+    false
+  )
   assert.equal(canOperateAppReleasePackageLifecycle(null), false)
 
   assert.deepEqual(resolveOperationMeta('POST', '/api/app-release/packages/:id/disable'), {
@@ -534,8 +562,15 @@ test('版本包发布/停用/删除权限与状态流转：仅 admin 可操作�
   })
   assert.equal(checkRes.hasUpdate, false)
 
-  // 路由级校验：权限与状态机
-  let currentUser = { id: 1, username: 'member', realName: '普通成员', role: 'MEMBER' }
+  // 路由级校验：权限与状态机（仅具备 release:app:manage 但无 release:app:lifecycle）
+  let currentUser = {
+    id: 1,
+    username: 'pm_draft',
+    realName: '普通管理成员',
+    role: 'MEMBER',
+    isSuperAdmin: false,
+    permissions: ['release:app:view', 'release:app:manage']
+  }
   const pkgRow = {
     id: 10,
     appId: 1,
@@ -584,13 +619,16 @@ test('版本包发布/停用/删除权限与状态流转：仅 admin 可操作�
   }
 
   const app = Fastify()
-  app.decorate('requirePermission', () => async (request) => {
+  app.decorate('requirePermission', (code) => async (request, reply) => {
     request.user = currentUser
+    if (!hasPermission(request.user, code)) {
+      return reply.code(403).send({ message: '缺少权限' })
+    }
   })
   await appReleaseRoutes(app, mockPrisma)
 
   try {
-    // 非 admin 账号调用发布、停用、删除均被 403 拒绝
+    // 缺少 release:app:lifecycle 权限调用发布、停用、删除均被 403 拒绝
     const adminDisable = await app.inject({ method: 'POST', url: '/api/app-release/packages/10/disable' })
     assert.equal(adminDisable.statusCode, 403)
     const adminPublish = await app.inject({ method: 'POST', url: '/api/app-release/packages/10/publish' })
@@ -598,8 +636,15 @@ test('版本包发布/停用/删除权限与状态流转：仅 admin 可操作�
     const adminDelete = await app.inject({ method: 'DELETE', url: '/api/app-release/packages/10' })
     assert.equal(adminDelete.statusCode, 403)
 
-    // 切换为 admin 账号
-    currentUser = { id: 2, username: 'admin', realName: '管理员', role: 'ADMIN' }
+    // 切换为具备 release:app:lifecycle 权限的发布专员角色账号
+    currentUser = {
+      id: 2,
+      username: 'release_owner',
+      realName: '发布专员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }
 
     // 已发布状态下不能直接删除（409）
     const delPublished = await app.inject({ method: 'DELETE', url: '/api/app-release/packages/10' })
@@ -708,7 +753,14 @@ test('STORE 包最低宿主版本码校验、持久化与兼容层响应', async
 
   const app = Fastify()
   app.decorate('requirePermission', () => async (request) => {
-    request.user = { id: 2, username: 'admin', realName: '管理员', role: 'ADMIN' }
+    request.user = {
+      id: 2,
+      username: 'release_owner',
+      realName: '发布专员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }
   })
   await appReleaseRoutes(app, mockPrisma)
 
@@ -1104,7 +1156,14 @@ test('P1-4 & P1-5 & P1-6 & P1-7: app-release 立即发布鉴权、已发布包�
 
   let nextAppId = 3
   let nextPkgId = 103
-  let currentUser = { id: 1, username: 'member', realName: '普通成员', role: 'MEMBER' }
+  let currentUser = {
+    id: 1,
+    username: 'pm_draft',
+    realName: '普通管理成员',
+    role: 'MEMBER',
+    isSuperAdmin: false,
+    permissions: ['release:app:view', 'release:app:manage']
+  }
   let simulateConcurrentPublishOnUpdateMany = false
 
   const mockPrisma = {
@@ -1226,8 +1285,11 @@ test('P1-4 & P1-5 & P1-6 & P1-7: app-release 立即发布鉴权、已发布包�
   }
 
   const app = Fastify()
-  app.decorate('requirePermission', () => async (request) => {
+  app.decorate('requirePermission', (code) => async (request, reply) => {
     request.user = currentUser
+    if (!hasPermission(request.user, code)) {
+      return reply.code(403).send({ message: '缺少权限' })
+    }
   })
   await appReleaseRoutes(app, mockPrisma)
 
@@ -1251,8 +1313,15 @@ test('P1-4 & P1-5 & P1-6 & P1-7: app-release 立即发布鉴权、已发布包�
     assert.equal(nonLifecycleImmediate.statusCode, 403)
     assert.equal(packages.length, beforeCount, '无权限立即发布不得入库')
 
-    // 专人传非法 URL 立即发布 -> 400
-    currentUser = { id: 2, username: 'admin', realName: '管理员', role: 'ADMIN' }
+    // 具备 release:app:lifecycle 权限传非法 URL 立即发布 -> 400
+    currentUser = {
+      id: 2,
+      username: 'release_owner',
+      realName: '发布专员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }
     const badUrlImmediate = await app.inject({
       method: 'POST',
       url: '/api/app-release/packages',
@@ -1289,8 +1358,15 @@ test('P1-4 & P1-5 & P1-6 & P1-7: app-release 立即发布鉴权、已发布包�
     assert.equal(okImmediate.statusCode, 201)
     assert.equal(okImmediate.json().item.status, 'PUBLISHED')
 
-    // ---- P1-5: 普通管理员不可编辑已发布包 + 并发发布状态条件保护 ----
-    currentUser = { id: 1, username: 'member', realName: '普通成员', role: 'MEMBER' }
+    // ---- P1-5: 仅具 release:app:manage 不可编辑已发布包 + 并发发布状态条件保护 ----
+    currentUser = {
+      id: 1,
+      username: 'pm_draft',
+      realName: '普通管理成员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage']
+    }
     const adminEditPublished = await app.inject({
       method: 'PATCH',
       url: '/api/app-release/packages/101',
@@ -1320,11 +1396,18 @@ test('P1-4 & P1-5 & P1-6 & P1-7: app-release 立即发布鉴权、已发布包�
     // 恢复 102 为 DISABLED 用于后续删应用测试
     packages.find((p) => p.id === 102).status = 'DISABLED'
 
-    // ---- P1-6: 删除应用必须校验专人权限且任意状态包存在均拒删 ----
+    // ---- P1-6: 删除应用必须校验 release:app:lifecycle 权限且任意状态包存在均拒删 ----
     const adminDelApp = await app.inject({ method: 'DELETE', url: '/api/app-release/apps/2' })
     assert.equal(adminDelApp.statusCode, 403)
 
-    currentUser = { id: 2, username: 'admin', realName: '管理员', role: 'ADMIN' }
+    currentUser = {
+      id: 2,
+      username: 'release_owner',
+      realName: '发布专员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }
     // 应用 2 下仅有 DISABLED 包（无 PUBLISHED 包） -> 409 拒绝删除且包完好
     const delWithDisabled = await app.inject({ method: 'DELETE', url: '/api/app-release/apps/2' })
     assert.equal(delWithDisabled.statusCode, 409)
@@ -1653,7 +1736,14 @@ test('缺陷①回归: 全部包生命周期接口仅专人可操作，普通管
     { ...basePkg, id: 6, versionName: '1.0.6', versionCode: 106, status: 'DRAFT', publishedAt: null, publishedBy: null }
   ]
 
-  let currentUser = { id: 1, username: 'member', realName: '普通成员', role: 'MEMBER' }
+  let currentUser = {
+    id: 1,
+    username: 'pm_draft',
+    realName: '普通管理成员',
+    role: 'MEMBER',
+    isSuperAdmin: false,
+    permissions: ['release:app:view', 'release:app:manage']
+  }
   let simulateRaceOnUpdateMany = false
 
   const mockPrisma = {
@@ -1713,13 +1803,16 @@ test('缺陷①回归: 全部包生命周期接口仅专人可操作，普通管
   }
 
   const app = Fastify()
-  app.decorate('requirePermission', () => async (request) => {
+  app.decorate('requirePermission', (code) => async (request, reply) => {
     request.user = currentUser
+    if (!hasPermission(request.user, code)) {
+      return reply.code(403).send({ message: '缺少权限' })
+    }
   })
   await appReleaseRoutes(app, mockPrisma)
 
   try {
-    // 1) 普通管理员调用全部 5 个生命周期接口均返回 403
+    // 1) 缺少 release:app:lifecycle 权限调用全部 5 个生命周期接口均返回 403
     for (const [method, url] of [
       ['POST', '/api/app-release/packages/1/archive'],
       ['POST', '/api/app-release/packages/1/rollback'],
@@ -1761,8 +1854,15 @@ test('缺陷①回归: 全部包生命周期接口仅专人可操作，普通管
     simulateRaceOnUpdateMany = false
     assert.equal(raceRes.statusCode, 409)
 
-    // 5) 专人账号全链路操作（编辑已归档包、回滚、归档、停用、删除）全部正常
-    currentUser = { id: 2, username: 'admin', realName: '管理员', role: 'ADMIN' }
+    // 5) 具备 release:app:lifecycle 权限账号全链路操作（编辑已归档包、回滚、归档、停用、删除）全部正常
+    currentUser = {
+      id: 2,
+      username: 'release_owner',
+      realName: '发布专员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }
     const opEditArchived = await app.inject({
       method: 'PATCH',
       url: '/api/app-release/packages/2',
@@ -1873,7 +1973,14 @@ test('缺陷③回归: POST/PATCH/publish 与检查引擎统一拦截非法 URL�
 
   const app = Fastify()
   app.decorate('requirePermission', () => async (request) => {
-    request.user = { id: 2, username: 'admin', realName: '管理员', role: 'ADMIN' }
+    request.user = {
+      id: 2,
+      username: 'release_owner',
+      realName: '发布专员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }
   })
   await appReleaseRoutes(app, mockPrisma)
 
@@ -2107,7 +2214,14 @@ test('核实项⑥ & ⑦: 删应用/建包使用应用行 FOR UPDATE 互斥，�
 
   const app = Fastify()
   app.decorate('requirePermission', () => async (request) => {
-    request.user = { id: 2, username: 'admin', realName: '管理员', role: 'ADMIN' }
+    request.user = {
+      id: 2,
+      username: 'release_owner',
+      realName: '发布专员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }
   })
   await appReleaseRoutes(app, mockPrisma)
 
@@ -2302,7 +2416,14 @@ test('核实项⑥ & ⑦ 并发模拟: 删应用与并发建包互斥无级联�
 
   const app = Fastify()
   app.decorate('requirePermission', () => async (request) => {
-    request.user = { id: 2, username: 'admin', realName: '管理员', role: 'ADMIN' }
+    request.user = {
+      id: 2,
+      username: 'release_owner',
+      realName: '发布专员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }
   })
   await appReleaseRoutes(app, mockPrisma)
 
@@ -2498,7 +2619,14 @@ test('缺口② 确定性交错回归: 空表 GET 探查 count=0 后暂停 -> PO
 
   const appA = Fastify()
   appA.decorate('requirePermission', () => async (request) => {
-    request.user = { id: 2, username: 'admin', realName: '管理员', role: 'ADMIN' }
+    request.user = {
+      id: 2,
+      username: 'release_owner',
+      realName: '发布专员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }
   })
   await appReleaseRoutes(appA, mockPrismaA)
 
@@ -2555,7 +2683,14 @@ test('缺口② 确定性交错回归: 空表 GET 探查 count=0 后暂停 -> PO
   })
   const appB = Fastify()
   appB.decorate('requirePermission', () => async (request) => {
-    request.user = { id: 2, username: 'admin', realName: '管理员', role: 'ADMIN' }
+    request.user = {
+      id: 2,
+      username: 'release_owner',
+      realName: '发布专员',
+      role: 'MEMBER',
+      isSuperAdmin: false,
+      permissions: ['release:app:view', 'release:app:manage', 'release:app:lifecycle']
+    }
   })
   await appReleaseRoutes(appB, mockPrismaB)
 

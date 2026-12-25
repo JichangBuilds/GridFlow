@@ -10,6 +10,7 @@ import {
   CopyDocument,
   Delete,
   Document,
+  DocumentCopy,
   Download,
   Expand,
   Fold,
@@ -25,6 +26,7 @@ import {
   VideoPlay
 } from '@element-plus/icons-vue'
 import type {
+  YunxiaoCreatePipelineResultDTO,
   YunxiaoEnterpriseConfigDTO,
   YunxiaoPipelineSourceDTO,
   YunxiaoPipelineDTO,
@@ -41,6 +43,7 @@ import { copyText } from '@/utils/clipboard'
 import { useAuthStore } from '@/stores/auth'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import YunxiaoUnboundState from '@/components/yunxiao/YunxiaoUnboundState.vue'
+import PipelineEditorDrawer from '@/components/yunxiao/PipelineEditorDrawer.vue'
 import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const auth = useAuthStore()
@@ -49,6 +52,41 @@ const enterpriseConfig = ref<YunxiaoEnterpriseConfigDTO | null>(null)
 const bindDialogVisible = ref(false)
 const bound = computed(() => Boolean(auth.user?.yunxiaoBinding))
 const canTriggerDeploy = computed(() => auth.can('devops:deploy:trigger'))
+const canManageDeploy = computed(() => auth.can('devops:deploy:manage'))
+
+// Create / Copy Pipeline Drawer
+const pipelineEditorVisible = ref(false)
+const pipelineEditorMode = ref<'create' | 'copy'>('create')
+const pipelineCopySource = ref<YunxiaoPipelineDTO | null>(null)
+
+const actionColWidth = computed(() => {
+  if (canTriggerDeploy.value && canManageDeploy.value) return 320
+  if (canTriggerDeploy.value) return 265
+  if (canManageDeploy.value) return 245
+  return 185
+})
+
+function openCreatePipelineDrawer() {
+  pipelineEditorMode.value = 'create'
+  pipelineCopySource.value = null
+  pipelineEditorVisible.value = true
+}
+
+function openCopyPipelineDrawer(pipeline: YunxiaoPipelineDTO) {
+  pipelineEditorMode.value = 'copy'
+  pipelineCopySource.value = pipeline
+  pipelineEditorVisible.value = true
+}
+
+async function handlePipelineCreated(result: YunxiaoCreatePipelineResultDTO) {
+  if (result.groupJoined && result.groupId && selectedGroupId.value !== 'all' && selectedGroupId.value !== result.groupId) {
+    selectedGroupId.value = result.groupId
+  } else if (!result.groupJoined && selectedGroupId.value !== 'all' && selectedGroupId.value !== 0) {
+    selectedGroupId.value = 'all'
+  }
+  filters.page = 1
+  await refreshAll()
+}
 
 // Pipeline Groups Sidebar
 const groupPanelOpen = ref(true)
@@ -1077,12 +1115,12 @@ onUnmounted(() => {
           <el-switch v-model="autoPollEnabled" size="small" />
         </div>
         <el-button
-          v-if="bound"
-          :icon="groupPanelOpen ? Fold : Expand"
-          plain
-          @click="groupPanelOpen = !groupPanelOpen"
+          v-if="bound && canManageDeploy"
+          type="primary"
+          :icon="Plus"
+          @click="openCreatePipelineDrawer"
         >
-          {{ groupPanelOpen ? '隐藏分组' : '显示分组' }}
+          新建流水线
         </el-button>
         <el-button v-if="bound" :icon="Refresh" :loading="loading || loadingGroups" @click="refreshAll">
           刷新
@@ -1114,6 +1152,36 @@ onUnmounted(() => {
     <div v-else class="workspace-split">
       <!-- Left Docked Pipeline Group Rail -->
       <aside v-show="groupPanelOpen" class="group-rail">
+        <div class="rail-header">
+          <div class="rail-header-title-wrap">
+            <span class="rail-header-title">流水线分组</span>
+            <span class="rail-header-count font-mono-code">{{ pipelineGroups.length }}</span>
+          </div>
+          <div class="rail-header-actions">
+            <el-tooltip content="刷新流水线组" placement="top" :show-after="260">
+              <button
+                type="button"
+                class="rail-icon-btn"
+                aria-label="刷新流水线组"
+                @click="refreshAll"
+              >
+                <el-icon :size="13" :class="{ 'is-spin': loadingGroups }"><Refresh /></el-icon>
+              </button>
+            </el-tooltip>
+
+            <el-tooltip content="收起流水线分组栏" placement="right" :show-after="220">
+              <button
+                type="button"
+                class="rail-icon-btn"
+                aria-label="收起流水线分组栏"
+                @click="groupPanelOpen = false"
+              >
+                <el-icon :size="15"><Fold /></el-icon>
+              </button>
+            </el-tooltip>
+          </div>
+        </div>
+
         <div class="rail-search-wrap">
           <div class="rail-search-box">
             <el-icon :size="14" class="rail-search-icon"><Search /></el-icon>
@@ -1163,18 +1231,7 @@ onUnmounted(() => {
         </div>
 
         <div class="rail-section-head">
-          <span class="rail-section-title">流水线分组</span>
-          <div class="flex items-center gap-1.5">
-            <span class="rail-section-count">{{ pipelineGroups.length }}</span>
-            <button
-              type="button"
-              class="rail-icon-btn"
-              title="刷新流水线组"
-              @click="refreshAll"
-            >
-              <el-icon :size="13" :class="{ 'is-spin': loadingGroups }"><Refresh /></el-icon>
-            </button>
-          </div>
+          <span class="rail-section-title">分组列表</span>
         </div>
 
         <div v-loading="loadingGroups" class="rail-tree-scroll">
@@ -1215,6 +1272,17 @@ onUnmounted(() => {
       <section class="content-pane">
         <div class="toolbar-row">
           <div class="flex items-center gap-2 flex-wrap">
+            <el-tooltip v-if="!groupPanelOpen" content="展开流水线分组栏" placement="bottom" :show-after="180">
+              <button
+                type="button"
+                class="rail-expand-btn"
+                aria-label="展开流水线分组栏"
+                @click="groupPanelOpen = true"
+              >
+                <el-icon :size="15"><Expand /></el-icon>
+              </button>
+            </el-tooltip>
+
             <el-tag
               v-if="selectedGroupId !== 'all'"
               type="primary"
@@ -1334,7 +1402,7 @@ onUnmounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" :width="canTriggerDeploy ? 265 : 185">
+            <el-table-column label="操作" :width="actionColWidth">
               <template #default="{ row }">
                 <div class="asset-action-group deploy-action-group">
                   <el-button
@@ -1347,6 +1415,16 @@ onUnmounted(() => {
                     部署运行
                   </el-button>
                   <el-button size="small" :icon="List" @click="openRunsDrawer(row)">运行记录</el-button>
+                  <el-button
+                    v-if="canManageDeploy"
+                    link
+                    type="primary"
+                    size="small"
+                    :icon="DocumentCopy"
+                    @click="openCopyPipelineDrawer(row)"
+                  >
+                    复制
+                  </el-button>
                   <a
                     :href="row.webUrl"
                     target="_blank"
@@ -1536,6 +1614,14 @@ onUnmounted(() => {
               @click="openTriggerDialog(activePipeline)"
             >
               再次部署
+            </el-button>
+            <el-button
+              v-if="canManageDeploy"
+              size="small"
+              :icon="DocumentCopy"
+              @click="openCopyPipelineDrawer(activePipeline)"
+            >
+              复制流水线
             </el-button>
             <el-button size="small" :icon="Refresh" :loading="loadingRuns" @click="loadRuns(false)">刷新</el-button>
             <a
@@ -2056,6 +2142,15 @@ onUnmounted(() => {
       </div>
     </el-dialog>
 
+    <PipelineEditorDrawer
+      v-model="pipelineEditorVisible"
+      :mode="pipelineEditorMode"
+      :source-pipeline="pipelineCopySource"
+      :pipeline-groups="pipelineGroups"
+      :default-group-id="typeof selectedGroupId === 'number' && selectedGroupId > 0 ? selectedGroupId : null"
+      @created="handlePipelineCreated"
+    />
+
     <YunxiaoBindDialog
       v-model="bindDialogVisible"
       :existing-binding="auth.user?.yunxiaoBinding"
@@ -2114,8 +2209,46 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+.rail-header {
+  padding: 12px 10px 4px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rail-header-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rail-header-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.rail-header-count {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  line-height: 18px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  color: var(--text-muted);
+}
+
+.rail-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .rail-search-wrap {
-  padding: 12px 12px 8px;
+  padding: 6px 12px 8px;
 }
 
 .rail-search-box {
@@ -2204,12 +2337,12 @@ onUnmounted(() => {
 }
 
 .rail-icon-btn {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -2217,7 +2350,27 @@ onUnmounted(() => {
 }
 
 .rail-icon-btn:hover {
-  background: oklch(0.94 0.01 250);
+  background: oklch(0.92 0.01 250);
+  color: var(--text-primary);
+}
+
+.rail-expand-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.rail-expand-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-default);
   color: var(--text-primary);
 }
 

@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import type { LoginConfigDTO, LoginFailReason } from '@proj-manager/shared'
 import { env } from '../../config/env.js'
-import { prisma } from '../../lib/prisma.js'
+import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { markUserLoggedInToday } from '../../lib/login-session.js'
 import { formatUser } from '../../lib/formatters.js'
 import { invalidateRbacCache, resolveUserAuth, USER_ROLES_INCLUDE } from '../../lib/rbac.js'
@@ -54,6 +54,8 @@ export interface AuthRoutesOptions {
   captchaEnabled?: boolean
   captchaService?: SliderCaptchaService
   rateLimiter?: LoginRateLimiter
+  prismaClient?: typeof defaultPrisma
+  resolveAuth?: typeof resolveUserAuth
   /** 仅用于单测覆盖登录日志落库，避免无库单测触发 Prisma */
   writeLoginLog?: (entry: {
     userId: number | null
@@ -66,6 +68,8 @@ export interface AuthRoutesOptions {
 }
 
 export async function authRoutes(app: FastifyInstance, options: AuthRoutesOptions = {}) {
+  const prisma = options.prismaClient ?? defaultPrisma
+  const resolveAuth = options.resolveAuth ?? resolveUserAuth
   const captchaEnabled = options.captchaEnabled ?? env.LOGIN_CAPTCHA_ENABLED
   const captchaService = options.captchaService ?? sliderCaptchaService
   const rateLimiter = options.rateLimiter ?? loginRateLimiter
@@ -239,12 +243,13 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
 
     rateLimiter.clearAccountFailures(username)
 
-    const resolvedAuth = await resolveUserAuth(user.id, true)
+    const resolvedAuth = await resolveAuth(user.id, true)
     const token = app.jwt.sign({
       id: user.id,
       username: user.username,
       realName: user.realName,
-      role: resolvedAuth?.role ?? user.role
+      role: resolvedAuth?.role ?? user.role,
+      tv: resolvedAuth?.tokenVersion ?? user.tokenVersion ?? 0
     })
 
     await writeLoginLog(true, user.id, null)
@@ -265,6 +270,19 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
   })
 
   app.post('/api/auth/logout', async (request, reply) => {
+    try {
+      await request.jwtVerify()
+      const userId = request.user?.id
+      if (typeof userId === 'number' && Number.isInteger(userId) && userId > 0) {
+        await prisma.user.update({
+          where: { id: userId },
+          data: { tokenVersion: { increment: 1 } }
+        })
+        invalidateRbacCache(userId)
+      }
+    } catch {
+      // 忽略已过期或缺失令牌，仍正常清理 Cookie 并返回成功
+    }
     const isSecure = request.protocol === 'https' || request.headers['x-forwarded-proto'] === 'https'
     reply.header(
       'Set-Cookie',
@@ -290,7 +308,7 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
         where: { id: request.user.id },
         include: { yunxiaoBinding: true, ...USER_ROLES_INCLUDE }
       }),
-      resolveUserAuth(request.user.id, true)
+      resolveAuth(request.user.id, true)
     ])
     return {
       user: formatUser(user, {
@@ -314,12 +332,30 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
     }
 
     const passwordHash = await bcrypt.hash(parsed.data.newPassword, 10)
-    await prisma.user.update({
+    const updatedUser = await prisma.user.update({
       where: { id: user.id },
-      data: { passwordHash }
+      data: {
+        passwordHash,
+        tokenVersion: { increment: 1 }
+      },
+      select: { id: true, username: true, realName: true, role: true, tokenVersion: true }
     })
+    invalidateRbacCache(user.id)
+    const resolvedAuth = await resolveAuth(user.id, true)
+    const nextToken = app.jwt.sign({
+      id: updatedUser.id,
+      username: updatedUser.username,
+      realName: updatedUser.realName,
+      role: resolvedAuth?.role ?? updatedUser.role,
+      tv: resolvedAuth?.tokenVersion ?? updatedUser.tokenVersion
+    })
+    const isSecure = request.protocol === 'https' || request.headers['x-forwarded-proto'] === 'https'
+    reply.header(
+      'Set-Cookie',
+      `${OBS_INTERNAL_AUTH_COOKIE}=${encodeURIComponent(nextToken)}; Path=/api/storage/obs; HttpOnly; SameSite=Lax${isSecure ? '; Secure' : ''}`
+    )
 
-    return { message: '密码已修改' }
+    return { message: '密码已修改', token: nextToken }
   })
 
   app.put('/api/auth/profile', { preHandler: [app.authenticate] }, async (request, reply) => {
@@ -334,7 +370,7 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
       include: { yunxiaoBinding: true, ...USER_ROLES_INCLUDE }
     })
     invalidateRbacCache(request.user.id)
-    const resolvedAuth = await resolveUserAuth(request.user.id, true)
+    const resolvedAuth = await resolveAuth(request.user.id, true)
 
     return {
       user: formatUser(user, {

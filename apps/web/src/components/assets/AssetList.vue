@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search, Warning } from '@element-plus/icons-vue'
+import { Filter, Plus, Search, Warning } from '@element-plus/icons-vue'
 import {
   assetEnvLabels,
   assetPanelLabels,
@@ -20,10 +20,25 @@ import AssetEditDialog from './AssetEditDialog.vue'
 import { providers } from './fields'
 import { ASSET_VIEW_META } from './ui'
 
-const props = defineProps<{
-  kind: K
-  footerHint?: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    kind: K
+    footerHint?: string
+    defaultFilters?: Record<string, string | number | boolean>
+    hideFilters?: string[]
+    secondaryFilters?: string[]
+    cardMode?: boolean
+    createPreset?: (filters: Record<string, string | number | boolean>) => Record<string, unknown>
+  }>(),
+  {
+    footerHint: undefined,
+    defaultFilters: () => ({}),
+    hideFilters: () => [],
+    secondaryFilters: () => [],
+    cardMode: false,
+    createPreset: undefined
+  }
+)
 
 const workspace = useWorkspaceStore()
 const assets = useAssetsStore()
@@ -39,16 +54,19 @@ const configs: Record<AssetKind, string[]> = {
 
 function buildInitialFilters(): Record<string, string | number | boolean> {
   const allowed = new Set(['keyword', ...configs[props.kind]])
-  const initial: Record<string, string | number | boolean> = {}
+  const fromQuery: Record<string, string | number | boolean> = {}
   for (const [k, raw] of Object.entries(route.query)) {
     if (!allowed.has(k) || typeof raw !== 'string' || !raw.trim()) continue
     if (k === 'onlyWarning') {
-      if (raw === 'true') initial[k] = true
+      if (raw === 'true') fromQuery[k] = true
     } else {
-      initial[k] = raw.trim()
+      fromQuery[k] = raw.trim()
     }
   }
-  return initial
+  if (Object.keys(fromQuery).length > 0) {
+    return fromQuery
+  }
+  return { ...props.defaultFilters }
 }
 
 const filters = ref<Record<string, string | number | boolean>>(buildInitialFilters())
@@ -71,20 +89,49 @@ const canDelete = computed(() => {
 })
 const viewMeta = computed(() => ASSET_VIEW_META[props.kind])
 
-const hasActiveFilters = computed(() =>
-  Object.values(filters.value).some((v) => v !== '' && v !== undefined && v !== null && v !== false)
+const hiddenSet = computed(() => new Set(props.hideFilters))
+const secondarySet = computed(() => new Set(props.secondaryFilters))
+
+const visiblePrimaryKeys = computed(() =>
+  configs[props.kind].filter((k) => !hiddenSet.value.has(k) && !secondarySet.value.has(k))
 )
+const visibleSecondaryKeys = computed(() =>
+  configs[props.kind].filter((k) => !hiddenSet.value.has(k) && secondarySet.value.has(k))
+)
+
+const activeSecondaryCount = computed(() =>
+  visibleSecondaryKeys.value.filter((k) => {
+    const v = filters.value[k]
+    return v !== '' && v !== undefined && v !== null && v !== false
+  }).length
+)
+
+function isNonEmptyFilterVal(v: string | number | boolean | undefined): boolean {
+  return v !== '' && v !== undefined && v !== null && v !== false
+}
+
+const hasActiveFilters = computed(() => {
+  const keys = new Set([...Object.keys(filters.value), ...Object.keys(props.defaultFilters)])
+  for (const k of keys) {
+    const cur = filters.value[k]
+    const def = props.defaultFilters[k]
+    const curVal = isNonEmptyFilterVal(cur) ? cur : undefined
+    const defVal = isNonEmptyFilterVal(def) ? def : undefined
+    if (curVal !== defVal) return true
+  }
+  return false
+})
 
 const options = computed<Record<string, { label: string; width: string; values: Record<string, string> }>>(
   () => ({
     env: {
       label: '全部环境',
-      width: '112px',
+      width: '108px',
       values: props.kind === 'services' ? { PROD: '生产', STAGING: '预发布', TEST: '测试' } : assetEnvLabels
     },
     provider: { label: '云厂商', width: '112px', values: providers },
     panelType: { label: '面板类型', width: '116px', values: assetPanelLabels },
-    status: { label: '运行状态', width: '116px', values: assetStatusLabels },
+    status: { label: '运行状态', width: '112px', values: assetStatusLabels },
     urgency: {
       label: '年审状态',
       width: '132px',
@@ -92,7 +139,7 @@ const options = computed<Record<string, { label: string; width: string; values: 
     },
     projectId: {
       label: '关联项目',
-      width: '136px',
+      width: '138px',
       values: Object.fromEntries(workspace.projects.map((p) => [String(p.id), p.name]))
     }
   })
@@ -130,9 +177,7 @@ async function runFetch(current: number) {
   loading.value = true
   try {
     const params = Object.fromEntries(
-      Object.entries(filters.value).filter(
-        ([, v]) => v !== '' && v !== undefined && v !== null && v !== false
-      )
+      Object.entries(filters.value).filter(([, v]) => isNonEmptyFilterVal(v))
     )
     const result = await assetApi.list(props.kind, params)
     if (current === sequence) {
@@ -166,7 +211,7 @@ watch(
   [() => props.kind, filters, () => assets.revision],
   (_v, _old, onCleanup) => {
     const current = ++sequence
-    const delay = initialLoaded.value ? 150 : 0
+    const delay = initialLoaded.value ? 140 : 0
     const timer = setTimeout(() => {
       void runFetch(current)
     }, delay)
@@ -177,8 +222,35 @@ watch(
 
 onBeforeUnmount(() => sequence++)
 
+function setFilter(key: string, value: string | number | boolean | undefined) {
+  const next = { ...filters.value }
+  if (!isNonEmptyFilterVal(value)) {
+    delete next[key]
+  } else {
+    next[key] = value!
+  }
+  filters.value = next
+}
+
+function patchFilters(patch: Record<string, string | number | boolean | undefined>) {
+  const next = { ...filters.value }
+  for (const [k, v] of Object.entries(patch)) {
+    if (!isNonEmptyFilterVal(v)) delete next[k]
+    else next[k] = v!
+  }
+  filters.value = next
+}
+
 function resetFilters() {
-  filters.value = {}
+  filters.value = { ...props.defaultFilters }
+}
+
+function clearSecondaryFilters() {
+  const next = { ...filters.value }
+  for (const k of visibleSecondaryKeys.value) {
+    delete next[k]
+  }
+  filters.value = next
 }
 
 async function handleRefresh() {
@@ -204,6 +276,27 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
   ElMessage.success('资源已删除')
   await assets.changed()
 }
+
+function handleToggleHeaderWarning() {
+  if (props.kind === 'miniPrograms') {
+    const cur = filters.value.urgency
+    setFilter('urgency', cur === 'EXPIRED' || cur === 'EXPIRING' ? undefined : 'EXPIRED')
+    return
+  }
+  if (props.kind === 'servers') {
+    const nextWarn = !filters.value.onlyWarning
+    patchFilters({ onlyWarning: nextWarn || undefined, status: nextWarn ? 'ACTIVE' : filters.value.status })
+    return
+  }
+  setFilter('onlyWarning', !filters.value.onlyWarning || undefined)
+}
+
+const headerWarningActive = computed(() => {
+  if (props.kind === 'miniPrograms') {
+    return filters.value.urgency === 'EXPIRED' || filters.value.urgency === 'EXPIRING'
+  }
+  return Boolean(filters.value.onlyWarning)
+})
 </script>
 
 <template>
@@ -211,20 +304,37 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
     <AssetsHeaderBar
       :kind="kind"
       :loading="loading"
-      :warning-active="Boolean(filters.onlyWarning)"
+      :warning-active="headerWarningActive"
       @refresh="handleRefresh"
-      @toggle-warning="filters.onlyWarning = !filters.onlyWarning"
+      @toggle-warning="handleToggleHeaderWarning"
     >
       <template #actions>
-        <slot name="tools" :edit="edit" />
-        <el-button v-if="canEdit" size="small" type="primary" :icon="Plus" @click="edit()">
+        <slot name="tools" :edit="edit" :filters="filters" :set-filter="setFilter" />
+        <el-button
+          v-if="canEdit"
+          size="small"
+          type="primary"
+          :icon="Plus"
+          @click="edit(props.createPreset ? props.createPreset(filters) : {})"
+        >
           {{ viewMeta.createLabel }}
         </el-button>
       </template>
     </AssetsHeaderBar>
 
     <div class="asset-body">
-      <!-- Compact Filter Toolbar -->
+      <!-- Optional Quick Segment Strip -->
+      <slot
+        name="quick-strip"
+        :filters="filters"
+        :set-filter="setFilter"
+        :patch-filters="patchFilters"
+        :reset-filters="resetFilters"
+        :rows="rows"
+        :total-count="totalCount"
+      />
+
+      <!-- Clean Single-Line Filter Toolbar -->
       <div class="asset-filter-bar">
         <el-input
           v-model="filters.keyword"
@@ -235,7 +345,7 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
           class="filter-search"
         />
 
-        <template v-for="k in configs[kind]" :key="k">
+        <template v-for="k in visiblePrimaryKeys" :key="k">
           <el-select
             v-if="options[k]"
             v-model="filters[k]"
@@ -258,7 +368,7 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
             type="button"
             class="warn-filter-toggle"
             :class="{ 'is-active': Boolean(filters.onlyWarning) }"
-            @click="filters.onlyWarning = !filters.onlyWarning"
+            @click="setFilter('onlyWarning', !filters.onlyWarning || undefined)"
           >
             <el-icon :size="13"><Warning /></el-icon>
             <span>仅看临期/过期</span>
@@ -293,23 +403,115 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
           </el-select>
         </template>
 
+        <!-- Secondary Filters Popover -->
+        <el-popover
+          v-if="visibleSecondaryKeys.length > 0"
+          placement="bottom-start"
+          :width="268"
+          trigger="click"
+        >
+          <template #reference>
+            <button
+              type="button"
+              class="more-filter-btn"
+              :class="{ 'is-active': activeSecondaryCount > 0 }"
+            >
+              <el-icon :size="13"><Filter /></el-icon>
+              <span>更多筛选</span>
+              <span v-if="activeSecondaryCount > 0" class="more-filter-badge font-mono-code">
+                {{ activeSecondaryCount }}
+              </span>
+            </button>
+          </template>
+
+          <div class="more-filter-pop">
+            <div class="more-filter-head">
+              <span class="more-filter-title">精细筛选</span>
+              <el-button
+                v-if="activeSecondaryCount > 0"
+                link
+                size="small"
+                type="primary"
+                @click="clearSecondaryFilters"
+              >
+                清空
+              </el-button>
+            </div>
+            <div v-for="k in visibleSecondaryKeys" :key="k" class="more-filter-item">
+              <span class="more-filter-label">
+                {{ options[k]?.label || (k === 'hostIp' ? '宿主机 IP' : k === 'redisHost' ? 'Redis 主机' : k) }}
+              </span>
+              <el-select
+                v-if="options[k]"
+                v-model="filters[k]"
+                size="small"
+                :placeholder="`全部${options[k].label}`"
+                filterable
+                clearable
+                class="w-full"
+              >
+                <el-option
+                  v-for="(label, value) in options[k].values"
+                  :key="value"
+                  :value="value"
+                  :label="label"
+                />
+              </el-select>
+              <el-select
+                v-else-if="k === 'hostIp'"
+                v-model="filters.hostIp"
+                size="small"
+                placeholder="选择或输入宿主机 IP"
+                filterable
+                allow-create
+                default-first-option
+                clearable
+                class="w-full"
+              >
+                <el-option v-for="ip in allHostIps" :key="ip" :label="ip" :value="ip" />
+              </el-select>
+              <el-select
+                v-else-if="k === 'redisHost'"
+                v-model="filters.redisHost"
+                size="small"
+                placeholder="选择或输入 Redis 主机"
+                filterable
+                allow-create
+                default-first-option
+                clearable
+                class="w-full"
+              >
+                <el-option v-for="host in allRedisHosts" :key="host" :label="host" :value="host" />
+              </el-select>
+            </div>
+          </div>
+        </el-popover>
+
         <el-button v-if="hasActiveFilters" size="small" link type="primary" @click="resetFilters">
           重置筛选
         </el-button>
 
-        <div class="filter-count">
-          <template v-if="hasActiveFilters">
-            筛选命中 <strong class="font-mono-code text-slate-800">{{ rows.length }}</strong> /
-            <span class="font-mono-code">{{ totalCount }}</span> 条
-          </template>
-          <template v-else>
-            共 <strong class="font-mono-code text-slate-800">{{ rows.length }}</strong> 条记录
-          </template>
+        <div class="filter-right">
+          <slot
+            name="toolbar-extra"
+            :rows="rows"
+            :filters="filters"
+            :set-filter="setFilter"
+          />
+          <div class="filter-count">
+            <template v-if="rows.length !== totalCount">
+              当前 <strong class="font-mono-code text-slate-800">{{ rows.length }}</strong> /
+              <span class="font-mono-code">{{ totalCount }}</span> 条
+            </template>
+            <template v-else>
+              共 <strong class="font-mono-code text-slate-800">{{ rows.length }}</strong> 条
+            </template>
+          </div>
         </div>
       </div>
 
-      <!-- Viewport-Bounded Ledger Table Card -->
-      <div class="ledger-card">
+      <!-- Viewport-Bounded Ledger Container -->
+      <div class="ledger-card" :class="{ 'is-card-mode': cardMode }">
         <div v-if="!initialLoaded && loading" class="p-6">
           <el-skeleton :rows="8" animated />
         </div>
@@ -325,6 +527,9 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
             :is-admin="canEdit"
             :has-active-filters="hasActiveFilters"
             :reset-filters="resetFilters"
+            :filters="filters"
+            :set-filter="setFilter"
+            :patch-filters="patchFilters"
           />
         </div>
 
@@ -333,7 +538,7 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
             {{ footerHint || '所有敏感密码与密钥均经 AES-256-GCM 加密入库，解密与复制行为自动记录审计日志' }}
           </span>
           <span class="footer-count font-mono-code">
-            {{ hasActiveFilters ? `${rows.length} / ${totalCount} 条` : `共 ${rows.length} 条` }}
+            {{ rows.length !== totalCount ? `${rows.length} / ${totalCount} 条` : `共 ${rows.length} 条` }}
           </span>
         </footer>
       </div>
@@ -371,10 +576,11 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
 }
 
 .filter-search {
-  width: 268px;
+  width: 248px;
 }
 
-.warn-filter-toggle {
+.warn-filter-toggle,
+.more-filter-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -393,6 +599,62 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
     color 140ms var(--ease-out-expo);
 }
 
+.more-filter-btn:hover {
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+}
+
+.more-filter-btn.is-active {
+  background: var(--brand-soft);
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.more-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--brand-primary);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.more-filter-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.more-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.more-filter-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.more-filter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.more-filter-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
 .warn-filter-toggle:hover {
   border-color: #f59e0b;
   color: #b45309;
@@ -405,8 +667,15 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
   font-weight: 600;
 }
 
-.filter-count {
+.filter-right {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.filter-count {
   font-size: 12px;
   color: var(--text-muted);
   white-space: nowrap;
@@ -422,6 +691,19 @@ async function remove(row: { id: number; name?: string; entityName?: string }) {
   border-radius: 10px;
   overflow: hidden;
   box-shadow: 0 1px 2px oklch(0.2 0.02 250 / 0.03);
+}
+
+.ledger-card.is-card-mode {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.ledger-card.is-card-mode .ledger-footer {
+  margin-top: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
 }
 
 .ledger-scroll {

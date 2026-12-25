@@ -10,7 +10,10 @@ import { decryptSecret, encryptSecret, maskToken } from '../../lib/crypto.js'
 import { formatYunxiaoBinding } from '../../lib/formatters.js'
 import { prisma } from '../../lib/prisma.js'
 import {
+  createYunxiaoCodeGroup,
+  createYunxiaoPipeline,
   createYunxiaoPipelineRun,
+  createYunxiaoRepo,
   getYunxiaoCurrentUser,
   getYunxiaoPipeline,
   getYunxiaoPipelineJobLog,
@@ -20,12 +23,14 @@ import {
   listYunxiaoChangeRequests,
   listYunxiaoCodeGroups,
   listYunxiaoCommits,
+  listYunxiaoHostGroups,
   listYunxiaoOrganizationMemberNames,
   listYunxiaoOrganizations,
   listYunxiaoPipelineGroups,
   listYunxiaoPipelineRuns,
   listYunxiaoPipelines,
   listYunxiaoRepos,
+  listYunxiaoServiceConnections,
   stopYunxiaoPipelineRun,
   YunxiaoApiError
 } from './client.js'
@@ -78,6 +83,70 @@ const triggerPipelineSchema = z.object({
   branchModeBranchs: z.array(z.string()).optional(),
   envs: z.record(z.string(), z.string()).optional(),
   comment: z.string().max(300).optional()
+})
+
+const CODEUP_PATH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/
+
+const createCodeGroupSchema = z.object({
+  name: z.string().trim().min(1, '请输入代码组名称').max(100, '代码组名称不能超过 100 字符'),
+  path: z
+    .string()
+    .trim()
+    .min(1, '请输入代码组路径')
+    .max(100, '代码组路径不能超过 100 字符')
+    .regex(CODEUP_PATH_RE, '路径须以字母或数字开头，仅允许包含字母、数字、下划线、中划线和点号'),
+  parentId: z
+    .string()
+    .trim()
+    .regex(/^\d+$/, '上级代码组 ID 须为数字')
+    .optional()
+    .nullable()
+    .or(z.literal('')),
+  visibility: z.enum(['private', 'internal']).optional().default('private'),
+  description: z.string().trim().max(1000, '描述不能超过 1000 字符').optional().nullable()
+})
+
+const createRepoSchema = z.object({
+  name: z.string().trim().min(1, '请输入代码库名称').max(100, '代码库名称不能超过 100 字符'),
+  path: z
+    .string()
+    .trim()
+    .min(1, '请输入代码库路径')
+    .max(100, '代码库路径不能超过 100 字符')
+    .regex(CODEUP_PATH_RE, '路径须以字母或数字开头，仅允许包含字母、数字、下划线、中划线和点号'),
+  namespaceId: z
+    .string()
+    .trim()
+    .regex(/^\d+$/, '所属代码组 ID 须为数字')
+    .optional()
+    .nullable()
+    .or(z.literal('')),
+  visibility: z.enum(['private', 'internal']).optional().default('private'),
+  description: z.string().trim().max(1000, '描述不能超过 1000 字符').optional().nullable(),
+  readmeType: z.enum(['EMPTY', 'USER_GUIDE']).optional().nullable(),
+  gitignoreType: z.string().trim().max(64).optional().nullable(),
+  importUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine(
+      (u) => !u || u.startsWith('https://') || u.startsWith('http://'),
+      '导入地址须以 http:// 或 https:// 开头'
+    )
+    .optional()
+    .nullable(),
+  importAccount: z.string().trim().max(128).optional().nullable(),
+  importToken: z.string().trim().max(512).optional().nullable(),
+  createParentPath: z.boolean().optional()
+})
+
+const createPipelineSchema = z.object({
+  name: z.string().trim().min(1, '请输入流水线名称').max(60, '流水线名称不能超过 60 个字符'),
+  content: z
+    .string()
+    .refine((val) => val.trim().length > 0, '请输入流水线 YAML 配置内容')
+    .refine((val) => val.length <= 200_000, '流水线 YAML 内容过长'),
+  groupId: z.number().int().min(0).optional().nullable()
 })
 
 let yunxiaoMigratePromise: Promise<void> | null = null
@@ -645,6 +714,40 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     }
   })
 
+  app.post('/api/yunxiao/codeup/groups', { preHandler: [app.requirePermission('devops:repo:manage')] }, async (request, reply) => {
+    const parsed = createCodeGroupSchema.safeParse(request.body || {})
+    if (!parsed.success) {
+      return reply.code(400).send({ message: parsed.error.issues[0]?.message || '代码组参数有误' })
+    }
+    try {
+      const ctx = await resolveUserContext(request.user.id)
+      const group = await createYunxiaoCodeGroup(ctx.apiBaseUrl, ctx.token, ctx.orgId, {
+        ...parsed.data,
+        parentId: parsed.data.parentId || null
+      })
+      return reply.code(201).send({ group })
+    } catch (err) {
+      return handleYunxiaoError(err, reply)
+    }
+  })
+
+  app.post('/api/yunxiao/codeup/repositories', { preHandler: [app.requirePermission('devops:repo:manage')] }, async (request, reply) => {
+    const parsed = createRepoSchema.safeParse(request.body || {})
+    if (!parsed.success) {
+      return reply.code(400).send({ message: parsed.error.issues[0]?.message || '代码库参数有误' })
+    }
+    try {
+      const ctx = await resolveUserContext(request.user.id)
+      const repository = await createYunxiaoRepo(ctx.apiBaseUrl, ctx.token, ctx.orgId, {
+        ...parsed.data,
+        namespaceId: parsed.data.namespaceId || null
+      })
+      return reply.code(201).send({ repository })
+    } catch (err) {
+      return handleYunxiaoError(err, reply)
+    }
+  })
+
   app.get('/api/yunxiao/codeup/repositories', { preHandler: [app.requireAnyPermission(['devops:repo:view', 'devops:deploy:view'], '代码仓库')] }, async (request, reply) => {
     const q = request.query as {
       groupId?: string
@@ -782,6 +885,57 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
         includeLatestRun: true
       })
       return data
+    } catch (err) {
+      return handleYunxiaoError(err, reply)
+    }
+  })
+
+  app.get(
+    '/api/yunxiao/flow/service-connections',
+    { preHandler: [app.requirePermission('devops:deploy:view')] },
+    async (request, reply) => {
+      const q = request.query as { type?: string }
+      try {
+        const ctx = await resolveUserContext(request.user.id)
+        const items = await listYunxiaoServiceConnections(
+          ctx.apiBaseUrl,
+          ctx.token,
+          ctx.orgId,
+          q.type?.trim() || 'Codeup'
+        )
+        return { items }
+      } catch (err) {
+        return handleYunxiaoError(err, reply)
+      }
+    }
+  )
+
+  app.get(
+    '/api/yunxiao/flow/host-groups',
+    { preHandler: [app.requirePermission('devops:deploy:view')] },
+    async (request, reply) => {
+      const q = request.query as { name?: string }
+      try {
+        const ctx = await resolveUserContext(request.user.id)
+        const items = await listYunxiaoHostGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId, {
+          name: q.name?.trim() || undefined
+        })
+        return { items }
+      } catch (err) {
+        return handleYunxiaoError(err, reply)
+      }
+    }
+  )
+
+  app.post('/api/yunxiao/flow/pipelines', { preHandler: [app.requirePermission('devops:deploy:manage')] }, async (request, reply) => {
+    const parsed = createPipelineSchema.safeParse(request.body || {})
+    if (!parsed.success) {
+      return reply.code(400).send({ message: parsed.error.issues[0]?.message || '流水线参数有误' })
+    }
+    try {
+      const ctx = await resolveUserContext(request.user.id)
+      const result = await createYunxiaoPipeline(ctx.apiBaseUrl, ctx.token, ctx.orgId, parsed.data)
+      return reply.code(201).send(result)
     } catch (err) {
       return handleYunxiaoError(err, reply)
     }

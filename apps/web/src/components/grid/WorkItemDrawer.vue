@@ -13,6 +13,7 @@ import {
   getTypeMeta,
   getWorkItemDueMeta,
   isWorkItemInClosedSprint,
+  isNonAdminUser,
   WORK_ITEM_PRIORITY_LIST,
   WORK_ITEM_STATUS_LIST,
   WORK_ITEM_TYPE_LIST,
@@ -77,8 +78,22 @@ const assignableSprints = computed(() =>
   canManageAll.value ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')
 )
 const assignableUsers = computed(() =>
-  canManageAll.value ? workspace.users : auth.user ? [auth.user] : []
+  canManageAll.value
+    ? workspace.memberUsers
+    : auth.user && isNonAdminUser(auth.user)
+      ? [auth.user]
+      : []
 )
+const fallbackOwnerOption = computed(() => {
+  const ownerId = props.item?.ownerId
+  if (!ownerId) return null
+  if (assignableUsers.value.some((u) => u.id === ownerId)) return null
+  const name =
+    props.item?.owner?.realName ||
+    workspace.users.find((u) => u.id === ownerId)?.realName ||
+    String(ownerId)
+  return { id: ownerId, realName: name }
+})
 const moduleSuggestions = computed(() =>
   props.item ? workspace.modulesByProject[props.item.projectId] || [] : []
 )
@@ -453,6 +468,12 @@ function formatTime(iso: string) {
             @update:model-value="(v: number | '__none__') => patchMeta({ ownerId: v === '__none__' ? null : v }, '负责人已更新')"
           >
             <el-option label="未分配" value="__none__" />
+            <el-option
+              v-if="fallbackOwnerOption"
+              :label="fallbackOwnerOption.realName"
+              :value="fallbackOwnerOption.id"
+              style="display: none"
+            />
             <el-option
               v-for="u in assignableUsers"
               :key="u.id"

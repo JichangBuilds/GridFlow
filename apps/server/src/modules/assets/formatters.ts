@@ -6,7 +6,13 @@ import type {
   AssetServer,
   Prisma
 } from '@prisma/client'
-import type { AssetDomainDTO, AssetUrgency, RedisHostDTO } from '@proj-manager/shared'
+import {
+  isDatabaseOnlineSupported,
+  type AssetDomainDTO,
+  type AssetServiceDTO,
+  type AssetUrgency,
+  type RedisHostDTO
+} from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
 
 export const project = { select: { id: true, name: true } } as const
@@ -17,8 +23,49 @@ export const serverInclude = {
 } as const
 export const serviceInclude = {
   project,
-  server: { select: { id: true, name: true, ip: true, purpose: true } }
-} as const
+  server: { select: { id: true, name: true, ip: true, purpose: true, env: true } },
+  databaseLinks: {
+    include: {
+      database: {
+        select: {
+          id: true,
+          name: true,
+          engine: true,
+          env: true,
+          host: true,
+          port: true,
+          databaseName: true,
+          isReadOnly: true,
+          lastCheckOk: true
+        }
+      }
+    },
+    orderBy: [{ usageRole: 'asc' }, { database: { name: 'asc' } }]
+  }
+} satisfies Prisma.AssetServiceInclude
+
+export function serviceDTO(
+  row: Prisma.AssetServiceGetPayload<{ include: typeof serviceInclude }>
+): AssetServiceDTO {
+  const { databaseLinks, ...rest } = row
+  return {
+    ...rest,
+    databases: databaseLinks.map((link) => ({
+      databaseId: link.database.id,
+      name: link.database.name,
+      engine: link.database.engine,
+      env: link.database.env,
+      host: link.database.host,
+      port: link.database.port,
+      databaseName: link.database.databaseName,
+      usageRole: link.usageRole,
+      isReadOnly: link.database.isReadOnly,
+      onlineSupported: isDatabaseOnlineSupported(link.database.engine),
+      lastCheckOk: link.database.lastCheckOk,
+      remark: link.remark
+    }))
+  }
+}
 export const cloudInclude = { _count: { select: { servers: true, domains: true } } } as const
 export const domainProjectsInclude = {
   select: { project },
@@ -112,6 +159,75 @@ export function domainDTO(
 }
 export const isWarning = (urgency: AssetUrgency) =>
   ['EXPIRED', 'URGENT', 'WARNING', 'EXPIRING'].includes(urgency)
+
+const URGENCY_SORT_RANK: Record<AssetUrgency, number> = {
+  EXPIRED: 0,
+  URGENT: 1,
+  WARNING: 2,
+  EXPIRING: 2,
+  NORMAL: 3,
+  NONE: 4
+}
+
+const ENV_SORT_RANK: Record<string, number> = {
+  PROD: 0,
+  STAGING: 1,
+  GRAY: 2,
+  TEST: 3
+}
+
+const PROVIDER_SORT_RANK: Record<string, number> = {
+  阿里云: 0,
+  华为云: 1,
+  腾讯云: 2
+}
+
+export function compareServersDefault(
+  a: { status: string; expireUrgency: AssetUrgency; daysToExpire: number | null; env: string; name: string },
+  b: { status: string; expireUrgency: AssetUrgency; daysToExpire: number | null; env: string; name: string }
+): number {
+  const aDep = a.status === 'DEPRECATED' ? 1 : 0
+  const bDep = b.status === 'DEPRECATED' ? 1 : 0
+  if (aDep !== bDep) return aDep - bDep
+  const ea = ENV_SORT_RANK[a.env] ?? 9
+  const eb = ENV_SORT_RANK[b.env] ?? 9
+  if (ea !== eb) return ea - eb
+  if (!aDep) {
+    const ua = URGENCY_SORT_RANK[a.expireUrgency] ?? 4
+    const ub = URGENCY_SORT_RANK[b.expireUrgency] ?? 4
+    if (ua !== ub) return ua - ub
+    if (a.daysToExpire != null && b.daysToExpire != null && a.daysToExpire !== b.daysToExpire) {
+      return a.daysToExpire - b.daysToExpire
+    }
+  }
+  return a.name.localeCompare(b.name, 'zh-CN')
+}
+
+export function compareServicesDefault(
+  a: { hostIp: string; port: number; name: string; server?: { name: string } | null },
+  b: { hostIp: string; port: number; name: string; server?: { name: string } | null }
+): number {
+  const ha = a.server?.name || a.hostIp
+  const hb = b.server?.name || b.hostIp
+  const hostCmp = ha.localeCompare(hb, 'zh-CN', { numeric: true })
+  if (hostCmp !== 0) return hostCmp
+  const ipCmp = a.hostIp.localeCompare(b.hostIp, undefined, { numeric: true })
+  if (ipCmp !== 0) return ipCmp
+  if (a.port !== b.port) return a.port - b.port
+  return a.name.localeCompare(b.name, 'zh-CN')
+}
+
+export function compareCloudAccountsDefault(
+  a: { provider: string; apiEnabled: boolean; entityName: string },
+  b: { provider: string; apiEnabled: boolean; entityName: string }
+): number {
+  const pa = PROVIDER_SORT_RANK[a.provider.trim()] ?? 9
+  const pb = PROVIDER_SORT_RANK[b.provider.trim()] ?? 9
+  if (pa !== pb) return pa - pb
+  if (a.provider !== b.provider) return a.provider.localeCompare(b.provider, 'zh-CN')
+  if (a.apiEnabled !== b.apiEnabled) return a.apiEnabled ? -1 : 1
+  return a.entityName.localeCompare(b.entityName, 'zh-CN')
+}
 export function serverDTO(
   row: Prisma.AssetServerGetPayload<{ include: typeof serverInclude }>,
   admin: boolean

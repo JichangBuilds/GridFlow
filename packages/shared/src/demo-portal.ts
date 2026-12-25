@@ -1,6 +1,7 @@
 /** 产品演示门户（公开展示与后台配置共用类型） */
 
 export type DemoPortalTheme = 'light' | 'tint'
+export type DemoCredentialMode = 'STATIC' | 'REMOTE_API'
 
 export interface DemoValuePoint {
   head: string
@@ -56,11 +57,18 @@ export interface PublicDemoProductDTO {
   miniappDesc: string
   miniappQrUrl: string
   health: DemoHealthStatusDTO | null
+  credentialMode: DemoCredentialMode
   credentialsConfigured: boolean
   /** 仅通过内部口令解锁后下发 */
   demoUsername?: string
   /** 仅通过内部口令解锁后下发 */
   demoPassword?: string
+  /** 动态同步模式且已解锁后下发 */
+  passwordVersion?: number
+  lastResetTime?: string
+  nextResetTime?: string
+  credentialSyncedAt?: string
+  credentialError?: string
 }
 
 export interface PublicDemoPortalResponse {
@@ -84,6 +92,10 @@ export interface DemoPortalProductDTO {
   tenantName: string
   demoUsername: string
   hasPassword: boolean
+  credentialMode: DemoCredentialMode
+  credentialApiUrl: string
+  hasCredentialAuthCode: boolean
+  credentialCacheTtlSec: number
   miniappName: string
   miniappDesc: string
   miniappQrUrl: string
@@ -140,6 +152,11 @@ export interface DemoPortalProductUpsertPayload {
   demoUsername?: string
   demoPassword?: string
   clearPassword?: boolean
+  credentialMode?: DemoCredentialMode
+  credentialApiUrl?: string
+  credentialAuthCode?: string
+  clearCredentialAuthCode?: boolean
+  credentialCacheTtlSec?: number
   miniappName?: string
   miniappDesc?: string
   miniappQrUrl?: string
@@ -150,4 +167,23 @@ export interface DemoPortalProductUpsertPayload {
 export interface DemoPortalSecurityUpdatePayload {
   newAccessCode?: string
   alertWebhookUrl?: string
+}
+
+export interface DemoCredentialTestPayload {
+  productCode?: string
+  credentialApiUrl: string
+  credentialAuthCode?: string
+}
+
+export interface DemoCredentialTestResultDTO {
+  ok: true
+  tenantId: number | null
+  tenantName: string
+  username: string
+  nickname: string
+  passwordMasked: string
+  passwordVersion: number | null
+  lastResetTime: string
+  nextResetTime: string
+  latencyMs: number
 }

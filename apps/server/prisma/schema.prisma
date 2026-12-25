@@ -53,6 +53,7 @@ model User {
   realName     String   @map("real_name") @db.VarChar(64)
   role         UserRole @default(MEMBER)
   isActive     Boolean  @default(true) @map("is_active")
+  tokenVersion Int      @default(0) @map("token_version")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
@@ -65,6 +66,8 @@ model User {
   loginLogs        LoginLog[]
   operationLogs    OperationLog[]
   serverSshCredentials UserServerSshCredential[]
+  databaseQueryLogs    AssetDatabaseQueryLog[]
+  databaseSnippets     AssetDatabaseSnippet[]
 
   ownedFeedbackBoards   CustomerFeedbackBoard[] @relation("FeedbackBoardOwner")
   createdFeedbackItems  CustomerFeedbackItem[]  @relation("FeedbackItemCreator")
@@ -218,6 +221,8 @@ model Project {
 
   assetServers      AssetServer[]
   assetServices     AssetService[]
+  assetDatabases    AssetDatabase[]
+  databaseSnippets  AssetDatabaseSnippet[]
   assetMiniPrograms AssetMiniProgram[]
   assetDomains      AssetDomain[]
   assetDomainLinks  AssetDomainProject[]
@@ -348,11 +353,62 @@ enum AssetPanelType {
 enum AssetAuditTargetType {
   SERVER
   SERVICE
+  DATABASE
   MINI_PROGRAM
   CLOUD_ACCOUNT
   DOMAIN
   DNS_RECORD
   LEDGER
+}
+
+enum AssetDatabaseEngine {
+  MYSQL
+  MARIADB
+  POSTGRESQL
+  SQLSERVER
+  ORACLE
+  DM
+  KINGBASE
+  CLICKHOUSE
+  MONGODB
+  REDIS
+  OTHER
+}
+
+enum AssetDatabaseConnectionMode {
+  DIRECT
+  SSH_SERVER
+  SSH_CUSTOM
+}
+
+enum AssetServiceDatabaseRole {
+  PRIMARY
+  READONLY
+  ANALYTICS
+  ARCHIVE
+  OTHER
+}
+
+enum AssetDatabaseQueryStatus {
+  SUCCESS
+  ERROR
+  BLOCKED
+  TIMEOUT
+  CANCELLED
+}
+
+enum AssetDatabaseStatementType {
+  SELECT
+  SHOW
+  EXPLAIN
+  DML
+  DDL
+  OTHER
+}
+
+enum AssetDatabaseSnippetScope {
+  PERSONAL
+  TEAM
 }
 
 enum AssetDomainSource {
@@ -389,8 +445,9 @@ model AssetCloudAccount {
   createdAt           DateTime  @default(now()) @map("created_at")
   updatedAt           DateTime  @updatedAt @map("updated_at")
 
-  servers AssetServer[]
-  domains AssetDomain[]
+  servers   AssetServer[]
+  domains   AssetDomain[]
+  databases AssetDatabase[]
 
   @@unique([provider, account])
   @@index([provider])
@@ -470,10 +527,12 @@ model AssetServer {
   createdAt              DateTime          @default(now()) @map("created_at")
   updatedAt              DateTime          @updatedAt @map("updated_at")
 
-  project      Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  cloudAccount AssetCloudAccount? @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
-  services     AssetService[]
+  project            Project?                  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  cloudAccount       AssetCloudAccount?        @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
+  services           AssetService[]
   userSshCredentials UserServerSshCredential[]
+  hostedDatabases    AssetDatabase[]           @relation("DatabaseHostedServer")
+  sshTunnelDatabases AssetDatabase[]           @relation("DatabaseSshServer")
 
   @@index([env])
   @@index([status])
@@ -517,8 +576,9 @@ model AssetService {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
-  server  AssetServer? @relation(fields: [serverId], references: [id], onDelete: SetNull)
-  project Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  server        AssetServer?           @relation(fields: [serverId], references: [id], onDelete: SetNull)
+  project       Project?               @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  databaseLinks AssetServiceDatabase[]
 
   @@unique([hostIp, port])
   @@index([serverId])
@@ -526,6 +586,119 @@ model AssetService {
   @@index([env])
   @@index([projectId])
   @@map("asset_services")
+}
+
+model AssetDatabase {
+  id                   Int                         @id @default(autoincrement())
+  name                 String                      @unique @db.VarChar(128)
+  engine               AssetDatabaseEngine         @default(MYSQL)
+  env                  AssetEnv                    @default(PROD)
+  host                 String                      @db.VarChar(191)
+  port                 Int                         @default(3306)
+  databaseName         String?                     @map("database_name") @db.VarChar(128)
+  username             String                      @db.VarChar(128)
+  passwordEncrypted    String?                     @map("password_encrypted") @db.Text
+  passwordMask         String?                     @map("password_mask") @db.VarChar(64)
+  useSsl               Boolean                     @default(false) @map("use_ssl")
+  connectionMode       AssetDatabaseConnectionMode @default(DIRECT) @map("connection_mode")
+  serverId             Int?                        @map("server_id")
+  sshServerId          Int?                        @map("ssh_server_id")
+  sshHost              String?                     @map("ssh_host") @db.VarChar(191)
+  sshPort              Int?                        @map("ssh_port")
+  sshAccount           String?                     @map("ssh_account") @db.VarChar(64)
+  sshPasswordEncrypted String?                     @map("ssh_password_encrypted") @db.Text
+  sshPasswordMask      String?                     @map("ssh_password_mask") @db.VarChar(64)
+  cloudAccountId       Int?                        @map("cloud_account_id")
+  projectId            Int?                        @map("project_id")
+  isReadOnly           Boolean                     @default(true) @map("is_read_only")
+  maxQueryRows         Int                         @default(500) @map("max_query_rows")
+  queryTimeoutSec      Int                         @default(15) @map("query_timeout_sec")
+  lastCheckAt          DateTime?                   @map("last_check_at")
+  lastCheckOk          Boolean?                    @map("last_check_ok")
+  lastCheckLatencyMs   Int?                        @map("last_check_latency_ms")
+  lastCheckVersion     String?                     @map("last_check_version") @db.VarChar(128)
+  lastCheckError       String?                     @map("last_check_error") @db.Text
+  remark               String?                     @db.Text
+  createdAt            DateTime                    @default(now()) @map("created_at")
+  updatedAt            DateTime                    @updatedAt @map("updated_at")
+
+  server       AssetServer?            @relation("DatabaseHostedServer", fields: [serverId], references: [id], onDelete: SetNull)
+  sshServer    AssetServer?            @relation("DatabaseSshServer", fields: [sshServerId], references: [id], onDelete: SetNull)
+  cloudAccount AssetCloudAccount?      @relation(fields: [cloudAccountId], references: [id], onDelete: SetNull)
+  project      Project?                @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  serviceLinks AssetServiceDatabase[]
+  queryLogs    AssetDatabaseQueryLog[]
+  snippets     AssetDatabaseSnippet[]
+
+  @@index([engine])
+  @@index([env])
+  @@index([host, port])
+  @@index([serverId])
+  @@index([sshServerId])
+  @@index([cloudAccountId])
+  @@index([projectId])
+  @@map("asset_databases")
+}
+
+model AssetServiceDatabase {
+  serviceId  Int                      @map("service_id")
+  databaseId Int                      @map("database_id")
+  usageRole  AssetServiceDatabaseRole @default(PRIMARY) @map("usage_role")
+  remark     String?                  @db.VarChar(255)
+  createdAt  DateTime                 @default(now()) @map("created_at")
+
+  service  AssetService  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  database AssetDatabase @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+
+  @@id([serviceId, databaseId])
+  @@index([databaseId])
+  @@map("asset_service_databases")
+}
+
+model AssetDatabaseQueryLog {
+  id            Int                        @id @default(autoincrement())
+  databaseId    Int                        @map("database_id")
+  operatorId    Int?                       @map("operator_id")
+  schemaName    String?                    @map("schema_name") @db.VarChar(128)
+  sqlText       String                     @map("sql_text") @db.MediumText
+  statementType AssetDatabaseStatementType @default(SELECT) @map("statement_type")
+  status        AssetDatabaseQueryStatus   @default(SUCCESS)
+  durationMs    Int                        @default(0) @map("duration_ms")
+  rowCount      Int?                       @map("row_count")
+  affectedRows  Int?                       @map("affected_rows")
+  errorMessage  String?                    @map("error_message") @db.Text
+  clientIp      String?                    @map("client_ip") @db.VarChar(64)
+  createdAt     DateTime                   @default(now()) @map("created_at")
+
+  database AssetDatabase @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+  operator User?         @relation(fields: [operatorId], references: [id], onDelete: SetNull)
+
+  @@index([databaseId, createdAt])
+  @@index([operatorId, createdAt])
+  @@index([createdAt])
+  @@map("asset_database_query_logs")
+}
+
+model AssetDatabaseSnippet {
+  id         Int                       @id @default(autoincrement())
+  title      String                    @db.VarChar(120)
+  databaseId Int?                      @map("database_id")
+  projectId  Int?                      @map("project_id")
+  sqlText    String                    @map("sql_text") @db.MediumText
+  scope      AssetDatabaseSnippetScope @default(PERSONAL)
+  ownerId    Int?                      @map("owner_id")
+  remark     String?                   @db.VarChar(255)
+  createdAt  DateTime                  @default(now()) @map("created_at")
+  updatedAt  DateTime                  @updatedAt @map("updated_at")
+
+  database AssetDatabase? @relation(fields: [databaseId], references: [id], onDelete: SetNull)
+  project  Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  owner    User?          @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+
+  @@index([databaseId])
+  @@index([projectId])
+  @@index([ownerId, scope])
+  @@map("asset_database_snippets")
 }
 
 model AssetMiniProgram {
@@ -951,10 +1124,14 @@ model DemoPortalProduct {
   pcUrl           String   @map("pc_url") @db.VarChar(512)
   pcEntryUrl      String   @map("pc_entry_url") @db.VarChar(512)
   subLinksJson    String   @map("sub_links_json") @db.Text
-  tenantName      String   @default("") @map("tenant_name") @db.VarChar(64)
-  demoUsername    String   @default("") @map("demo_username") @db.VarChar(64)
-  demoPasswordEnc String   @default("") @map("demo_password_enc") @db.VarChar(512)
-  miniappName     String   @default("") @map("miniapp_name") @db.VarChar(100)
+  tenantName            String   @default("") @map("tenant_name") @db.VarChar(64)
+  demoUsername          String   @default("") @map("demo_username") @db.VarChar(64)
+  demoPasswordEnc       String   @default("") @map("demo_password_enc") @db.VarChar(512)
+  credentialMode        String   @default("STATIC") @map("credential_mode") @db.VarChar(16)
+  credentialApiUrl      String   @default("") @map("credential_api_url") @db.VarChar(512)
+  credentialAuthCodeEnc String   @default("") @map("credential_auth_code_enc") @db.VarChar(512)
+  credentialCacheTtlSec Int      @default(60) @map("credential_cache_ttl_sec")
+  miniappName           String   @default("") @map("miniapp_name") @db.VarChar(100)
   miniappDesc     String   @default("") @map("miniapp_desc") @db.VarChar(255)
   miniappQrUrl    String   @default("") @map("miniapp_qr_url") @db.VarChar(512)
   sortOrder       Int      @default(0) @map("sort_order")

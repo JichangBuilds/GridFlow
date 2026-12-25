@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, type Component } from 'vue'
+import { computed, onMounted, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import {
@@ -15,7 +15,6 @@ import {
   Key,
   Link,
   List,
-  Management,
   Monitor,
   Operation,
   Promotion,
@@ -44,6 +43,7 @@ import WorkbenchFeedbackCard from '@/components/workbench/WorkbenchFeedbackCard.
 import WorkbenchProjectProgressCard from '@/components/workbench/WorkbenchProjectProgressCard.vue'
 import WorkbenchRadarCard from '@/components/workbench/WorkbenchRadarCard.vue'
 import WorkbenchActivityCard from '@/components/workbench/WorkbenchActivityCard.vue'
+import TopbarPortal from '@/components/layout/TopbarPortal.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -65,52 +65,8 @@ const activeItem = ref<WorkItemDTO | null>(null)
 const exportVisible = ref(false)
 const bindDialogVisible = ref(false)
 
-function modeStorageKey() {
-  return `pm_workbench_mode:${auth.user?.id ?? 'anon'}`
-}
-
-const canUseAdminView = computed(
-  () => auth.isAdmin && (data.value?.capabilities.canUseAdminView ?? true)
-)
-
-const preferredMode = ref<WorkbenchViewMode>(resolveDefaultWorkbenchMode(auth.user))
 const viewMode = computed<WorkbenchViewMode>(() =>
-  canUseAdminView.value ? preferredMode.value : 'member'
-)
-
-function initViewMode() {
-  if (!canUseAdminView.value) {
-    preferredMode.value = 'member'
-    return
-  }
-  try {
-    const saved = localStorage.getItem(modeStorageKey())
-    if (saved === 'admin' || saved === 'member') {
-      preferredMode.value = saved
-      return
-    }
-  } catch {
-    // ignore storage errors
-  }
-  preferredMode.value = 'admin'
-}
-
-function switchViewMode(mode: WorkbenchViewMode) {
-  if (mode === 'admin' && !canUseAdminView.value) return
-  preferredMode.value = mode
-  try {
-    localStorage.setItem(modeStorageKey(), mode)
-  } catch {
-    // ignore storage errors
-  }
-}
-
-watch(
-  () => [auth.user?.id, canUseAdminView.value],
-  () => {
-    initViewMode()
-  },
-  { immediate: true }
+  data.value?.capabilities.defaultMode ?? resolveDefaultWorkbenchMode(auth.user)
 )
 
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
@@ -194,7 +150,7 @@ const headlineSummary = computed(() => {
   if (d.devops && !d.devops.bound) {
     parts.push('尚未绑定云效 PAT')
   }
-  return parts.length > 0 ? `${parts.join(' · ')}。` : '欢迎回到研发项目管理工作台。'
+  return parts.length > 0 ? `${parts.join(' · ')}。` : '欢迎回到 GridFlow 研发项目管理工作台。'
 })
 
 interface KpiCardItem {
@@ -729,50 +685,22 @@ onMounted(async () => {
 
 <template>
   <div class="wb-page">
-    <!-- 顶部迎宾与快捷操作条 -->
-    <header class="wb-header">
-      <div class="wb-hero-left">
-        <div class="wb-greeting-row">
-          <h1 class="wb-greeting">
-            {{ greeting }}，{{ auth.user?.realName || auth.user?.username || '成员' }}
-          </h1>
-          <span class="wb-date-chip font-mono-code">{{ todayLabel }}</span>
-          <span class="wb-role-chip">{{ auth.roleNamesLabel }}</span>
-        </div>
-        <p class="wb-summary">{{ headlineSummary }}</p>
-      </div>
+    <TopbarPortal target="context">
+      <span class="pm-topbar-chip font-mono-code">{{ todayLabel }}</span>
+      <span class="wb-role-chip">{{ auth.roleNamesLabel }}</span>
+    </TopbarPortal>
 
-      <div class="wb-hero-actions">
-        <!-- 管理员 / 研发双视角切换器 -->
-        <div
-          v-if="canUseAdminView"
-          class="wb-mode-switch"
-          role="tablist"
-          aria-label="切换工作台视角"
+    <TopbarPortal target="actions">
+      <div class="pm-topbar-btn-group">
+        <el-button
+          v-if="auth.can('work_item:export')"
+          size="small"
+          :icon="Document"
+          :disabled="!data || failedSections.includes('workItems')"
+          @click="exportVisible = true"
         >
-          <button
-            type="button"
-            role="tab"
-            class="wb-mode-btn"
-            :class="{ 'is-active': viewMode === 'admin' }"
-            :aria-selected="viewMode === 'admin'"
-            @click="switchViewMode('admin')"
-          >
-            <el-icon :size="13"><Management /></el-icon>
-            <span>管理员视角</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="wb-mode-btn"
-            :class="{ 'is-active': viewMode === 'member' }"
-            :aria-selected="viewMode === 'member'"
-            @click="switchViewMode('member')"
-          >
-            <el-icon :size="13"><User /></el-icon>
-            <span>研发视角</span>
-          </button>
-        </div>
+          日报 / 周报
+        </el-button>
 
         <el-button
           v-if="auth.can('project:backlog:view')"
@@ -790,20 +718,10 @@ onMounted(async () => {
           </span>
         </el-button>
 
-        <el-button
-          v-if="auth.can('work_item:export')"
-          size="small"
-          :icon="Document"
-          :disabled="!data || failedSections.includes('workItems')"
-          @click="exportVisible = true"
-        >
-          日报 / 周报
-        </el-button>
-
         <el-tooltip content="刷新工作台数据" placement="bottom" :show-after="200">
           <button
             type="button"
-            class="wb-icon-btn"
+            class="pm-topbar-ghost-btn"
             :class="{ 'is-spinning': refreshing }"
             aria-label="刷新工作台"
             @click="handleManualRefresh"
@@ -812,10 +730,17 @@ onMounted(async () => {
           </button>
         </el-tooltip>
       </div>
-    </header>
+    </TopbarPortal>
 
     <!-- 主内容滚动区 -->
     <div class="wb-body" :class="{ 'is-refreshing': refreshing && Boolean(data) }">
+      <!-- 嵌入式轻盈迎宾带（与统一顶栏自然衔接，杜绝双顶栏套娃） -->
+      <section class="wb-welcome">
+        <h1 class="wb-greeting">
+          {{ greeting }}，{{ auth.user?.realName || auth.user?.username || '成员' }}
+        </h1>
+        <p class="wb-summary">{{ headlineSummary }}</p>
+      </section>
       <!-- 首屏骨架屏 -->
       <template v-if="loading && !data">
         <div class="wb-kpi-grid" style="--kpi-cols: 4; --kpi-md-cols: 2">
@@ -1181,47 +1106,21 @@ onMounted(async () => {
   background: var(--surface-canvas);
 }
 
-/* ==================== Header ==================== */
-.wb-header {
-  padding: 14px 22px 13px;
-  background: var(--surface-card);
-  border-bottom: 1px solid var(--border-subtle);
+/* ==================== Embedded Welcome Band ==================== */
+.wb-welcome {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.wb-hero-left {
-  min-width: 0;
-  flex: 1;
-}
-
-.wb-greeting-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 2px 0;
 }
 
 .wb-greeting {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--text-primary);
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   line-height: 1.25;
-}
-
-.wb-date-chip {
-  font-size: 11px;
-  color: var(--text-muted);
-  background: var(--surface-hover);
-  border: 1px solid var(--border-subtle);
-  padding: 1px 8px;
-  border-radius: 999px;
-  line-height: 19px;
 }
 
 .wb-role-chip {
@@ -1229,62 +1128,17 @@ onMounted(async () => {
   font-weight: 600;
   color: var(--brand-primary);
   background: var(--brand-soft);
-  padding: 1px 8px;
+  padding: 2px 8px;
   border-radius: 999px;
-  line-height: 19px;
+  line-height: 18px;
+  white-space: nowrap;
 }
 
 .wb-summary {
-  margin: 5px 0 0;
-  font-size: 12.5px;
+  margin: 2px 0 0;
+  font-size: 13px;
   color: var(--text-secondary);
   line-height: 1.45;
-}
-
-.wb-hero-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-.wb-mode-switch {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px;
-  border-radius: 9px;
-  background: var(--surface-hover);
-  border: 1px solid var(--border-subtle);
-}
-
-.wb-mode-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 130ms var(--ease-out-expo);
-}
-
-.wb-mode-btn:hover {
-  color: var(--text-primary);
-}
-
-.wb-mode-btn.is-active {
-  background: var(--surface-card);
-  color: var(--brand-primary);
-  font-weight: 600;
-  box-shadow: 0 1px 3px oklch(0.2 0.03 255 / 0.1);
 }
 
 .wb-btn-badge {
@@ -1296,26 +1150,7 @@ onMounted(async () => {
   line-height: 16px;
 }
 
-.wb-icon-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle);
-  background: var(--surface-card);
-  color: var(--text-secondary);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: all 120ms var(--ease-out-expo);
-}
-
-.wb-icon-btn:hover {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-  background: var(--surface-hover);
-}
-
-.wb-icon-btn.is-spinning :deep(svg) {
+.is-spinning :deep(svg) {
   animation: wb-spin 0.8s linear infinite;
 }
 

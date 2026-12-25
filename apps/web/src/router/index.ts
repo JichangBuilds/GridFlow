@@ -22,6 +22,8 @@ const routeLoaders = {
   'customer-feedback': () => import('@/views/CustomerFeedbackView.vue'),
   'assets-servers': () => import('@/views/assets/AssetsServersView.vue'),
   'assets-services': () => import('@/views/assets/AssetsServicesView.vue'),
+  'assets-databases': () => import('@/views/assets/AssetsDatabasesView.vue'),
+  'assets-database-console': () => import('@/views/assets/AssetsDatabaseConsoleView.vue'),
   'assets-miniprograms': () => import('@/views/assets/AssetsMiniProgramsView.vue'),
   'assets-domains': () => import('@/views/assets/AssetsDomainsView.vue'),
   'assets-cloud-accounts': () => import('@/views/assets/AssetsCloudAccountsView.vue'),
@@ -149,6 +151,18 @@ const router = createRouter({
           name: 'assets-services',
           component: routeLoaders['assets-services'],
           meta: { title: '服务与端口', permission: 'asset:service:view' }
+        },
+        {
+          path: 'assets/databases',
+          name: 'assets-databases',
+          component: routeLoaders['assets-databases'],
+          meta: { title: '数据库管理', permission: 'asset:database:view' }
+        },
+        {
+          path: 'assets/databases/:id/console',
+          name: 'assets-database-console',
+          component: routeLoaders['assets-database-console'],
+          meta: { title: 'SQL 工作台', permission: 'asset:database:query' }
         },
         {
           path: 'assets/miniprograms',
@@ -383,7 +397,7 @@ router.beforeEach(async (to, from) => {
   }
 })
 
-const APP_TITLE = '研发项目管理工作台'
+const APP_TITLE = 'GridFlow · 格流'
 
 router.afterEach((to) => {
   navigatingTo.value = null

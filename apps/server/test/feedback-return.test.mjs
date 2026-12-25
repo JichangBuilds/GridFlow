@@ -169,7 +169,23 @@ test('POST /api/work-items/return-to-feedback 区分反馈转化单与手动关�
   const workItemLogs = []
 
   const mockTx = {
-    async $queryRaw() {
+    async $queryRaw(strings, ...values) {
+      const sql = Array.isArray(strings) ? strings.join(' ') : String(strings)
+      if (sql.includes('FROM work_items')) {
+        const flatIds = values.flatMap((v) => (Array.isArray(v?.values) ? v.values : [v])).map(Number)
+        return flatIds
+          .map((id) => workItems.get(id))
+          .filter(Boolean)
+          .map((wi) => ({
+            id: wi.id,
+            ownerId: wi.ownerId,
+            createdById: wi.createdById,
+            sprintId: wi.sprintId,
+            status: wi.status,
+            completedAt: null,
+            releasedAt: null
+          }))
+      }
       return [
         { id: 10, name: '2026-12 Sprint-2', status: 'ACTIVE' },
         { id: 11, name: '2026-11 Sprint-1', status: 'CLOSED' }

@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { ASSET_ENV_LIST, ASSET_PANEL_TYPE_LIST, ASSET_SERVER_STATUS_LIST } from '@proj-manager/shared'
+import {
+  ASSET_ENV_LIST,
+  ASSET_PANEL_TYPE_LIST,
+  ASSET_SERVER_STATUS_LIST,
+  SERVICE_DATABASE_ROLE_LIST
+} from '@proj-manager/shared'
 import { encryptAssetSecret, maskAssetSecret } from '../../lib/crypto.js'
 
 const required = (n: number) => z.string().trim().min(1).max(n)
@@ -62,7 +67,17 @@ export const serviceSchema = z.object({
   redisHost: optional(64),
   redisDb: z.number().int().nonnegative().max(2147483647).nullish(),
   projectId: reference,
-  remark
+  remark,
+  databaseBindings: z
+    .array(
+      z.object({
+        databaseId: z.coerce.number().int().positive(),
+        usageRole: z.enum(SERVICE_DATABASE_ROLE_LIST).default('PRIMARY'),
+        remark: optional(255)
+      })
+    )
+    .max(50)
+    .optional()
 })
 export const miniSchema = z.object({
   name: required(128),

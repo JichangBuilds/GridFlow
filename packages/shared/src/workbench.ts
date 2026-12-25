@@ -9,9 +9,9 @@ import {
 export type WorkbenchViewMode = 'admin' | 'member'
 
 /**
- * 工作台视角权限判定：
- * - 管理员视角（admin）：仅对超级管理员（isSuperAdmin）开放；
- * - 研发视角（member）：管理员与研发等所有已登录成员均可访问（管理员可在两个视角间切换）。
+ * 工作台视角判定（按账号角色自动匹配，不提供手动视角切换）：
+ * - 管理员账号（isSuperAdmin）：固定进入管理员全局视角（admin）；
+ * - 非管理员账号（研发/PM/运维/访客等）：固定进入个人研发执行视角（member）。
  */
 export function canUseAdminWorkbench(subject: PermissionSubject | null | undefined): boolean {
   return isSuperAdminSubject(subject)

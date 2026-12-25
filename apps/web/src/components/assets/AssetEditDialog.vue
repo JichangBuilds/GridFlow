@@ -1,10 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { Delete, Plus } from '@element-plus/icons-vue'
 import { isAxiosError } from 'axios'
-import type { AssetCloudAccountDTO, AssetKind, AssetServerDTO } from '@proj-manager/shared'
-import { assetTitles } from '@proj-manager/shared'
-import { assetApi } from '@/api'
+import {
+  DATABASE_ENGINE_META,
+  SERVICE_DATABASE_ROLE_LIST,
+  assetEnvLabels,
+  assetTitles,
+  serviceDatabaseRoleLabels,
+  type AssetCloudAccountDTO,
+  type AssetDatabaseDTO,
+  type AssetKind,
+  type AssetServerDTO,
+  type ServiceDatabaseRole,
+  type ServiceLinkedDatabaseDTO
+} from '@proj-manager/shared'
+import { assetApi, databaseApi } from '@/api'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useAssetsStore } from '@/stores/assets'
 import { useAuthStore } from '@/stores/auth'
@@ -25,6 +37,16 @@ const auth = useAuthStore()
 const form = reactive<Record<string, string | number | null | undefined>>({})
 const servers = ref<AssetServerDTO[]>([])
 const clouds = ref<AssetCloudAccountDTO[]>([])
+const databases = ref<AssetDatabaseDTO[]>([])
+const dbBindings = ref<Array<{ databaseId: number | null; usageRole: ServiceDatabaseRole; remark: string }>>(
+  props.kind === 'services' && Array.isArray(props.initial.databases)
+    ? (props.initial.databases as ServiceLinkedDatabaseDTO[]).map((d) => ({
+        databaseId: d.databaseId,
+        usageRole: d.usageRole,
+        remark: d.remark ?? ''
+      }))
+    : []
+)
 const busy = ref(false)
 const error = ref('')
 
@@ -65,10 +87,21 @@ onMounted(async () => {
   if (props.kind === 'services' && auth.canAny(['asset:server:view', 'asset:service:manage'])) {
     servers.value = await assetApi.list('servers').catch(() => [])
   }
+  if (props.kind === 'services' && auth.canAny(['asset:database:view', 'asset:service:manage'])) {
+    databases.value = await databaseApi.list().catch(() => [])
+  }
   if (props.kind === 'servers' && auth.can('asset:cloud_account:view')) {
     clouds.value = await assetApi.list('cloudAccounts').catch(() => [])
   }
 })
+
+function addDbBinding() {
+  dbBindings.value.push({ databaseId: null, usageRole: 'PRIMARY', remark: '' })
+}
+
+function removeDbBinding(idx: number) {
+  dbBindings.value.splice(idx, 1)
+}
 
 function selectHost(serverId: number | null | undefined) {
   if (!serverId) return
@@ -97,6 +130,15 @@ async function save() {
     } else if (id) {
       data[f.key] = ['purpose', 'systemModule'].includes(f.key) ? '' : null
     }
+  }
+  if (props.kind === 'services' && auth.canAny(['asset:database:view', 'asset:service:manage'])) {
+    data.databaseBindings = dbBindings.value
+      .filter((b): b is { databaseId: number; usageRole: ServiceDatabaseRole; remark: string } => typeof b.databaseId === 'number' && b.databaseId > 0)
+      .map((b) => ({
+        databaseId: b.databaseId,
+        usageRole: b.usageRole,
+        remark: b.remark.trim() || null
+      }))
   }
 
   busy.value = true
@@ -236,6 +278,40 @@ async function save() {
           </el-form-item>
         </div>
       </div>
+
+      <!-- Service Linked Databases Section -->
+      <div v-if="kind === 'services' && auth.canAny(['asset:database:view', 'asset:service:manage'])" class="form-section">
+        <div class="section-head-row">
+          <span class="section-title-inline">关联数据库（该服务连接的库）</span>
+          <el-button size="small" link type="primary" :icon="Plus" @click="addDbBinding">
+            添加关联库
+          </el-button>
+        </div>
+        <div v-if="dbBindings.length === 0" class="db-bind-empty">
+          暂未关联数据库，可点击右上角选择已登记的数据库连接。
+        </div>
+        <div v-else class="db-bind-list">
+          <div v-for="(item, idx) in dbBindings" :key="idx" class="db-bind-row">
+            <el-select v-model="item.databaseId" size="small" filterable placeholder="选择数据库" class="db-bind-select">
+              <el-option
+                v-for="db in databases"
+                :key="db.id"
+                :value="db.id"
+                :label="`${db.name} (${DATABASE_ENGINE_META[db.engine].shortLabel} · ${assetEnvLabels[db.env]} · ${db.host}:${db.port})`"
+              />
+            </el-select>
+            <el-select v-model="item.usageRole" size="small" class="db-bind-role">
+              <el-option
+                v-for="role in SERVICE_DATABASE_ROLE_LIST"
+                :key="role"
+                :value="role"
+                :label="serviceDatabaseRoleLabels[role]"
+              />
+            </el-select>
+            <el-button size="small" link type="danger" :icon="Delete" @click="removeDbBinding(idx)" />
+          </div>
+        </div>
+      </div>
     </el-form>
 
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" class="mt-2" />
@@ -305,6 +381,51 @@ async function save() {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.section-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.section-title-inline {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.db-bind-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: oklch(0.985 0.004 250);
+  border: 1px dashed var(--border-subtle);
+}
+
+.db-bind-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.db-bind-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.db-bind-select {
+  flex: 1;
+  min-width: 180px;
+}
+
+.db-bind-role {
+  width: 92px;
+  flex-shrink: 0;
 }
 
 @media (max-width: 640px) {

@@ -674,7 +674,7 @@ function formatShortTime(iso: string) {
                 <span>负责人</span>
                 <el-select v-model="filters.ownerIds" size="small" multiple filterable collapse-tags clearable placeholder="全部负责人">
                   <el-option label="未分配" value="unassigned" />
-                  <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
+                  <el-option v-for="u in workspace.memberUsers" :key="u.id" :label="u.realName" :value="u.id" />
                 </el-select>
               </label>
               <label class="filter-field">

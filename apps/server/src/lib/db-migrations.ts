@@ -2604,5 +2604,331 @@ CREATE TABLE IF NOT EXISTS \`performance_task_scores\` (
       `ALTER TABLE \`performance_task_scores\` MODIFY COLUMN \`status_snapshot\` ENUM('UNSCHEDULED', 'NOT_STARTED', 'IN_PROGRESS', 'INTEGRATING', 'PENDING_RELEASE', 'RELEASED') NOT NULL DEFAULT 'NOT_STARTED'`,
       `ALTER TABLE \`customer_feedback_items\` MODIFY COLUMN \`status\` ENUM('PENDING', 'CONFIRMED', 'SCHEDULED', 'IN_PROGRESS', 'RELEASED', 'DEFERRED', 'REJECTED') NOT NULL DEFAULT 'PENDING'`
     ]
+  },
+  {
+    id: '20261224_027_demo_portal_credential_sync',
+    description: '演示门户产品线新增外部授权码动态拉取演示凭据配置字段',
+    columns: [
+      {
+        table: 'demo_portal_products',
+        column: 'credential_mode',
+        definitionSql: "VARCHAR(16) NOT NULL DEFAULT 'STATIC'"
+      },
+      {
+        table: 'demo_portal_products',
+        column: 'credential_api_url',
+        definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''"
+      },
+      {
+        table: 'demo_portal_products',
+        column: 'credential_auth_code_enc',
+        definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''"
+      },
+      {
+        table: 'demo_portal_products',
+        column: 'credential_cache_ttl_sec',
+        definitionSql: 'INTEGER NOT NULL DEFAULT 60'
+      }
+    ]
+  },
+  {
+    id: '20261224_028_user_token_version',
+    description: '用户表新增 JWT 令牌版本号字段以支持登出、改密及重置密码即时吊销旧令牌',
+    columns: [
+      {
+        table: 'users',
+        column: 'token_version',
+        definitionSql: 'INTEGER NOT NULL DEFAULT 0'
+      }
+    ]
+  },
+  {
+    id: '20261225_029_asset_databases',
+    description: '新增数据库管理四张业务表（asset_databases / asset_service_databases / asset_database_query_logs / asset_database_snippets）并扩展资产审计目标枚举',
+    columnModifications: [
+      {
+        table: 'asset_audit_logs',
+        column: 'target_type',
+        requiredTypeToken: "'DATABASE'",
+        modifySql:
+          "ALTER TABLE `asset_audit_logs` MODIFY COLUMN `target_type` ENUM('SERVER', 'SERVICE', 'DATABASE', 'MINI_PROGRAM', 'CLOUD_ACCOUNT', 'DOMAIN', 'DNS_RECORD', 'LEDGER') NOT NULL"
+      }
+    ],
+    tables: [
+      {
+        name: 'asset_databases',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_databases\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(128) NOT NULL,
+  \`engine\` ENUM('MYSQL', 'MARIADB', 'POSTGRESQL', 'SQLSERVER', 'ORACLE', 'DM', 'KINGBASE', 'CLICKHOUSE', 'MONGODB', 'REDIS', 'OTHER') NOT NULL DEFAULT 'MYSQL',
+  \`env\` ENUM('PROD', 'STAGING', 'TEST', 'GRAY') NOT NULL DEFAULT 'PROD',
+  \`host\` VARCHAR(191) NOT NULL,
+  \`port\` INTEGER NOT NULL DEFAULT 3306,
+  \`database_name\` VARCHAR(128) NULL,
+  \`username\` VARCHAR(128) NOT NULL,
+  \`password_encrypted\` TEXT NULL,
+  \`password_mask\` VARCHAR(64) NULL,
+  \`use_ssl\` BOOLEAN NOT NULL DEFAULT false,
+  \`connection_mode\` ENUM('DIRECT', 'SSH_SERVER', 'SSH_CUSTOM') NOT NULL DEFAULT 'DIRECT',
+  \`server_id\` INTEGER NULL,
+  \`ssh_server_id\` INTEGER NULL,
+  \`ssh_host\` VARCHAR(191) NULL,
+  \`ssh_port\` INTEGER NULL,
+  \`ssh_account\` VARCHAR(64) NULL,
+  \`ssh_password_encrypted\` TEXT NULL,
+  \`ssh_password_mask\` VARCHAR(64) NULL,
+  \`cloud_account_id\` INTEGER NULL,
+  \`project_id\` INTEGER NULL,
+  \`is_read_only\` BOOLEAN NOT NULL DEFAULT true,
+  \`max_query_rows\` INTEGER NOT NULL DEFAULT 500,
+  \`query_timeout_sec\` INTEGER NOT NULL DEFAULT 15,
+  \`last_check_at\` DATETIME(3) NULL,
+  \`last_check_ok\` BOOLEAN NULL,
+  \`last_check_latency_ms\` INTEGER NULL,
+  \`last_check_version\` VARCHAR(128) NULL,
+  \`last_check_error\` TEXT NULL,
+  \`remark\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`asset_databases_name_key\`(\`name\`),
+  INDEX \`asset_databases_engine_idx\`(\`engine\`),
+  INDEX \`asset_databases_env_idx\`(\`env\`),
+  INDEX \`asset_databases_host_port_idx\`(\`host\`, \`port\`),
+  INDEX \`asset_databases_server_id_idx\`(\`server_id\`),
+  INDEX \`asset_databases_ssh_server_id_idx\`(\`ssh_server_id\`),
+  INDEX \`asset_databases_cloud_account_id_idx\`(\`cloud_account_id\`),
+  INDEX \`asset_databases_project_id_idx\`(\`project_id\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          {
+            name: 'engine',
+            definitionSql:
+              "ENUM('MYSQL', 'MARIADB', 'POSTGRESQL', 'SQLSERVER', 'ORACLE', 'DM', 'KINGBASE', 'CLICKHOUSE', 'MONGODB', 'REDIS', 'OTHER') NOT NULL DEFAULT 'MYSQL'"
+          },
+          { name: 'env', definitionSql: "ENUM('PROD', 'STAGING', 'TEST', 'GRAY') NOT NULL DEFAULT 'PROD'" },
+          { name: 'host', definitionSql: "VARCHAR(191) NOT NULL DEFAULT ''" },
+          { name: 'port', definitionSql: 'INTEGER NOT NULL DEFAULT 3306' },
+          { name: 'database_name', definitionSql: 'VARCHAR(128) NULL' },
+          { name: 'username', definitionSql: "VARCHAR(128) NOT NULL DEFAULT ''" },
+          { name: 'password_encrypted', definitionSql: 'TEXT NULL' },
+          { name: 'password_mask', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'use_ssl', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          {
+            name: 'connection_mode',
+            definitionSql: "ENUM('DIRECT', 'SSH_SERVER', 'SSH_CUSTOM') NOT NULL DEFAULT 'DIRECT'"
+          },
+          { name: 'server_id', definitionSql: 'INTEGER NULL' },
+          { name: 'ssh_server_id', definitionSql: 'INTEGER NULL' },
+          { name: 'ssh_host', definitionSql: 'VARCHAR(191) NULL' },
+          { name: 'ssh_port', definitionSql: 'INTEGER NULL' },
+          { name: 'ssh_account', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'ssh_password_encrypted', definitionSql: 'TEXT NULL' },
+          { name: 'ssh_password_mask', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'cloud_account_id', definitionSql: 'INTEGER NULL' },
+          { name: 'project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'is_read_only', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'max_query_rows', definitionSql: 'INTEGER NOT NULL DEFAULT 500' },
+          { name: 'query_timeout_sec', definitionSql: 'INTEGER NOT NULL DEFAULT 15' },
+          { name: 'last_check_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'last_check_ok', definitionSql: 'BOOLEAN NULL' },
+          { name: 'last_check_latency_ms', definitionSql: 'INTEGER NULL' },
+          { name: 'last_check_version', definitionSql: 'VARCHAR(128) NULL' },
+          { name: 'last_check_error', definitionSql: 'TEXT NULL' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'asset_service_databases',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_service_databases\` (
+  \`service_id\` INTEGER NOT NULL,
+  \`database_id\` INTEGER NOT NULL,
+  \`usage_role\` ENUM('PRIMARY', 'READONLY', 'ANALYTICS', 'ARCHIVE', 'OTHER') NOT NULL DEFAULT 'PRIMARY',
+  \`remark\` VARCHAR(255) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`asset_service_databases_database_id_idx\`(\`database_id\`),
+  PRIMARY KEY (\`service_id\`, \`database_id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'service_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'database_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          {
+            name: 'usage_role',
+            definitionSql: "ENUM('PRIMARY', 'READONLY', 'ANALYTICS', 'ARCHIVE', 'OTHER') NOT NULL DEFAULT 'PRIMARY'"
+          },
+          { name: 'remark', definitionSql: 'VARCHAR(255) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'asset_database_query_logs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_database_query_logs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`database_id\` INTEGER NOT NULL,
+  \`operator_id\` INTEGER NULL,
+  \`schema_name\` VARCHAR(128) NULL,
+  \`sql_text\` MEDIUMTEXT NOT NULL,
+  \`statement_type\` ENUM('SELECT', 'SHOW', 'EXPLAIN', 'DML', 'DDL', 'OTHER') NOT NULL DEFAULT 'SELECT',
+  \`status\` ENUM('SUCCESS', 'ERROR', 'BLOCKED', 'TIMEOUT', 'CANCELLED') NOT NULL DEFAULT 'SUCCESS',
+  \`duration_ms\` INTEGER NOT NULL DEFAULT 0,
+  \`row_count\` INTEGER NULL,
+  \`affected_rows\` INTEGER NULL,
+  \`error_message\` TEXT NULL,
+  \`client_ip\` VARCHAR(64) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`asset_database_query_logs_database_id_created_at_idx\`(\`database_id\`, \`created_at\`),
+  INDEX \`asset_database_query_logs_operator_id_created_at_idx\`(\`operator_id\`, \`created_at\`),
+  INDEX \`asset_database_query_logs_created_at_idx\`(\`created_at\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'database_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'operator_id', definitionSql: 'INTEGER NULL' },
+          { name: 'schema_name', definitionSql: 'VARCHAR(128) NULL' },
+          { name: 'sql_text', definitionSql: 'MEDIUMTEXT NOT NULL' },
+          {
+            name: 'statement_type',
+            definitionSql: "ENUM('SELECT', 'SHOW', 'EXPLAIN', 'DML', 'DDL', 'OTHER') NOT NULL DEFAULT 'SELECT'"
+          },
+          {
+            name: 'status',
+            definitionSql: "ENUM('SUCCESS', 'ERROR', 'BLOCKED', 'TIMEOUT', 'CANCELLED') NOT NULL DEFAULT 'SUCCESS'"
+          },
+          { name: 'duration_ms', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'row_count', definitionSql: 'INTEGER NULL' },
+          { name: 'affected_rows', definitionSql: 'INTEGER NULL' },
+          { name: 'error_message', definitionSql: 'TEXT NULL' },
+          { name: 'client_ip', definitionSql: 'VARCHAR(64) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      },
+      {
+        name: 'asset_database_snippets',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`asset_database_snippets\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`title\` VARCHAR(120) NOT NULL,
+  \`database_id\` INTEGER NULL,
+  \`project_id\` INTEGER NULL,
+  \`sql_text\` MEDIUMTEXT NOT NULL,
+  \`scope\` ENUM('PERSONAL', 'TEAM') NOT NULL DEFAULT 'PERSONAL',
+  \`owner_id\` INTEGER NULL,
+  \`remark\` VARCHAR(255) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`asset_database_snippets_database_id_idx\`(\`database_id\`),
+  INDEX \`asset_database_snippets_project_id_idx\`(\`project_id\`),
+  INDEX \`asset_database_snippets_owner_id_scope_idx\`(\`owner_id\`, \`scope\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'title', definitionSql: "VARCHAR(120) NOT NULL DEFAULT ''" },
+          { name: 'database_id', definitionSql: 'INTEGER NULL' },
+          { name: 'project_id', definitionSql: 'INTEGER NULL' },
+          { name: 'sql_text', definitionSql: 'MEDIUMTEXT NOT NULL' },
+          { name: 'scope', definitionSql: "ENUM('PERSONAL', 'TEAM') NOT NULL DEFAULT 'PERSONAL'" },
+          { name: 'owner_id', definitionSql: 'INTEGER NULL' },
+          { name: 'remark', definitionSql: 'VARCHAR(255) NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ],
+    foreignKeys: [
+      {
+        table: 'asset_databases',
+        referencedTable: 'asset_servers',
+        constraintName: 'asset_databases_server_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_databases` ADD CONSTRAINT `asset_databases_server_id_fkey` FOREIGN KEY (`server_id`) REFERENCES `asset_servers`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_databases',
+        referencedTable: 'asset_servers',
+        constraintName: 'asset_databases_ssh_server_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_databases` ADD CONSTRAINT `asset_databases_ssh_server_id_fkey` FOREIGN KEY (`ssh_server_id`) REFERENCES `asset_servers`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_databases',
+        referencedTable: 'asset_cloud_accounts',
+        constraintName: 'asset_databases_cloud_account_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_databases` ADD CONSTRAINT `asset_databases_cloud_account_id_fkey` FOREIGN KEY (`cloud_account_id`) REFERENCES `asset_cloud_accounts`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_databases',
+        referencedTable: 'projects',
+        constraintName: 'asset_databases_project_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_databases` ADD CONSTRAINT `asset_databases_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_service_databases',
+        referencedTable: 'asset_services',
+        constraintName: 'asset_service_databases_service_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_service_databases` ADD CONSTRAINT `asset_service_databases_service_id_fkey` FOREIGN KEY (`service_id`) REFERENCES `asset_services`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_service_databases',
+        referencedTable: 'asset_databases',
+        constraintName: 'asset_service_databases_database_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_service_databases` ADD CONSTRAINT `asset_service_databases_database_id_fkey` FOREIGN KEY (`database_id`) REFERENCES `asset_databases`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_database_query_logs',
+        referencedTable: 'asset_databases',
+        constraintName: 'asset_database_query_logs_database_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_database_query_logs` ADD CONSTRAINT `asset_database_query_logs_database_id_fkey` FOREIGN KEY (`database_id`) REFERENCES `asset_databases`(`id`) ON DELETE CASCADE ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_database_query_logs',
+        referencedTable: 'users',
+        constraintName: 'asset_database_query_logs_operator_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_database_query_logs` ADD CONSTRAINT `asset_database_query_logs_operator_id_fkey` FOREIGN KEY (`operator_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_database_snippets',
+        referencedTable: 'asset_databases',
+        constraintName: 'asset_database_snippets_database_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_database_snippets` ADD CONSTRAINT `asset_database_snippets_database_id_fkey` FOREIGN KEY (`database_id`) REFERENCES `asset_databases`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_database_snippets',
+        referencedTable: 'projects',
+        constraintName: 'asset_database_snippets_project_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_database_snippets` ADD CONSTRAINT `asset_database_snippets_project_id_fkey` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      },
+      {
+        table: 'asset_database_snippets',
+        referencedTable: 'users',
+        constraintName: 'asset_database_snippets_owner_id_fkey',
+        addSql:
+          'ALTER TABLE `asset_database_snippets` ADD CONSTRAINT `asset_database_snippets_owner_id_fkey` FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+      }
+    ]
   }
 ]

@@ -295,7 +295,7 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
                 <div>
                   <div class="field-lbl">研发负责人</div>
                   <el-select v-model="task.ownerId" size="small" clearable filterable placeholder="待分配" class="w-full">
-                    <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
+                    <el-option v-for="u in workspace.memberUsers" :key="u.id" :label="u.realName" :value="u.id" />
                   </el-select>
                 </div>
                 <div>

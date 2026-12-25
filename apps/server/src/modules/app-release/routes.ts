@@ -1,7 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import {
-  APP_RELEASE_PACKAGE_LIFECYCLE_OPERATOR,
   canOperateAppReleasePackageLifecycle,
   formatRichTextSummary,
   getTypeMeta,
@@ -381,16 +380,7 @@ export async function appReleaseRoutes(app: FastifyInstance, prisma = defaultPri
   const canView = { preHandler: [app.requirePermission('release:app:view')] }
   const canManage = { preHandler: [app.requirePermission('release:app:manage')] }
   const canOperatePackageLifecycle = {
-    preHandler: [
-      app.requirePermission('release:app:manage'),
-      async (request: FastifyRequest, reply: FastifyReply) => {
-        if (!canOperateAppReleasePackageLifecycle(request.user?.username)) {
-          return reply.code(403).send({
-            message: `仅账号「${APP_RELEASE_PACKAGE_LIFECYCLE_OPERATOR}」可执行版本包的发布/停用/回滚/归档及删除操作`
-          })
-        }
-      }
-    ]
+    preHandler: [app.requirePermission('release:app:lifecycle')]
   }
 
   let defaultAppBootstrapped = false
@@ -766,9 +756,9 @@ export async function appReleaseRoutes(app: FastifyInstance, prisma = defaultPri
     const d = parsed.data
 
     if (d.publishImmediately) {
-      if (!canOperateAppReleasePackageLifecycle(request.user?.username)) {
+      if (!canOperateAppReleasePackageLifecycle(request.user)) {
         return reply.code(403).send({
-          message: `仅账号「${APP_RELEASE_PACKAGE_LIFECYCLE_OPERATOR}」可执行版本包的发布/停用/回滚/归档及删除操作`
+          message: '当前账号缺少「发布、回滚与删除版本包」权限，请联系管理员配置'
         })
       }
       const publishUrlError = validatePackageDownloadUrl(d.packageType, d.forceUpdate, d.downloadUrl)
@@ -868,10 +858,10 @@ export async function appReleaseRoutes(app: FastifyInstance, prisma = defaultPri
     const existing = await prisma.appReleasePackage.findUnique({ where: { id } })
     if (!existing) return reply.code(404).send({ message: '版本包不存在' })
 
-    const isLifecycleOperator = canOperateAppReleasePackageLifecycle(request.user?.username)
+    const isLifecycleOperator = canOperateAppReleasePackageLifecycle(request.user)
     if (!isLifecycleOperator && (existing.status !== 'DRAFT' || existing.publishedAt !== null)) {
       return reply.code(403).send({
-        message: `仅账号「${APP_RELEASE_PACKAGE_LIFECYCLE_OPERATOR}」可编辑非草稿或曾发布过的版本包，请联系发布专人操作`
+        message: '当前账号缺少「发布、回滚与删除版本包」权限，不可编辑非草稿或曾发布过的版本包'
       })
     }
 
@@ -1130,6 +1120,7 @@ export async function appReleaseRoutes(app: FastifyInstance, prisma = defaultPri
       const prevActive = await tx.appReleasePackage.findFirst({
         where: {
           appId: existing.appId,
+          platform: existing.platform,
           channel: existing.channel,
           status: 'PUBLISHED',
           id: { not: id }

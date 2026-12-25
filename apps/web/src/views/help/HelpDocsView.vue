@@ -1974,6 +1974,11 @@ onBeforeUnmount(() => {
       <template v-else>
         <header class="kb-topbar">
           <div class="kb-topbar-left">
+            <el-tooltip v-if="railCollapsed" content="展开目录栏" placement="bottom">
+              <button type="button" class="rail-icon-btn" @click="railCollapsed = false">
+                <el-icon :size="15"><Expand /></el-icon>
+              </button>
+            </el-tooltip>
             <el-button size="small" text :icon="ArrowLeft" @click="canvasMode = 'reader'">返回知识库阅读</el-button>
             <div class="kb-vsep" />
             <span class="text-sm font-bold text-slate-900">

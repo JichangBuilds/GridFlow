@@ -17,6 +17,7 @@ import {
   WarningFilled
 } from '@element-plus/icons-vue'
 import {
+  computeMemberAvgScore,
   computeWeightedTaskScore,
   formatRichTextSummary,
   getPerformanceGradeMeta,
@@ -288,8 +289,7 @@ function recomputeLocalMemberMetrics(member: PerformanceMemberReviewDTO) {
   member.managerAvgScore =
     managerScoredTaskCount > 0 ? roundPerformanceScore(managerTotal / managerScoredTaskCount, 2) : null
   member.totalScore = roundedTotal
-  member.avgScore =
-    taskCount > 0 && scoredTaskCount > 0 ? roundPerformanceScore(roundedTotal / taskCount, 2) : null
+  member.avgScore = taskCount > 0 ? computeMemberAvgScore(roundedTotal, scoredTaskCount) : null
 }
 
 watch(

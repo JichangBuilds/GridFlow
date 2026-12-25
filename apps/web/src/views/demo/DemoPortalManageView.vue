@@ -20,6 +20,8 @@ import {
 import type {
   DemoAuditLogDTO,
   DemoCompanyProfileDTO,
+  DemoCredentialMode,
+  DemoCredentialTestResultDTO,
   DemoHealthLogDTO,
   DemoHealthStatusDTO,
   DemoPortalProductDTO,
@@ -254,6 +256,8 @@ async function handleRunHealthCheck() {
 const productDrawerOpen = ref(false)
 const productDrawerMode = ref<'create' | 'edit'>('edit')
 const productSaving = ref(false)
+const testingCredential = ref(false)
+const credentialTestResult = ref<DemoCredentialTestResultDTO | null>(null)
 const uploadingQr = ref(false)
 const qrFileInputRef = ref<HTMLInputElement | null>(null)
 
@@ -273,6 +277,12 @@ const productForm = reactive({
   hasPassword: false,
   newPassword: '',
   clearPassword: false,
+  credentialMode: 'STATIC' as DemoCredentialMode,
+  credentialApiUrl: '',
+  hasCredentialAuthCode: false,
+  newCredentialAuthCode: '',
+  clearCredentialAuthCode: false,
+  credentialCacheTtlSec: 60,
   miniappName: '',
   miniappDesc: '',
   miniappQrUrl: '',
@@ -282,6 +292,7 @@ const productForm = reactive({
 
 function openCreateProductDrawer() {
   productDrawerMode.value = 'create'
+  credentialTestResult.value = null
   const maxSort = products.value.reduce((m, p) => Math.max(m, p.sortOrder), 0)
   Object.assign(productForm, {
     code: '',
@@ -303,6 +314,12 @@ function openCreateProductDrawer() {
     hasPassword: false,
     newPassword: '',
     clearPassword: false,
+    credentialMode: 'STATIC' as DemoCredentialMode,
+    credentialApiUrl: '',
+    hasCredentialAuthCode: false,
+    newCredentialAuthCode: '',
+    clearCredentialAuthCode: false,
+    credentialCacheTtlSec: 60,
     miniappName: '',
     miniappDesc: '',
     miniappQrUrl: '',
@@ -314,6 +331,7 @@ function openCreateProductDrawer() {
 
 function openEditProductDrawer(row: DemoPortalProductDTO) {
   productDrawerMode.value = 'edit'
+  credentialTestResult.value = null
   Object.assign(productForm, {
     code: row.code,
     theme: row.theme,
@@ -330,6 +348,12 @@ function openEditProductDrawer(row: DemoPortalProductDTO) {
     hasPassword: row.hasPassword,
     newPassword: '',
     clearPassword: false,
+    credentialMode: row.credentialMode || 'STATIC',
+    credentialApiUrl: row.credentialApiUrl || '',
+    hasCredentialAuthCode: Boolean(row.hasCredentialAuthCode),
+    newCredentialAuthCode: '',
+    clearCredentialAuthCode: false,
+    credentialCacheTtlSec: typeof row.credentialCacheTtlSec === 'number' ? row.credentialCacheTtlSec : 60,
     miniappName: row.miniappName,
     miniappDesc: row.miniappDesc,
     miniappQrUrl: row.miniappQrUrl,
@@ -337,6 +361,36 @@ function openEditProductDrawer(row: DemoPortalProductDTO) {
     isEnabled: row.isEnabled
   })
   productDrawerOpen.value = true
+}
+
+async function handleTestCredentialSync() {
+  if (!canManage.value || testingCredential.value) return
+  const apiUrl = productForm.credentialApiUrl.trim()
+  if (!apiUrl) {
+    ElMessage.warning('请先填写演示凭据查询接口地址')
+    return
+  }
+  const inputAuthCode = productForm.newCredentialAuthCode.trim()
+  if (!inputAuthCode && (!productForm.hasCredentialAuthCode || productForm.clearCredentialAuthCode)) {
+    ElMessage.warning('请先填写外部查询授权码')
+    return
+  }
+  testingCredential.value = true
+  credentialTestResult.value = null
+  try {
+    const res = await demoPortalApi.testCredentialSync({
+      productCode: productDrawerMode.value === 'edit' ? productForm.code : undefined,
+      credentialApiUrl: apiUrl,
+      credentialAuthCode: inputAuthCode || undefined
+    })
+    credentialTestResult.value = res
+    if (!productForm.tenantName.trim() && res.tenantName) {
+      productForm.tenantName = res.tenantName
+    }
+    ElMessage.success(`拉取成功（${res.latencyMs}ms）：${res.tenantName || '默认租户'} / ${res.username}`)
+  } finally {
+    testingCredential.value = false
+  }
 }
 
 function addValuePoint() {
@@ -404,6 +458,11 @@ async function submitProductDrawer() {
     demoUsername: productForm.demoUsername.trim(),
     demoPassword: productForm.newPassword || undefined,
     clearPassword: productForm.clearPassword || undefined,
+    credentialMode: productForm.credentialMode,
+    credentialApiUrl: productForm.credentialApiUrl.trim(),
+    credentialAuthCode: productForm.newCredentialAuthCode.trim() || undefined,
+    clearCredentialAuthCode: productForm.clearCredentialAuthCode || undefined,
+    credentialCacheTtlSec: productForm.credentialCacheTtlSec,
     miniappName: productForm.miniappName.trim(),
     miniappDesc: productForm.miniappDesc.trim(),
     miniappQrUrl: productForm.miniappQrUrl.trim(),
@@ -453,6 +512,9 @@ async function toggleProductEnabled(row: DemoPortalProductDTO) {
     subLinks: row.subLinks,
     tenantName: row.tenantName,
     demoUsername: row.demoUsername,
+    credentialMode: row.credentialMode,
+    credentialApiUrl: row.credentialApiUrl,
+    credentialCacheTtlSec: row.credentialCacheTtlSec,
     miniappName: row.miniappName,
     miniappDesc: row.miniappDesc,
     miniappQrUrl: row.miniappQrUrl,
@@ -1055,21 +1117,43 @@ const qrPreviewOpen = computed({
                         <span class="text-xs font-medium text-slate-800 truncate">
                           {{ row.tenantName || '未填租户' }}
                         </span>
-                        <span v-if="row.demoUsername" class="font-mono-code text-[11px] text-slate-500">
+                        <span
+                          v-if="row.credentialMode !== 'REMOTE_API' && row.demoUsername"
+                          class="font-mono-code text-[11px] text-slate-500"
+                        >
                           · {{ row.demoUsername }}
                         </span>
                       </div>
-                      <div v-if="row.hasPassword" class="sec-inline">
-                        <el-icon :size="11"><Lock /></el-icon>
-                        <span>密码已加密托管</span>
-                      </div>
-                      <span
-                        v-else
-                        class="pm-pill compact-pill w-fit"
-                        style="color: #b45309; background: #fffbeb; border-color: #fde68a"
-                      >
-                        未设置密码
-                      </span>
+                      <template v-if="row.credentialMode === 'REMOTE_API'">
+                        <span
+                          v-if="row.credentialApiUrl && row.hasCredentialAuthCode"
+                          class="pm-pill compact-pill w-fit"
+                          style="color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe"
+                        >
+                          <span class="pm-pill-dot" style="background: #2563eb" />
+                          授权码动态同步
+                        </span>
+                        <span
+                          v-else
+                          class="pm-pill compact-pill w-fit"
+                          style="color: #b45309; background: #fffbeb; border-color: #fde68a"
+                        >
+                          动态同步待配置
+                        </span>
+                      </template>
+                      <template v-else>
+                        <div v-if="row.hasPassword" class="sec-inline">
+                          <el-icon :size="11"><Lock /></el-icon>
+                          <span>密码已加密托管</span>
+                        </div>
+                        <span
+                          v-else
+                          class="pm-pill compact-pill w-fit"
+                          style="color: #b45309; background: #fffbeb; border-color: #fde68a"
+                        >
+                          未设置密码
+                        </span>
+                      </template>
                     </div>
                   </td>
 
@@ -1491,12 +1575,119 @@ const qrPreviewOpen = computed({
             </div>
           </el-form-item>
 
-          <div class="grid grid-cols-3 gap-3">
+          <div class="credential-mode-header">
+            <span class="credential-mode-label">凭据获取方式</span>
+            <el-radio-group v-model="productForm.credentialMode" size="small">
+              <el-radio-button value="STATIC">手动静态配置</el-radio-button>
+              <el-radio-button value="REMOTE_API">授权码动态同步（7天自动更新）</el-radio-button>
+            </el-radio-group>
+          </div>
+
+          <template v-if="productForm.credentialMode === 'REMOTE_API'">
+            <div class="remote-credential-box">
+              <div class="grid grid-cols-3 gap-3">
+                <el-form-item label="凭据查询接口地址（POST）" class="col-span-2">
+                  <el-input
+                    v-model="productForm.credentialApiUrl"
+                    placeholder="https://demo.example.com/server/admin-api/system/user-password-reset/open/credential"
+                  />
+                </el-form-item>
+                <el-form-item label="缓存时长（秒，0=每次实时）">
+                  <el-input-number
+                    v-model="productForm.credentialCacheTtlSec"
+                    :min="0"
+                    :max="300"
+                    :step="10"
+                    controls-position="right"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+              </div>
+
+              <div class="grid grid-cols-3 gap-3 items-end">
+                <el-form-item label="默认展示租户（未解锁时兜底）" class="mb-0">
+                  <el-input v-model="productForm.tenantName" placeholder="如：示例演示租户" />
+                </el-form-item>
+                <el-form-item class="col-span-2 mb-0">
+                  <template #label>
+                    <div class="inline-label-row">
+                      <span>外部查询授权码 (AES-256)</span>
+                      <span
+                        class="text-[11px] font-medium"
+                        :class="
+                          productForm.clearCredentialAuthCode
+                            ? 'text-red-600'
+                            : productForm.hasCredentialAuthCode
+                              ? 'text-emerald-700'
+                              : 'text-slate-400'
+                        "
+                      >
+                        {{
+                          productForm.clearCredentialAuthCode
+                            ? '保存后清空'
+                            : productForm.hasCredentialAuthCode
+                              ? '已加密保存'
+                              : '未设置'
+                        }}
+                      </span>
+                    </div>
+                  </template>
+                  <div class="flex items-center gap-2 w-full">
+                    <el-input
+                      v-model="productForm.newCredentialAuthCode"
+                      type="password"
+                      show-password
+                      :disabled="!canManage || productForm.clearCredentialAuthCode"
+                      :placeholder="
+                        productForm.hasCredentialAuthCode
+                          ? '留空保持原授权码'
+                          : '粘贴目标演示系统「密码周期重置」签发的授权码'
+                      "
+                      autocomplete="off"
+                    />
+                    <el-checkbox
+                      v-if="canManage && productForm.hasCredentialAuthCode"
+                      v-model="productForm.clearCredentialAuthCode"
+                    >
+                      清空
+                    </el-checkbox>
+                    <el-button
+                      v-if="canManage"
+                      size="small"
+                      type="primary"
+                      plain
+                      :loading="testingCredential"
+                      @click="handleTestCredentialSync"
+                    >
+                      测试拉取
+                    </el-button>
+                  </div>
+                </el-form-item>
+              </div>
+
+              <div v-if="credentialTestResult" class="remote-test-result">
+                <div class="remote-test-title">
+                  <span>拉取验证通过 · 耗时 {{ credentialTestResult.latencyMs }}ms</span>
+                  <span v-if="credentialTestResult.passwordVersion" class="font-mono-code">
+                    v{{ credentialTestResult.passwordVersion }}
+                  </span>
+                </div>
+                <div class="remote-test-grid">
+                  <span>租户：<strong>{{ credentialTestResult.tenantName || '—' }}</strong></span>
+                  <span>账号：<strong class="font-mono-code">{{ credentialTestResult.username }}</strong></span>
+                  <span>密码：<strong class="font-mono-code">{{ credentialTestResult.passwordMasked }}</strong></span>
+                  <span>下次重置：<strong class="font-mono-code">{{ credentialTestResult.nextResetTime || '—' }}</strong></span>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <div v-else class="grid grid-cols-3 gap-3">
             <el-form-item label="默认演示租户" class="mb-0">
               <el-input v-model="productForm.tenantName" placeholder="如：示例演示租户" />
             </el-form-item>
             <el-form-item label="默认演示账号" class="mb-0">
-              <el-input v-model="productForm.demoUsername" placeholder="如：toubiao / admin" />
+              <el-input v-model="productForm.demoUsername" placeholder="如：demo_user / admin" />
             </el-form-item>
             <el-form-item class="mb-0">
               <template #label>
@@ -2365,5 +2556,53 @@ const qrPreviewOpen = computed({
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+.credential-mode-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  margin-bottom: 10px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.credential-mode-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.remote-credential-box {
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.remote-test-result {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 6px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  font-size: 12px;
+  color: #166534;
+}
+
+.remote-test-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.remote-test-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: #15803d;
 }
 </style>

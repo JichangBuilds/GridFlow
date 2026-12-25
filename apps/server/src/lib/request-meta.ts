@@ -11,10 +11,10 @@ export function clientUserAgent(request: FastifyRequest): string | null {
   return typeof ua === 'string' && ua ? ua.slice(0, 512) : null
 }
 
-const SENSITIVE_KEY = /(passcode|accesscode|access_code|webhook|password|passwd|pwd|token|secret|accesskey|access_key|privatekey|private_key|credential|authorization|cookie)/i
+const SENSITIVE_KEY = /(passcode|accesscode|access_code|authcode|auth_code|webhook|password|passwd|pwd|token|secret|accesskey|access_key|privatekey|private_key|credential|authorization|cookie)/i
 // 配置、凭据和批量导入只记录字段名，避免将自由文本、链接和第三方密钥写进日志。
 const FIELDS_ONLY =
-  /^\/api\/(?:projects(?:\/|$)|feedback\/(?:boards|tencent-docs|import)(?:\/|$)|storage\/obs\/(?:config|test)|yunxiao\/(?:config|binding|users\/)|assets\/(?:cloud-accounts|servers|mini-programs|excel\/import)|demo-portal\/(?:products|security|webhook)(?:\/|$)|auth\/password|users(?:\/|$)|excel\/import)/
+  /^\/api\/(?:projects(?:\/|$)|feedback\/(?:boards|tencent-docs|import)(?:\/|$)|storage\/obs\/(?:config|test)|yunxiao\/(?:config|binding|users\/|flow\/pipelines$)|assets\/(?:cloud-accounts|servers|databases|mini-programs|excel\/import)|demo-portal\/(?:products|security|webhook|credential)(?:\/|$)|auth\/password|users(?:\/|$)|excel\/import)/
 const MAX_STRING = 300
 const MAX_ARRAY = 20
 const MAX_DEPTH = 4

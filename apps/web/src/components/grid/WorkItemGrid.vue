@@ -27,6 +27,7 @@ import {
   getTypeMeta,
   IMAGE_ACCEPT_ATTR,
   isAllowedAttachmentFile,
+  isNonAdminUser,
   MAX_ATTACHMENT_BYTES,
   parseRichContent,
   WORK_ITEM_PRIORITY_LIST,
@@ -418,7 +419,7 @@ const pickerOptions = computed<PickerOption[]>(() => {
       if (canManageAll.value) {
         list = [
           { value: null, label: '未分配', active: item.ownerId === null },
-          ...workspace.users.map((u) => ({
+          ...workspace.memberUsers.map((u) => ({
             value: u.id,
             label: u.realName,
             active: item.ownerId === u.id
@@ -427,7 +428,7 @@ const pickerOptions = computed<PickerOption[]>(() => {
       } else {
         list = [
           { value: null, label: '未分配', active: item.ownerId === null },
-          ...(auth.user
+          ...(auth.user && isNonAdminUser(auth.user)
             ? [
                 {
                   value: auth.user.id,
@@ -2020,7 +2021,7 @@ defineExpose({
           <template #dropdown>
             <el-dropdown-menu class="max-h-72 overflow-y-auto">
               <el-dropdown-item :command="null">设为未分配</el-dropdown-item>
-              <el-dropdown-item v-for="u in workspace.users" :key="u.id" :command="u.id">
+              <el-dropdown-item v-for="u in workspace.memberUsers" :key="u.id" :command="u.id">
                 {{ u.realName }}
               </el-dropdown-item>
             </el-dropdown-menu>

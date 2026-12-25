@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { WORK_ITEM_STATUS_LIST, type WorkItemStatus } from '@proj-manager/shared'
 import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { formatDateOnly } from '../../lib/formatters.js'
+import { ADMIN_USER_SELECT, isAdminUserRecord } from '../../lib/rbac.js'
 import type { Prisma } from '@prisma/client'
 
 export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPrisma) {
@@ -23,10 +24,11 @@ export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPris
     const ownerIds = [...new Set(groups.flatMap(g => g.ownerId === null ? [] : [g.ownerId]))]
     const [projects, owners] = await Promise.all([
       prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true, color: true, sortOrder: true } }),
-      prisma.user.findMany({ where: { id: { in: ownerIds } }, select: { id: true, realName: true } })
+      prisma.user.findMany({ where: { id: { in: ownerIds } }, select: ADMIN_USER_SELECT })
     ])
     const projectById = new Map(projects.map(p => [p.id, p]))
     const ownerById = new Map(owners.map(u => [u.id, u.realName]))
+    const adminOwnerIds = new Set(owners.filter(isAdminUserRecord).map(u => u.id))
     const statusCounts = new Map<WorkItemStatus, number>()
     let total = 0
     for (const { status, _count } of groups) {
@@ -109,6 +111,7 @@ export async function analyticsRoutes(app: FastifyInstance, prisma = defaultPris
       }
     >()
     for (const i of groups) {
+      if (i.ownerId !== null && adminOwnerIds.has(i.ownerId)) continue
       const n = i._count._all
       const key = i.ownerId ? String(i.ownerId) : 'unassigned'
       if (!memberMap.has(key)) {

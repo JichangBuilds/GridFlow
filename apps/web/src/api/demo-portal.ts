@@ -1,5 +1,7 @@
 import type {
   DemoCompanyProfileDTO,
+  DemoCredentialTestPayload,
+  DemoCredentialTestResultDTO,
   DemoHealthStatusDTO,
   DemoPortalBootstrapDTO,
   DemoPortalProductDTO,
@@ -28,7 +30,10 @@ async function publicRequest<T>(url: string, init: RequestInit = {}): Promise<T>
 }
 
 export const publicDemoPortalApi = {
-  getPortal: () => publicRequest<PublicDemoPortalResponse>('/api/public/demo/portal'),
+  getPortal: (options?: { refresh?: boolean }) =>
+    publicRequest<PublicDemoPortalResponse>(
+      options?.refresh ? '/api/public/demo/portal?refresh=1' : '/api/public/demo/portal'
+    ),
   unlock: (code: string) =>
     publicRequest<{ ok: boolean; unlocked: boolean }>('/api/public/demo/unlock', {
       method: 'POST',
@@ -95,5 +100,10 @@ export const demoPortalApi = {
   testWebhook: (webhookUrl?: string) =>
     apiClient
       .post<{ ok: boolean }>('/demo-portal/webhook/test', { webhookUrl })
+      .then((r) => r.data),
+
+  testCredentialSync: (payload: DemoCredentialTestPayload) =>
+    apiClient
+      .post<DemoCredentialTestResultDTO>('/demo-portal/credential/test', payload)
       .then((r) => r.data)
 }

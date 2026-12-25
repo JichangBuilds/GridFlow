@@ -9,6 +9,7 @@ import {
   getAttachmentKindMeta,
   IMAGE_ACCEPT_ATTR,
   isAllowedAttachmentFile,
+  isNonAdminUser,
   MAX_ATTACHMENT_BYTES,
   parseRichContent,
   WORK_ITEM_PRIORITY_LIST,
@@ -111,7 +112,11 @@ onBeforeUnmount(() => {
 
 const canManageAll = computed(() => auth.can('work_item:manage_all'))
 const assignableUsers = computed(() =>
-  canManageAll.value ? workspace.users : auth.user ? [auth.user] : []
+  canManageAll.value
+    ? workspace.memberUsers
+    : auth.user && isNonAdminUser(auth.user)
+      ? [auth.user]
+      : []
 )
 const assignableSprints = computed(() =>
   canManageAll.value ? workspace.sprints : workspace.sprints.filter((s) => s.status !== 'CLOSED')

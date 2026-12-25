@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import { Prisma, type WorkItem } from '@prisma/client'
 import {
   canCreateWorkItemForOwner,
   canManageAllWorkItems,
@@ -57,8 +57,28 @@ export function computeLifecycleTimestampPatch(
 
   if (nextStatus === 'RELEASED' && !prevReleasedAt) {
     patch.releasedAt = now
+  } else if (nextStatus !== 'RELEASED' && prevStatus === 'RELEASED' && prevReleasedAt !== null) {
+    patch.releasedAt = null
   }
   return patch
+}
+
+export type LockedWorkItemRow = Pick<
+  WorkItem,
+  'id' | 'ownerId' | 'createdById' | 'sprintId' | 'status' | 'completedAt' | 'releasedAt'
+>
+
+/** 按 ID 升序加 InnoDB 行锁并执行当前读，消除 REPEATABLE READ 快照导致的归档/权属竞态 */
+export async function lockWorkItemRows(
+  tx: Prisma.TransactionClient,
+  ids: number[]
+): Promise<LockedWorkItemRow[]> {
+  const uniqueIds = [...new Set(ids)].filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b)
+  if (uniqueIds.length === 0) return []
+  return tx.$queryRaw<LockedWorkItemRow[]>`
+    SELECT id, owner_id AS ownerId, created_by_id AS createdById, sprint_id AS sprintId,
+           status, completed_at AS completedAt, released_at AS releasedAt
+    FROM work_items WHERE id IN (${Prisma.join(uniqueIds)}) ORDER BY id FOR UPDATE`
 }
 
 export async function projectSortAllocator(tx: Prisma.TransactionClient, projectIds: number[]) {
@@ -160,8 +180,17 @@ export async function returnWorkItemsToFeedback(
   const lockedSprints = sourceSprintIds.length > 0 ? await lockSprints(tx, sourceSprintIds) : []
   const sprintById = new Map(lockedSprints.map((s) => [s.id, s]))
 
-  const items = await tx.workItem.findMany({
-    where: { id: { in: uniqueIds } },
+  const lockedRows = await lockWorkItemRows(tx, uniqueIds)
+  if (lockedRows.length === 0) {
+    throw new HttpError(404, 'NOT_FOUND', '所选需求不存在或已被移除，请刷新后重试')
+  }
+  const lockedById = new Map(lockedRows.map((row) => [row.id, row]))
+  if (lockedRows.some((row) => row.sprintId !== null && !sprintById.has(row.sprintId))) {
+    throw new HttpError(409, 'SPRINT_CHANGED', '需求排期已变更，请刷新后重试')
+  }
+
+  const rawItems = await tx.workItem.findMany({
+    where: { id: { in: lockedRows.map((r) => r.id) } },
     select: {
       id: true,
       code: true,
@@ -186,6 +215,17 @@ export async function returnWorkItemsToFeedback(
         where: { action: 'CREATE_FROM_FEEDBACK' },
         select: { id: true }
       }
+    }
+  })
+  const items = rawItems.map((it) => {
+    const locked = lockedById.get(it.id)
+    if (!locked) return it
+    return {
+      ...it,
+      ownerId: locked.ownerId,
+      createdById: locked.createdById,
+      sprintId: locked.sprintId,
+      status: locked.status
     }
   })
 

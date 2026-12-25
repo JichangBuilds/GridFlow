@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { DocumentCopy, Download, Filter, Plus, Search, Upload } from '@element-plus/icons-vue'
+import { DocumentCopy, Download, Filter, MoreFilled, Plus, Search, Upload } from '@element-plus/icons-vue'
 import {
   getPriorityMeta,
   WORK_ITEM_PRIORITY_LIST,
@@ -21,6 +21,7 @@ import InlinePasteModal from '@/components/grid/InlinePasteModal.vue'
 import WorkItemDrawer from '@/components/grid/WorkItemDrawer.vue'
 import ExcelImportModal from '@/components/excel/ExcelImportModal.vue'
 import ReportExportModal from '@/components/excel/ReportExportModal.vue'
+import TopbarPortal from '@/components/layout/TopbarPortal.vue'
 
 const auth = useAuthStore()
 const workspace = useWorkspaceStore()
@@ -259,45 +260,68 @@ function clearFilters() {
 
 <template>
   <div class="backlog-page">
-    <header class="backlog-header">
-      <div class="backlog-title-row">
-        <div class="backlog-title-left">
-          <div class="backlog-title-line">
-            <h1 class="backlog-title">产品待办</h1>
-            <span class="pool-badge">仅展示未排期</span>
-            <span class="backlog-kicker">BACKLOG POOL</span>
-          </div>
-          <p class="backlog-desc">
-            集中管理尚未排入迭代的新增与储备需求；行内选好「所属迭代」或勾选批量排期后，将自动进入对应双周迭代
-          </p>
-        </div>
-        <div class="backlog-actions">
-          <el-button
-            v-if="auth.canAny(['work_item:write', 'work_item:manage_all'])"
-            size="small"
-            :icon="DocumentCopy"
-            @click="pasteVisible = true"
-          >
-            粘贴建行
-          </el-button>
-          <el-button v-if="auth.can('work_item:import')" size="small" :icon="Upload" @click="importVisible = true">
-            导入 Excel
-          </el-button>
-          <el-button v-if="auth.can('work_item:export')" size="small" :icon="Download" @click="exportVisible = true">
-            导出 / 摘要
-          </el-button>
-          <el-button
-            v-if="auth.canAny(['work_item:write', 'work_item:manage_all'])"
-            size="small"
-            type="primary"
-            :icon="Plus"
-            @click="gridRef?.openTopDraft()"
-          >
-            新增待办
-          </el-button>
-        </div>
-      </div>
+    <TopbarPortal target="context">
+      <span class="pm-topbar-chip">仅展示未排期</span>
+    </TopbarPortal>
 
+    <TopbarPortal target="actions">
+      <div class="pm-topbar-btn-group">
+        <el-button
+          v-if="auth.canAny(['work_item:write', 'work_item:manage_all'])"
+          size="small"
+          type="primary"
+          :icon="Plus"
+          @click="gridRef?.openTopDraft()"
+        >
+          新增待办
+        </el-button>
+
+        <el-dropdown
+          v-if="
+            auth.canAny(['work_item:write', 'work_item:manage_all']) ||
+            auth.can('work_item:import') ||
+            auth.can('work_item:export')
+          "
+          trigger="click"
+        >
+          <button
+            type="button"
+            class="pm-topbar-ghost-btn"
+            title="粘贴建行、导入与导出"
+            aria-label="更多操作"
+          >
+            <el-icon :size="15"><MoreFilled /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-if="auth.canAny(['work_item:write', 'work_item:manage_all'])"
+                :icon="DocumentCopy"
+                @click="pasteVisible = true"
+              >
+                粘贴建行
+              </el-dropdown-item>
+              <el-dropdown-item
+                v-if="auth.can('work_item:import')"
+                :icon="Upload"
+                @click="importVisible = true"
+              >
+                导入 Excel
+              </el-dropdown-item>
+              <el-dropdown-item
+                v-if="auth.can('work_item:export')"
+                :icon="Download"
+                @click="exportVisible = true"
+              >
+                导出 / 摘要
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
+    </TopbarPortal>
+
+    <header class="backlog-header">
       <div class="pool-pulse">
         <div class="pool-total">
           <span class="pool-total-label">{{ hasActiveFilters ? '筛选结果' : '未排期' }}</span>
@@ -429,7 +453,7 @@ function clearFilters() {
                 <span>负责人</span>
                 <el-select v-model="filters.ownerIds" size="small" multiple filterable collapse-tags clearable placeholder="全部负责人">
                   <el-option label="未分配" value="unassigned" />
-                  <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
+                  <el-option v-for="u in workspace.memberUsers" :key="u.id" :label="u.realName" :value="u.id" />
                 </el-select>
               </label>
               <label class="filter-field">
@@ -500,12 +524,13 @@ function clearFilters() {
 }
 
 .backlog-header {
-  padding: 12px 20px 10px;
-  background: var(--surface-card);
+  padding: 8px 20px;
+  background: oklch(0.992 0.003 250);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .pool-badge {

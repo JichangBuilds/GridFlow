@@ -41,12 +41,15 @@ export const ALL_PERMISSION_CODES = [
 
   // 3. 研发交付（云效）
   'devops:repo:view',
+  'devops:repo:manage',
   'devops:deploy:view',
   'devops:deploy:trigger',
+  'devops:deploy:manage',
 
   // 3.5 版本发布（应用热更新）
   'release:app:view',
   'release:app:manage',
+  'release:app:lifecycle',
 
   // 4. 资源台账
   'asset:server:view',
@@ -55,6 +58,11 @@ export const ALL_PERMISSION_CODES = [
   'asset:service:view',
   'asset:service:manage',
   'asset:service:delete',
+  'asset:database:view',
+  'asset:database:manage',
+  'asset:database:query',
+  'asset:database:execute',
+  'asset:database:export',
   'asset:miniprogram:view',
   'asset:miniprogram:manage',
   'asset:domain:view',
@@ -402,6 +410,14 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             risk: 'normal'
           },
           {
+            code: 'devops:repo:manage',
+            label: '创建代码组与代码库',
+            description: '在云效 Codeup 中新建代码组（含子代码组）及新建/导入代码库（仍受本人云效 PAT 权限约束）',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['devops:repo:view']
+          },
+          {
             code: 'devops:deploy:view',
             label: '服务部署（查看）',
             description: '访问「服务部署」页，查看流水线列表、历史运行记录与构建日志',
@@ -412,6 +428,14 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             code: 'devops:deploy:trigger',
             label: '触发/终止部署流水线',
             description: '触发云效 Flow 流水线发版部署或手动终止运行中的流水线',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['devops:deploy:view']
+          },
+          {
+            code: 'devops:deploy:manage',
+            label: '创建与复制流水线',
+            description: '在云效 Flow 中新建流水线或基于现有流水线复制配置并归入分组（仍受本人云效 PAT 权限约束）',
             kind: 'sensitive',
             risk: 'high',
             dependsOn: ['devops:deploy:view']
@@ -438,11 +462,19 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
           },
           {
             code: 'release:app:manage',
-            label: '管理应用与发布版本',
-            description: '新建/编辑/停用应用、上传 WGT/APK/IPA/HAP 版本包、发布、调整灰度与一键回滚',
+            label: '管理应用与版本包草稿',
+            description: '新建/编辑/停用应用、上传 WGT/APK/IPA/HAP 版本包草稿并编辑草稿配置',
+            kind: 'sensitive',
+            risk: 'medium',
+            dependsOn: ['release:app:view']
+          },
+          {
+            code: 'release:app:lifecycle',
+            label: '发布、回滚与删除版本包',
+            description: '执行版本包正式发布/立即发布、停用、一键回滚、归档、删除、编辑已发布版本包及删除应用',
             kind: 'sensitive',
             risk: 'high',
-            dependsOn: ['release:app:view']
+            dependsOn: ['release:app:view', 'release:app:manage']
           }
         ]
       }
@@ -508,6 +540,51 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             kind: 'action',
             risk: 'medium',
             dependsOn: ['asset:service:view']
+          }
+        ]
+      },
+      {
+        key: 'assets-databases',
+        label: '数据库管理',
+        items: [
+          {
+            code: 'asset:database:view',
+            label: '查看数据库管理',
+            description: '访问「数据库管理」页，查看数据库地址、引擎、连通状态与服务关联关系（默认隐藏密码明文）',
+            kind: 'page',
+            risk: 'normal'
+          },
+          {
+            code: 'asset:database:manage',
+            label: '维护数据库与关联',
+            description: '新增、编辑、删除数据库连接台账、配置 SSH 隧道与只读锁、维护与服务的关联关系及执行连接测试',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['asset:database:view']
+          },
+          {
+            code: 'asset:database:query',
+            label: 'SQL 在线只读查询',
+            description: '进入 SQL 工作台，浏览库表结构与表数据，执行受限只读查询（SELECT/SHOW/EXPLAIN）与管理 SQL 片段',
+            kind: 'sensitive',
+            risk: 'medium',
+            dependsOn: ['asset:database:view']
+          },
+          {
+            code: 'asset:database:execute',
+            label: '执行 SQL 写操作 (DML/DDL)',
+            description: '在未启用只读锁的数据库上执行数据变更或表结构变更语句（需二次确认并全量审计，拦截无 WHERE 写操作）',
+            kind: 'sensitive',
+            risk: 'high',
+            dependsOn: ['asset:database:query']
+          },
+          {
+            code: 'asset:database:export',
+            label: '导出 SQL 结果与数据字典',
+            description: '将 SQL 查询结果导出为 CSV/Excel/JSON，或将表结构导出为 Markdown/Excel 数据字典',
+            kind: 'sensitive',
+            risk: 'medium',
+            dependsOn: ['asset:database:query']
           }
         ]
       },
@@ -883,6 +960,9 @@ export const MEMBER_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'asset:server:logs',
   'asset:service:view',
   'asset:service:manage',
+  'asset:database:view',
+  'asset:database:query',
+  'asset:database:export',
   'asset:miniprogram:view',
   'asset:domain:view',
   'asset:dns:manage',
@@ -924,6 +1004,7 @@ export const PM_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'release:app:manage',
   'asset:server:view',
   'asset:service:view',
+  'asset:database:view',
   'asset:miniprogram:view',
   'asset:domain:view',
   'asset:export',
@@ -956,6 +1037,10 @@ export const OPS_DEFAULT_PERMISSIONS: PermissionCode[] = [
   'asset:service:view',
   'asset:service:manage',
   'asset:service:delete',
+  'asset:database:view',
+  'asset:database:manage',
+  'asset:database:query',
+  'asset:database:export',
   'asset:miniprogram:view',
   'asset:miniprogram:manage',
   'asset:domain:view',
@@ -1052,6 +1137,7 @@ export function getPresetRoleTemplate(code: string): PresetRoleTemplate | undefi
 export interface PermissionSubject {
   role?: 'ADMIN' | 'MEMBER'
   isSuperAdmin?: boolean
+  roles?: ReadonlyArray<{ isSuperAdmin?: boolean }>
   permissions?: readonly PermissionCode[]
 }
 
@@ -1063,6 +1149,18 @@ export function isSuperAdminSubject(subject: PermissionSubject | null | undefine
     return true
   }
   return false
+}
+
+/** 统一判断账号是否属于管理员（超级管理员角色或 legacy ADMIN） */
+export function isAdminUser(subject: PermissionSubject | null | undefined): boolean {
+  if (!subject) return false
+  if (subject.isSuperAdmin === true || subject.role === 'ADMIN') return true
+  return Boolean(subject.roles?.some((r) => r.isSuperAdmin))
+}
+
+/** 统一判断账号是否属于非管理员普通业务成员 */
+export function isNonAdminUser(subject: PermissionSubject | null | undefined): boolean {
+  return Boolean(subject) && !isAdminUser(subject)
 }
 
 export function hasPermission(
@@ -1126,6 +1224,7 @@ export const HELP_READ_PERMISSIONS: readonly PermissionCode[] = [
 export const ASSET_READ_PERMISSIONS: readonly PermissionCode[] = [
   'asset:server:view',
   'asset:service:view',
+  'asset:database:view',
   'asset:miniprogram:view',
   'asset:domain:view',
   'asset:cloud_account:view'

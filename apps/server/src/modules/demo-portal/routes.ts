@@ -3,6 +3,8 @@ import type { DemoPortalProduct } from '@prisma/client'
 import { z } from 'zod'
 import type {
   DemoAuditLogDTO,
+  DemoCredentialMode,
+  DemoCredentialTestResultDTO,
   DemoHealthLogDTO,
   DemoPortalBootstrapDTO,
   DemoPortalProductDTO,
@@ -21,6 +23,13 @@ import {
   parseSubLinks,
   parseValuePoints
 } from './bootstrap.js'
+import {
+  fetchRemoteDemoCredential,
+  invalidateRemoteCredentialCache,
+  maskDemoSecret,
+  resolveRemoteDemoCredential,
+  type RemoteCredentialFetcher
+} from './credential-sync.js'
 import {
   DEMO_UNLOCK_COOKIE,
   DEMO_UNLOCK_TTL_SEC,
@@ -138,6 +147,11 @@ const upsertProductBodySchema = z.object({
   demoUsername: z.string().trim().max(64).optional().default(''),
   demoPassword: z.string().max(128).optional(),
   clearPassword: z.boolean().optional(),
+  credentialMode: z.enum(['STATIC', 'REMOTE_API']).optional().default('STATIC'),
+  credentialApiUrl: z.string().trim().max(512).optional().default(''),
+  credentialAuthCode: z.string().trim().max(256).optional(),
+  clearCredentialAuthCode: z.boolean().optional(),
+  credentialCacheTtlSec: z.number().int().min(0).max(300).optional().default(60),
   miniappName: z.string().trim().max(100).optional().default(''),
   miniappDesc: z.string().trim().max(255).optional().default(''),
   miniappQrUrl: z.string().trim().max(512).optional().default(''),
@@ -183,6 +197,12 @@ const webhookTestBodySchema = z.object({
   webhookUrl: z.string().trim().max(512).optional()
 })
 
+const credentialTestBodySchema = z.object({
+  productCode: z.string().trim().max(32).optional(),
+  credentialApiUrl: z.string().trim().min(1, '请填写演示凭据查询接口地址').max(512),
+  credentialAuthCode: z.string().trim().max(256).optional()
+})
+
 function assertHttpUrlIfPresent(url: string, label: string): void {
   if (!url) return
   if (!/^https?:\/\/\S+/i.test(url)) {
@@ -206,6 +226,10 @@ function toProductAdminDTO(row: DemoPortalProduct): DemoPortalProductDTO {
     tenantName: row.tenantName,
     demoUsername: row.demoUsername,
     hasPassword: Boolean(row.demoPasswordEnc),
+    credentialMode: (row.credentialMode === 'REMOTE_API' ? 'REMOTE_API' : 'STATIC') as DemoCredentialMode,
+    credentialApiUrl: row.credentialApiUrl || '',
+    hasCredentialAuthCode: Boolean(row.credentialAuthCodeEnc),
+    credentialCacheTtlSec: typeof row.credentialCacheTtlSec === 'number' ? row.credentialCacheTtlSec : 60,
     miniappName: row.miniappName,
     miniappDesc: row.miniappDesc,
     miniappQrUrl: row.miniappQrUrl,
@@ -221,9 +245,11 @@ export async function demoPortalRoutes(
   prisma = defaultPrisma,
   deps?: {
     getHealthSnapshot?: typeof getDemoHealthSnapshotWithFallback
+    fetchRemoteCredential?: RemoteCredentialFetcher
   }
 ): Promise<void> {
   const getHealthSnapshot = deps?.getHealthSnapshot ?? getDemoHealthSnapshotWithFallback
+  const fetchRemoteCredential = deps?.fetchRemoteCredential ?? fetchRemoteDemoCredential
   // =========================================================================
   // 公开接口（免登录访问 /demo，严格防爬与防爆破）
   // =========================================================================
@@ -232,6 +258,8 @@ export async function demoPortalRoutes(
     setNoIndexHeaders(reply)
     const cookies = parseCookieHeader(request.headers.cookie)
     const rawUnlockCookie = cookies[DEMO_UNLOCK_COOKIE]
+    const query = (request.query || {}) as { refresh?: string }
+    const forceRefresh = query.refresh === '1' || query.refresh === 'true'
 
     const [rows, companyRow, accessCodeRow] = await Promise.all([
       prisma.demoPortalProduct.findMany({
@@ -257,36 +285,83 @@ export async function demoPortalRoutes(
     const company = parseCompanyProfile(companyRow?.value)
     const healthMap = await getHealthSnapshot(rows.map((r) => r.code))
 
-    const products: PublicDemoProductDTO[] = rows.map((row) => {
-      const base: PublicDemoProductDTO = {
-        code: row.code,
-        theme: (row.theme === 'tint' ? 'tint' : 'light') as DemoPortalTheme,
-        indexLabel: row.indexLabel,
-        audience: row.audience,
-        productName: row.productName,
-        thesis: row.thesis,
-        valuePoints: parseValuePoints(row.valuePointsJson),
-        pcUrl: row.pcUrl,
-        pcEntryUrl: row.pcEntryUrl,
-        subLinks: parseSubLinks(row.subLinksJson),
-        tenantName: row.tenantName,
-        miniappName: row.miniappName,
-        miniappDesc: row.miniappDesc,
-        miniappQrUrl: row.miniappQrUrl,
-        health: healthMap[row.code] ?? null,
-        credentialsConfigured: Boolean(row.demoUsername || row.demoPasswordEnc)
-      }
+    const products: PublicDemoProductDTO[] = await Promise.all(
+      rows.map(async (row) => {
+        const credentialMode: DemoCredentialMode =
+          row.credentialMode === 'REMOTE_API' ? 'REMOTE_API' : 'STATIC'
+        const isRemote = credentialMode === 'REMOTE_API'
+        const base: PublicDemoProductDTO = {
+          code: row.code,
+          theme: (row.theme === 'tint' ? 'tint' : 'light') as DemoPortalTheme,
+          indexLabel: row.indexLabel,
+          audience: row.audience,
+          productName: row.productName,
+          thesis: row.thesis,
+          valuePoints: parseValuePoints(row.valuePointsJson),
+          pcUrl: row.pcUrl,
+          pcEntryUrl: row.pcEntryUrl,
+          subLinks: parseSubLinks(row.subLinksJson),
+          tenantName: row.tenantName,
+          miniappName: row.miniappName,
+          miniappDesc: row.miniappDesc,
+          miniappQrUrl: row.miniappQrUrl,
+          health: healthMap[row.code] ?? null,
+          credentialMode,
+          credentialsConfigured: isRemote
+            ? Boolean(row.credentialApiUrl && row.credentialAuthCodeEnc)
+            : Boolean(row.demoUsername || row.demoPasswordEnc)
+        }
 
-      if (!unlocked) {
-        return base
-      }
+        if (!unlocked) {
+          return base
+        }
 
-      return {
-        ...base,
-        demoUsername: row.demoUsername,
-        demoPassword: safeDecryptDemoPassword(row.demoPasswordEnc)
-      }
-    })
+        if (!isRemote) {
+          return {
+            ...base,
+            demoUsername: row.demoUsername,
+            demoPassword: safeDecryptDemoPassword(row.demoPasswordEnc)
+          }
+        }
+
+        const apiUrl = (row.credentialApiUrl || '').trim()
+        const authCode = safeDecryptDemoPassword(row.credentialAuthCodeEnc || '')
+        if (!apiUrl || !authCode) {
+          return {
+            ...base,
+            credentialError: '管理员尚未配置完整的演示凭据接口地址或有效授权码'
+          }
+        }
+
+        try {
+          const resolved = await resolveRemoteDemoCredential({
+            productCode: row.code,
+            apiUrl,
+            authCode,
+            cacheTtlSec: typeof row.credentialCacheTtlSec === 'number' ? row.credentialCacheTtlSec : 60,
+            forceRefresh,
+            fetcher: fetchRemoteCredential
+          })
+          return {
+            ...base,
+            tenantName: resolved.credential.tenantName || base.tenantName,
+            demoUsername: resolved.credential.username,
+            demoPassword: resolved.credential.password,
+            passwordVersion: resolved.credential.passwordVersion ?? undefined,
+            lastResetTime: resolved.credential.lastResetTime || undefined,
+            nextResetTime: resolved.credential.nextResetTime || undefined,
+            credentialSyncedAt: resolved.syncedAt
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '拉取最新演示凭据失败'
+          request.log.warn({ productCode: row.code, reason: msg }, '动态拉取演示账号密码失败')
+          return {
+            ...base,
+            credentialError: msg
+          }
+        }
+      })
+    )
 
     return {
       unlocked,
@@ -430,6 +505,7 @@ export async function demoPortalRoutes(
       const code = d.code.toLowerCase()
       assertHttpUrlIfPresent(d.pcUrl, 'PC 演示地址')
       if (d.pcEntryUrl) assertHttpUrlIfPresent(d.pcEntryUrl, 'PC 跳转入口地址')
+      if (d.credentialApiUrl) assertHttpUrlIfPresent(d.credentialApiUrl, '演示凭据查询接口地址')
 
       const exists = await prisma.demoPortalProduct.findUnique({ where: { code } })
       if (exists) {
@@ -452,6 +528,10 @@ export async function demoPortalRoutes(
           tenantName: d.tenantName,
           demoUsername: d.demoUsername,
           demoPasswordEnc: d.demoPassword ? encryptAssetSecret(d.demoPassword) : '',
+          credentialMode: d.credentialMode ?? 'STATIC',
+          credentialApiUrl: d.credentialApiUrl,
+          credentialAuthCodeEnc: d.credentialAuthCode ? encryptAssetSecret(d.credentialAuthCode) : '',
+          credentialCacheTtlSec: d.credentialCacheTtlSec ?? 60,
           miniappName: d.miniappName,
           miniappDesc: d.miniappDesc,
           miniappQrUrl: d.miniappQrUrl,
@@ -460,6 +540,7 @@ export async function demoPortalRoutes(
         }
       })
 
+      invalidateRemoteCredentialCache(code)
       return reply.code(201).send({ item: toProductAdminDTO(created) })
     }
   )
@@ -478,6 +559,7 @@ export async function demoPortalRoutes(
       const d = parsed.data
       assertHttpUrlIfPresent(d.pcUrl, 'PC 演示地址')
       if (d.pcEntryUrl) assertHttpUrlIfPresent(d.pcEntryUrl, 'PC 跳转入口地址')
+      if (d.credentialApiUrl) assertHttpUrlIfPresent(d.credentialApiUrl, '演示凭据查询接口地址')
 
       const existing = await prisma.demoPortalProduct.findUnique({ where: { code } })
       if (!existing) {
@@ -489,6 +571,13 @@ export async function demoPortalRoutes(
         nextPasswordEnc = ''
       } else if (typeof d.demoPassword === 'string' && d.demoPassword.length > 0) {
         nextPasswordEnc = encryptAssetSecret(d.demoPassword)
+      }
+
+      let nextAuthCodeEnc = existing.credentialAuthCodeEnc
+      if (d.clearCredentialAuthCode) {
+        nextAuthCodeEnc = ''
+      } else if (typeof d.credentialAuthCode === 'string' && d.credentialAuthCode.length > 0) {
+        nextAuthCodeEnc = encryptAssetSecret(d.credentialAuthCode)
       }
 
       const updated = await prisma.demoPortalProduct.update({
@@ -506,6 +595,10 @@ export async function demoPortalRoutes(
           tenantName: d.tenantName,
           demoUsername: d.demoUsername,
           demoPasswordEnc: nextPasswordEnc,
+          credentialMode: d.credentialMode,
+          credentialApiUrl: d.credentialApiUrl,
+          credentialAuthCodeEnc: nextAuthCodeEnc,
+          credentialCacheTtlSec: d.credentialCacheTtlSec,
           miniappName: d.miniappName,
           miniappDesc: d.miniappDesc,
           miniappQrUrl: d.miniappQrUrl,
@@ -514,6 +607,7 @@ export async function demoPortalRoutes(
         }
       })
 
+      invalidateRemoteCredentialCache(code)
       return { ok: true, item: toProductAdminDTO(updated) }
     }
   )
@@ -528,6 +622,7 @@ export async function demoPortalRoutes(
         return reply.code(404).send({ message: '未找到指定演示产品线' })
       }
       await prisma.demoPortalProduct.delete({ where: { code } })
+      invalidateRemoteCredentialCache(code)
       return { ok: true }
     }
   )
@@ -651,6 +746,55 @@ export async function demoPortalRoutes(
       } catch (err) {
         const msg = err instanceof Error ? err.message : '发送测试告警失败'
         return reply.code(502).send({ message: `测试告警发送失败：${msg}` })
+      }
+    }
+  )
+
+  app.post(
+    '/api/demo-portal/credential/test',
+    { preHandler: [app.requirePermission('demo:portal:manage')] },
+    async (request, reply) => {
+      const parsed = credentialTestBodySchema.safeParse(request.body || {})
+      if (!parsed.success) {
+        return reply
+          .code(400)
+          .send({ message: parsed.error.issues[0]?.message || '凭据测试参数有误' })
+      }
+      const { productCode, credentialApiUrl, credentialAuthCode } = parsed.data
+      assertHttpUrlIfPresent(credentialApiUrl, '演示凭据查询接口地址')
+
+      let authCode = (credentialAuthCode || '').trim()
+      if (!authCode && productCode) {
+        const existing = await prisma.demoPortalProduct.findUnique({ where: { code: productCode } })
+        if (existing?.credentialAuthCodeEnc) {
+          authCode = safeDecryptDemoPassword(existing.credentialAuthCodeEnc)
+        }
+      }
+      if (!authCode) {
+        return reply.code(400).send({ message: '请先输入或保存外部查询授权码' })
+      }
+
+      try {
+        const fetched = await fetchRemoteCredential({ apiUrl: credentialApiUrl, authCode })
+        if (productCode) {
+          invalidateRemoteCredentialCache(productCode)
+        }
+        const result: DemoCredentialTestResultDTO = {
+          ok: true,
+          tenantId: fetched.credential.tenantId,
+          tenantName: fetched.credential.tenantName,
+          username: fetched.credential.username,
+          nickname: fetched.credential.nickname,
+          passwordMasked: maskDemoSecret(fetched.credential.password),
+          passwordVersion: fetched.credential.passwordVersion,
+          lastResetTime: fetched.credential.lastResetTime,
+          nextResetTime: fetched.credential.nextResetTime,
+          latencyMs: fetched.latencyMs
+        }
+        return result
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '拉取演示凭据失败'
+        return reply.code(502).send({ message: `拉取演示凭据失败：${msg}` })
       }
     }
   )

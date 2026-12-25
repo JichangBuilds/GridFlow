@@ -57,7 +57,8 @@ const SECRET_FIELD_LABELS: Record<string, string> = {
   sshPassword: 'SSH 登录密码',
   panelPassword: '运维面板密码',
   appSecret: '小程序 AppSecret',
-  password: '云账号登录密码'
+  password: '登录密码',
+  connectionStrings: '含密码连接串'
 }
 
 const IMPORT_KIND_LABELS: Record<string, string> = {

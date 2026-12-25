@@ -1,20 +1,24 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import {
   ArrowDown,
+  ArrowLeft,
   Check,
   Collection,
   CopyDocument,
   Expand,
   Fold,
   Folder,
+  FolderAdd,
   FolderOpened,
   Key,
   Link,
+  Plus,
   Refresh,
   Search,
+  StarFilled,
   View
 } from '@element-plus/icons-vue'
 import type {
@@ -28,65 +32,131 @@ import type {
 import { yunxiaoApi } from '@/api'
 import { isRequestCanceled } from '@/api/client'
 import { copyText as writeClipboardText } from '@/utils/clipboard'
+import {
+  CODEUP_PATH_REGEX,
+  extractRepoNameFromGitUrl,
+  suggestCodeupPath
+} from '@/utils/codeup-slug'
+import {
+  buildCodeGroupIndex,
+  getCodeGroupBreadcrumb,
+  getCodeGroupRelativePath,
+  isRealCodeGroup,
+  readPinnedCodeGroupIds,
+  resolveVisibleDrillItems,
+  writePinnedCodeGroupIds,
+  type CodeGroupTreeNode
+} from '@/utils/code-group-nav'
 import { useAuthStore } from '@/stores/auth'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import YunxiaoUnboundState from '@/components/yunxiao/YunxiaoUnboundState.vue'
+import CodeGroupTree from '@/components/yunxiao/CodeGroupTree.vue'
 import AppDrawer from '@/components/common/AppDrawer.vue'
 
-interface GroupTreeNode {
-  group: YunxiaoCodeGroupDTO
-  level: number
-  children: GroupTreeNode[]
-}
+const RAIL_WIDTH_KEY = 'pm_code_group_rail_width'
+const DEFAULT_RAIL_WIDTH = 296
+const MIN_RAIL_WIDTH = 244
+const MAX_RAIL_WIDTH = 440
 
-interface FlatTreeRow {
-  group: YunxiaoCodeGroupDTO
-  level: number
-  hasChildren: boolean
-  expanded: boolean
-}
-
-const GROUP_PALETTES = [
-  { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' },
-  { bg: '#f0fdfa', color: '#0f766e', border: '#99f6e4' },
-  { bg: '#eef2ff', color: '#4338ca', border: '#c7d2fe' },
-  { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' },
-  { bg: '#fffbeb', color: '#b45309', border: '#fde68a' },
-  { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' },
-  { bg: '#fff1f2', color: '#be123c', border: '#fecdd3' },
-  { bg: '#f0f9ff', color: '#0369a1', border: '#bae6fd' }
+const GITIGNORE_PRESETS = [
+  'Java',
+  'Node',
+  'Python',
+  'Go',
+  'Android',
+  'Swift',
+  'Objective-C',
+  'C++',
+  'Rust',
+  'PHP',
+  'Ruby'
 ] as const
-
-function getGroupBadgeStyle(name: string) {
-  let hash = 0
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0
-  }
-  return GROUP_PALETTES[hash % GROUP_PALETTES.length]
-}
-
-function getGroupInitial(name: string) {
-  const cleaned = name.trim()
-  if (!cleaned) return 'G'
-  return cleaned.slice(0, 1).toUpperCase()
-}
 
 const auth = useAuthStore()
 
 const enterpriseConfig = ref<YunxiaoEnterpriseConfigDTO | null>(null)
 const bindDialogVisible = ref(false)
 const bound = computed(() => Boolean(auth.user?.yunxiaoBinding))
+const canManageRepo = computed(() => auth.can('devops:repo:manage'))
 
-// Code Groups Sidebar
+// Code Groups Sidebar (resizable)
 const groupPanelOpen = ref(true)
+const railWidth = ref<number>(readInitialRailWidth())
+const isResizingRail = ref(false)
+const railScrollRef = ref<HTMLElement | null>(null)
+
+function readInitialRailWidth(): number {
+  if (typeof window === 'undefined') return DEFAULT_RAIL_WIDTH
+  const raw = Number(window.localStorage.getItem(RAIL_WIDTH_KEY))
+  if (Number.isFinite(raw) && raw >= MIN_RAIL_WIDTH && raw <= MAX_RAIL_WIDTH) {
+    return raw
+  }
+  return DEFAULT_RAIL_WIDTH
+}
+
+let resizeStartX = 0
+let resizeStartWidth = DEFAULT_RAIL_WIDTH
+
+function handleResizeMouseMove(e: MouseEvent) {
+  if (!isResizingRail.value) return
+  const next = Math.min(
+    MAX_RAIL_WIDTH,
+    Math.max(MIN_RAIL_WIDTH, resizeStartWidth + (e.clientX - resizeStartX))
+  )
+  railWidth.value = Math.round(next)
+}
+
+function stopRailResize() {
+  if (!isResizingRail.value) return
+  isResizingRail.value = false
+  window.removeEventListener('mousemove', handleResizeMouseMove)
+  window.removeEventListener('mouseup', stopRailResize)
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+  try {
+    window.localStorage.setItem(RAIL_WIDTH_KEY, String(railWidth.value))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function startRailResize(e: MouseEvent) {
+  e.preventDefault()
+  isResizingRail.value = true
+  resizeStartX = e.clientX
+  resizeStartWidth = railWidth.value
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+  window.addEventListener('mousemove', handleResizeMouseMove)
+  window.addEventListener('mouseup', stopRailResize)
+}
+
+function resetRailWidth() {
+  railWidth.value = DEFAULT_RAIL_WIDTH
+  try {
+    window.localStorage.setItem(RAIL_WIDTH_KEY, String(DEFAULT_RAIL_WIDTH))
+  } catch {
+    // ignore
+  }
+}
+
 const codeGroups = ref<YunxiaoCodeGroupDTO[]>([])
 const loadingGroups = ref(false)
 const groupSearch = ref('')
 const selectedGroupKey = ref<'all' | '__root__' | string>('all')
 const includeSubgroups = ref(true)
-const collapsedTreeIds = reactive<Record<string, boolean>>({})
+const drillParentId = ref<string | null>(null)
+const drillDirection = ref<'forward' | 'back' | 'none'>('none')
+const currentOrgId = computed(() => auth.user?.yunxiaoBinding?.orgId || '')
+const pinnedGroupIds = ref<string[]>(readPinnedCodeGroupIds(currentOrgId.value))
 const allReposCount = ref<number | null>(null)
 const hasRootRepos = ref(false)
+
+watch(currentOrgId, (orgId) => {
+  pinnedGroupIds.value = readPinnedCodeGroupIds(orgId)
+  drillParentId.value = null
+  drillDirection.value = 'none'
+})
 
 const selectedGroupObj = computed<YunxiaoCodeGroupDTO | null>(() => {
   if (selectedGroupKey.value === 'all' || selectedGroupKey.value === '__root__') return null
@@ -94,94 +164,146 @@ const selectedGroupObj = computed<YunxiaoCodeGroupDTO | null>(() => {
 })
 
 function getGroupRelativePath(g: YunxiaoCodeGroupDTO): string {
-  const orgId = auth.user?.yunxiaoBinding?.orgId || ''
-  const segs = g.pathWithNamespace
-    .split('/')
-    .map((s) => s.trim())
-    .filter(Boolean)
-  if (segs.length > 1 && (segs[0] === orgId || /^[a-f0-9]{24}$/i.test(segs[0]))) {
-    return segs.slice(1).join('/')
-  }
-  return segs.join('/')
+  return getCodeGroupRelativePath(g, currentOrgId.value)
 }
 
-// Build clean parent-child tree from parentId or pathWithNamespace prefix
-const visibleTreeRows = computed<FlatTreeRow[]>(() => {
-  const kw = groupSearch.value.trim().toLowerCase()
-  const list = codeGroups.value
+const fullGroupTree = computed(() => buildCodeGroupIndex(codeGroups.value, currentOrgId.value))
 
-  if (kw) {
-    return list
-      .filter(
-        (g) =>
-          g.name.toLowerCase().includes(kw) ||
-          g.displayPath.toLowerCase().includes(kw) ||
-          g.pathWithNamespace.toLowerCase().includes(kw)
-      )
-      .map((g) => ({
-        group: g,
-        level: 0,
-        hasChildren: false,
-        expanded: false
-      }))
-  }
+const hasAnyNestedGroup = computed(() => fullGroupTree.value.branchIds.length > 0)
 
-  const byId = new Map<string, GroupTreeNode>()
-  const byPath = new Map<string, GroupTreeNode>()
-  for (const g of list) {
-    const node: GroupTreeNode = { group: g, level: 0, children: [] }
-    byId.set(g.id, node)
-    byPath.set(g.pathWithNamespace, node)
-  }
-
-  const roots: GroupTreeNode[] = []
-  for (const g of list) {
-    const node = byId.get(g.id)!
-    let parent: GroupTreeNode | undefined
-    if (g.parentId && byId.has(g.parentId) && g.parentId !== g.id) {
-      parent = byId.get(g.parentId)
-    } else if (g.pathWithNamespace.includes('/')) {
-      const parentPath = g.pathWithNamespace.slice(0, g.pathWithNamespace.lastIndexOf('/'))
-      parent = byPath.get(parentPath)
-    }
-    if (parent && parent !== node) {
-      parent.children.push(node)
-    } else {
-      roots.push(node)
-    }
-  }
-
-  const sortNodes = (nodes: GroupTreeNode[]) => {
-    nodes.sort((a, b) => a.group.name.localeCompare(b.group.name, 'zh-CN'))
-    for (const n of nodes) sortNodes(n.children)
-  }
-  sortNodes(roots)
-
-  const out: FlatTreeRow[] = []
-  const walk = (nodes: GroupTreeNode[], level: number) => {
-    for (const node of nodes) {
-      const hasChildren = node.children.length > 0
-      const expanded = !collapsedTreeIds[node.group.id]
-      out.push({
-        group: node.group,
-        level,
-        hasChildren,
-        expanded
-      })
-      if (hasChildren && expanded) {
-        walk(node.children, level + 1)
-      }
-    }
-  }
-  walk(roots, 0)
-  return out
+const drillParentNode = computed<CodeGroupTreeNode | null>(() => {
+  if (!drillParentId.value) return null
+  return fullGroupTree.value.byId.get(drillParentId.value) ?? null
 })
 
-const hasAnyNestedGroup = computed(() => visibleTreeRows.value.some((r) => r.hasChildren))
+const drillBreadcrumb = computed<CodeGroupTreeNode[]>(() =>
+  getCodeGroupBreadcrumb(fullGroupTree.value, drillParentId.value)
+)
 
-function toggleTreeNode(groupId: string) {
-  collapsedTreeIds[groupId] = !collapsedTreeIds[groupId]
+const visibleDrillItems = computed<CodeGroupTreeNode[]>(() =>
+  resolveVisibleDrillItems(fullGroupTree.value, drillParentId.value, groupSearch.value)
+)
+
+const isSearchingGroups = computed(() => Boolean(groupSearch.value.trim()))
+
+const hasDrillableInCurrentView = computed(() =>
+  visibleDrillItems.value.some((n) => n.children.length > 0)
+)
+
+const pinnedGroupNodes = computed<CodeGroupTreeNode[]>(() =>
+  pinnedGroupIds.value
+    .map((id) => fullGroupTree.value.byId.get(id))
+    .filter((n): n is CodeGroupTreeNode => Boolean(n))
+)
+
+function computeDrillDepth(id: string | null): number {
+  if (!id) return 0
+  return getCodeGroupBreadcrumb(fullGroupTree.value, id).length
 }
+
+function setDrillParent(nextParentId: string | null) {
+  const normalized =
+    nextParentId && fullGroupTree.value.byId.has(nextParentId) ? nextParentId : null
+  const prevDepth = computeDrillDepth(drillParentId.value)
+  const nextDepth = computeDrillDepth(normalized)
+  if (nextDepth > prevDepth) drillDirection.value = 'forward'
+  else if (nextDepth < prevDepth) drillDirection.value = 'back'
+  else drillDirection.value = 'none'
+  drillParentId.value = normalized
+}
+
+function drillIntoGroup(groupId: string) {
+  const node = fullGroupTree.value.byId.get(groupId)
+  if (!node) return
+  if (groupSearch.value) groupSearch.value = ''
+  setDrillParent(node.group.id)
+  selectedGroupKey.value = node.group.id
+  filters.page = 1
+  loadRepos()
+  nextTick(() => {
+    railScrollRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
+  })
+}
+
+function drillUpOneLevel() {
+  if (!drillParentId.value) return
+  const leavingId = drillParentId.value
+  const parentId = fullGroupTree.value.parentMap.get(leavingId) ?? null
+  setDrillParent(parentId)
+  scrollGroupIntoView(leavingId)
+}
+
+function jumpToBreadcrumb(targetParentId: string | null) {
+  if (groupSearch.value) groupSearch.value = ''
+  if (targetParentId === null) {
+    setDrillParent(null)
+    return
+  }
+  setDrillParent(targetParentId)
+  selectedGroupKey.value = targetParentId
+  filters.page = 1
+  loadRepos()
+  nextTick(() => {
+    railScrollRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
+  })
+}
+
+function togglePinGroup(groupId: string) {
+  const idx = pinnedGroupIds.value.indexOf(groupId)
+  if (idx >= 0) {
+    pinnedGroupIds.value = pinnedGroupIds.value.filter((id) => id !== groupId)
+  } else {
+    pinnedGroupIds.value = [...pinnedGroupIds.value, groupId]
+  }
+  writePinnedCodeGroupIds(currentOrgId.value, pinnedGroupIds.value)
+}
+
+function selectPinnedGroup(groupId: string) {
+  const parentId = fullGroupTree.value.parentMap.get(groupId) ?? null
+  if (groupSearch.value) groupSearch.value = ''
+  setDrillParent(parentId)
+  selectedGroupKey.value = groupId
+  filters.page = 1
+  loadRepos()
+  scrollGroupIntoView(groupId)
+}
+
+function handleRailCreateGroup() {
+  if (drillParentNode.value && isRealCodeGroup(drillParentNode.value.group)) {
+    openCreateGroupDrawer(drillParentNode.value.group)
+  } else {
+    openCreateGroupDrawer(null)
+  }
+}
+
+// Selectable real groups for creation drawers (ordered by tree hierarchy)
+const selectableGroupOptions = computed<
+  Array<{ id: string; label: string; displayPath: string; relPath: string; depth: number; disabled: boolean }>
+>(() => {
+  const out: Array<{
+    id: string
+    label: string
+    displayPath: string
+    relPath: string
+    depth: number
+    disabled: boolean
+  }> = []
+  const walk = (nodes: CodeGroupTreeNode[], depth: number) => {
+    for (const n of nodes) {
+      out.push({
+        id: n.group.id,
+        label: n.group.name,
+        displayPath: n.group.displayPath,
+        relPath: getGroupRelativePath(n.group),
+        depth,
+        disabled: !isRealCodeGroup(n.group)
+      })
+      walk(n.children, depth + 1)
+    }
+  }
+  walk(fullGroupTree.value.roots, 0)
+  return out
+})
 
 const filters = reactive({
   search: '',
@@ -233,7 +355,252 @@ const groupedRepos = computed(() => {
   })
 })
 
-// Detail Drawer
+// ==================== Create Code Group Drawer ====================
+const createGroupVisible = ref(false)
+const creatingGroup = ref(false)
+const groupPathManuallyEdited = ref(false)
+const createGroupForm = reactive({
+  parentId: '',
+  name: '',
+  path: '',
+  visibility: 'private' as 'private' | 'internal',
+  description: ''
+})
+
+const createGroupPreviewPath = computed(() => {
+  const orgId = auth.user?.yunxiaoBinding?.orgId || '<orgId>'
+  const parent = selectableGroupOptions.value.find((g) => g.id === createGroupForm.parentId)
+  const slug = createGroupForm.path.trim() || '<path>'
+  return parent ? `${orgId}/${parent.relPath}/${slug}` : `${orgId}/${slug}`
+})
+
+const createGroupPathError = computed(() => {
+  const p = createGroupForm.path.trim()
+  if (!p) return ''
+  return CODEUP_PATH_REGEX.test(p)
+    ? ''
+    : '路径须以字母或数字开头，仅含字母、数字、点号、中划线或下划线'
+})
+
+function openCreateGroupDrawer(parentGroup?: YunxiaoCodeGroupDTO | null) {
+  groupPathManuallyEdited.value = false
+  if (parentGroup === null) {
+    createGroupForm.parentId = ''
+  } else if (parentGroup && isRealCodeGroup(parentGroup)) {
+    createGroupForm.parentId = parentGroup.id
+  } else if (selectedGroupObj.value && isRealCodeGroup(selectedGroupObj.value)) {
+    createGroupForm.parentId = selectedGroupObj.value.id
+  } else if (drillParentNode.value && isRealCodeGroup(drillParentNode.value.group)) {
+    createGroupForm.parentId = drillParentNode.value.group.id
+  } else {
+    createGroupForm.parentId = ''
+  }
+  createGroupForm.name = ''
+  createGroupForm.path = ''
+  createGroupForm.visibility = 'private'
+  createGroupForm.description = ''
+  createGroupVisible.value = true
+}
+
+function handleGroupNameInput(val: string) {
+  if (!groupPathManuallyEdited.value) {
+    createGroupForm.path = suggestCodeupPath(val)
+  }
+}
+
+function handleGroupPathInput() {
+  groupPathManuallyEdited.value = true
+}
+
+function resetGroupPathSuggestion() {
+  groupPathManuallyEdited.value = false
+  createGroupForm.path = suggestCodeupPath(createGroupForm.name)
+}
+
+async function handleSubmitCreateGroup() {
+  const name = createGroupForm.name.trim()
+  const path = createGroupForm.path.trim()
+  if (!name) {
+    ElMessage.warning('请输入代码组名称')
+    return
+  }
+  if (!path || !CODEUP_PATH_REGEX.test(path)) {
+    ElMessage.warning('请填写合法的代码组路径（字母或数字开头，仅含字母/数字/._-）')
+    return
+  }
+
+  creatingGroup.value = true
+  try {
+    const created = await yunxiaoApi.createCodeGroup({
+      name,
+      path,
+      parentId: createGroupForm.parentId || null,
+      visibility: createGroupForm.visibility,
+      description: createGroupForm.description.trim() || null
+    })
+    createGroupVisible.value = false
+    ElMessage.success(`代码组「${created.name}」创建成功`)
+    await loadCodeGroups()
+    const matched =
+      codeGroups.value.find((g) => g.id === created.id) ||
+      codeGroups.value.find((g) => g.pathWithNamespace === created.pathWithNamespace)
+    if (matched) {
+      const parentId = fullGroupTree.value.parentMap.get(matched.id) ?? null
+      setDrillParent(parentId)
+      selectedGroupKey.value = matched.id
+      filters.page = 1
+      await loadRepos()
+      scrollGroupIntoView(matched.id)
+    } else if (createGroupForm.parentId) {
+      setDrillParent(createGroupForm.parentId)
+    }
+  } finally {
+    creatingGroup.value = false
+  }
+}
+
+// ==================== Create Repository Drawer ====================
+const createRepoVisible = ref(false)
+const creatingRepo = ref(false)
+const repoPathManuallyEdited = ref(false)
+const createRepoForm = reactive({
+  mode: 'new' as 'new' | 'import',
+  namespaceId: '',
+  name: '',
+  path: '',
+  visibility: 'private' as 'private' | 'internal',
+  description: '',
+  readmeType: 'EMPTY' as '' | 'EMPTY' | 'USER_GUIDE',
+  gitignoreType: '',
+  importUrl: '',
+  importAccount: '',
+  importToken: ''
+})
+
+const createRepoPreviewUrl = computed(() => {
+  const orgId = auth.user?.yunxiaoBinding?.orgId || '<orgId>'
+  const grp = selectableGroupOptions.value.find((g) => g.id === createRepoForm.namespaceId)
+  const slug = createRepoForm.path.trim() || '<repo-path>'
+  const pathPart = grp ? `${orgId}/${grp.relPath}/${slug}` : `${orgId}/${slug}`
+  return `https://codeup.aliyun.com/${pathPart}.git`
+})
+
+const createRepoPathError = computed(() => {
+  const p = createRepoForm.path.trim()
+  if (!p) return ''
+  return CODEUP_PATH_REGEX.test(p)
+    ? ''
+    : '路径须以字母或数字开头，仅含字母、数字、点号、中划线或下划线'
+})
+
+function openCreateRepoDrawer(targetGroup?: YunxiaoCodeGroupDTO | null) {
+  repoPathManuallyEdited.value = false
+  createRepoForm.mode = 'new'
+  createRepoForm.namespaceId =
+    targetGroup && isRealCodeGroup(targetGroup)
+      ? targetGroup.id
+      : selectedGroupObj.value && isRealCodeGroup(selectedGroupObj.value)
+        ? selectedGroupObj.value.id
+        : ''
+  createRepoForm.name = ''
+  createRepoForm.path = ''
+  createRepoForm.visibility = 'private'
+  createRepoForm.description = ''
+  createRepoForm.readmeType = 'EMPTY'
+  createRepoForm.gitignoreType = ''
+  createRepoForm.importUrl = ''
+  createRepoForm.importAccount = ''
+  createRepoForm.importToken = ''
+  createRepoVisible.value = true
+}
+
+function openCreateRepoInGroupKey(namespaceId: string | null) {
+  const grp = namespaceId ? codeGroups.value.find((g) => g.id === namespaceId) || null : null
+  openCreateRepoDrawer(grp)
+}
+
+function handleRepoNameInput(val: string) {
+  if (!repoPathManuallyEdited.value) {
+    createRepoForm.path = suggestCodeupPath(val)
+  }
+}
+
+function handleRepoPathInput() {
+  repoPathManuallyEdited.value = true
+}
+
+function resetRepoPathSuggestion() {
+  repoPathManuallyEdited.value = false
+  createRepoForm.path = suggestCodeupPath(createRepoForm.name)
+}
+
+function handleImportUrlInput(val: string) {
+  if (!createRepoForm.name.trim()) {
+    const extracted = extractRepoNameFromGitUrl(val)
+    if (extracted) {
+      createRepoForm.name = extracted
+      if (!repoPathManuallyEdited.value) {
+        createRepoForm.path = suggestCodeupPath(extracted)
+      }
+    }
+  }
+}
+
+async function handleSubmitCreateRepo() {
+  const name = createRepoForm.name.trim()
+  const path = createRepoForm.path.trim()
+  if (!name) {
+    ElMessage.warning('请输入代码库名称')
+    return
+  }
+  if (!path || !CODEUP_PATH_REGEX.test(path)) {
+    ElMessage.warning('请填写合法的代码库路径（字母或数字开头，仅含字母/数字/._-）')
+    return
+  }
+  if (createRepoForm.mode === 'import') {
+    const url = createRepoForm.importUrl.trim()
+    if (!url || (!url.startsWith('https://') && !url.startsWith('http://'))) {
+      ElMessage.warning('请输入以 http:// 或 https:// 开头的源 Git 仓库地址')
+      return
+    }
+  }
+
+  creatingRepo.value = true
+  try {
+    const isImport = createRepoForm.mode === 'import'
+    const created = await yunxiaoApi.createRepo({
+      name,
+      path,
+      namespaceId: createRepoForm.namespaceId || null,
+      visibility: createRepoForm.visibility,
+      description: createRepoForm.description.trim() || null,
+      readmeType: !isImport && createRepoForm.readmeType ? createRepoForm.readmeType : null,
+      gitignoreType: !isImport && createRepoForm.gitignoreType.trim() ? createRepoForm.gitignoreType.trim() : null,
+      importUrl: isImport ? createRepoForm.importUrl.trim() : null,
+      importAccount: isImport && createRepoForm.importAccount.trim() ? createRepoForm.importAccount.trim() : null,
+      importToken: isImport && createRepoForm.importToken.trim() ? createRepoForm.importToken.trim() : null
+    })
+    createRepoVisible.value = false
+    ElMessage.success(
+      isImport ? `代码库「${created.name}」已创建并开始导入` : `代码库「${created.name}」创建成功`
+    )
+
+    if (createRepoForm.namespaceId) {
+      selectedGroupKey.value = createRepoForm.namespaceId
+    }
+    filters.page = 1
+    await Promise.all([loadCodeGroups(), loadRepos()])
+    if (createRepoForm.namespaceId) {
+      const parentId = fullGroupTree.value.parentMap.get(createRepoForm.namespaceId) ?? null
+      setDrillParent(parentId)
+      scrollGroupIntoView(createRepoForm.namespaceId)
+    }
+  } finally {
+    creatingRepo.value = false
+  }
+}
+
+// ==================== Detail Drawer ====================
 const drawerVisible = ref(false)
 const activeRepo = ref<YunxiaoRepoDTO | null>(null)
 const detailTab = ref<'branches' | 'commits' | 'mrs'>('branches')
@@ -267,8 +634,14 @@ async function loadCodeGroups() {
   try {
     const res = await yunxiaoApi.listCodeGroups()
     codeGroups.value = res.items
+    if (drillParentId.value && !fullGroupTree.value.byId.has(drillParentId.value)) {
+      drillParentId.value = null
+      drillDirection.value = 'none'
+    }
   } catch {
     codeGroups.value = []
+    drillParentId.value = null
+    drillDirection.value = 'none'
   } finally {
     loadingGroups.value = false
   }
@@ -294,7 +667,7 @@ async function loadRepos() {
     if (selectedGroupKey.value === '__root__') {
       groupId = '__root__'
     } else if (selectedGroupObj.value) {
-      if (!selectedGroupObj.value.derived && /^\d+$/.test(selectedGroupObj.value.id)) {
+      if (isRealCodeGroup(selectedGroupObj.value)) {
         groupId = selectedGroupObj.value.id
       }
       groupPath = getGroupRelativePath(selectedGroupObj.value)
@@ -336,8 +709,33 @@ async function refreshAll() {
   await Promise.all([loadCodeGroups(), loadRepos()])
 }
 
+function scrollGroupIntoView(groupId: string) {
+  const tryScroll = (): boolean => {
+    const container = railScrollRef.value
+    if (!container) return false
+    const target = container.querySelector(`[data-group-id="${CSS.escape(groupId)}"]`) as HTMLElement | null
+    if (!target) return false
+    target.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    return true
+  }
+  nextTick(() => {
+    if (!tryScroll()) {
+      window.setTimeout(() => {
+        tryScroll()
+      }, 200)
+    }
+  })
+}
+
 function selectGroup(key: 'all' | '__root__' | string) {
   selectedGroupKey.value = key
+  if (key === 'all' || key === '__root__') {
+    setDrillParent(null)
+  } else if (isSearchingGroups.value) {
+    // 同步当前所在父层，清除搜索词后自然落位到选中组所在层级
+    const parentId = fullGroupTree.value.parentMap.get(key) ?? null
+    setDrillParent(parentId)
+  }
   filters.page = 1
   loadRepos()
 }
@@ -352,8 +750,16 @@ function selectGroupFromRepo(repo: YunxiaoRepoDTO) {
     codeGroups.value.find((g) => repo.namespaceId && g.id === repo.namespaceId) ||
     codeGroups.value.find((g) => getGroupRelativePath(g) === repo.groupPath)
   if (matched) {
+    groupSearch.value = ''
+    const parentId = fullGroupTree.value.parentMap.get(matched.id) ?? null
+    setDrillParent(parentId)
     selectGroup(matched.id)
+    scrollGroupIntoView(matched.id)
   }
+}
+
+function handleCopyGroupPath(group: YunxiaoCodeGroupDTO) {
+  void copyText(getGroupRelativePath(group) || group.pathWithNamespace, '代码组路径')
 }
 
 function toggleRepoGroupCollapse(groupKey: string) {
@@ -515,6 +921,8 @@ watch(detailTab, (tab) => {
 async function handleBoundSaved() {
   await auth.fetchMe()
   selectedGroupKey.value = 'all'
+  drillParentId.value = null
+  drillDirection.value = 'none'
   filters.page = 1
   await refreshAll()
 }
@@ -540,6 +948,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  stopRailResize()
   if (searchTimer) {
     window.clearTimeout(searchTimer)
     searchTimer = null
@@ -566,21 +975,29 @@ onBeforeUnmount(() => {
         <p class="page-sub">
           <template v-if="bound">
             组织：{{ auth.user?.yunxiaoBinding?.orgName || '企业组织' }}
-            （<span class="font-mono-code">{{ auth.user?.yunxiaoBinding?.orgId }}</span>）· 按代码组分类浏览代码库、分支、提交与 MR
+            （<span class="font-mono-code">{{ auth.user?.yunxiaoBinding?.orgId }}</span>）· 按代码组管理代码库、分支、提交与 MR
           </template>
           <template v-else>
-            直连阿里云效 Codeup OpenAPI，查看团队代码组、代码库、分支、提交记录与合并请求
+            直连阿里云效 Codeup OpenAPI，管理团队代码组、代码库、分支、提交记录与合并请求
           </template>
         </p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
         <el-button
-          v-if="bound"
-          :icon="groupPanelOpen ? Fold : Expand"
+          v-if="bound && canManageRepo"
+          :icon="FolderAdd"
           plain
-          @click="groupPanelOpen = !groupPanelOpen"
+          @click="openCreateGroupDrawer()"
         >
-          {{ groupPanelOpen ? '隐藏代码组' : '显示代码组' }}
+          新建代码组
+        </el-button>
+        <el-button
+          v-if="bound && canManageRepo"
+          type="primary"
+          :icon="Plus"
+          @click="openCreateRepoDrawer()"
+        >
+          新建代码库
         </el-button>
         <el-button v-if="bound" :icon="Refresh" :loading="loading || loadingGroups" @click="refreshAll">
           刷新
@@ -604,163 +1021,299 @@ onBeforeUnmount(() => {
     <YunxiaoUnboundState
       v-if="!bound"
       module-title="代码管理"
-      description="绑定您的阿里云 RAM 子账号个人访问令牌（PAT）后，即可在本系统以您本人的云效权限按代码组浏览代码库、分支、提交与合并请求，无需重复登录。"
+      description="绑定您的阿里云 RAM 子账号个人访问令牌（PAT）后，即可在本系统以您本人的云效权限按代码组管理代码库、创建代码组/代码库并查看分支、提交与合并请求。"
       :default-org-id="enterpriseConfig?.defaultOrgId"
       @open-bind="bindDialogVisible = true"
     />
 
     <div v-else class="workspace-split">
-      <!-- Left Docked Code Group Tree Sidebar -->
-      <aside v-show="groupPanelOpen" class="group-rail">
-        <div class="rail-search-wrap">
+      <!-- Left Resizable Finder / Vercel Focus Drill-Down Rail -->
+      <aside
+        v-show="groupPanelOpen"
+        class="group-rail"
+        :style="{ width: `${railWidth}px` }"
+      >
+        <!-- Top Header & Actions -->
+        <div class="rail-header">
+          <div class="rail-header-title-wrap">
+            <span class="rail-header-title">代码组</span>
+            <span class="rail-header-count font-mono-code">{{ codeGroups.length }}</span>
+          </div>
+          <div class="rail-header-actions">
+            <el-tooltip content="刷新代码组" placement="top" :show-after="260">
+              <button
+                type="button"
+                class="rail-icon-btn"
+                aria-label="刷新代码组"
+                @click="loadCodeGroups"
+              >
+                <el-icon :size="13" :class="{ 'is-spin': loadingGroups }"><Refresh /></el-icon>
+              </button>
+            </el-tooltip>
+
+            <el-tooltip
+              v-if="canManageRepo"
+              :content="
+                drillParentNode && isRealCodeGroup(drillParentNode.group)
+                  ? `在「${drillParentNode.group.name}」下新建子组`
+                  : '新建顶级代码组'
+              "
+              placement="top"
+              :show-after="260"
+            >
+              <button
+                type="button"
+                class="rail-icon-btn is-brand"
+                aria-label="新建代码组"
+                @click="handleRailCreateGroup"
+              >
+                <el-icon :size="14"><FolderAdd /></el-icon>
+              </button>
+            </el-tooltip>
+
+            <el-tooltip content="收起代码组栏" placement="right" :show-after="220">
+              <button
+                type="button"
+                class="rail-icon-btn"
+                aria-label="收起代码组栏"
+                @click="groupPanelOpen = false"
+              >
+                <el-icon :size="15"><Fold /></el-icon>
+              </button>
+            </el-tooltip>
+          </div>
+        </div>
+
+        <!-- Global Search Bar + Quick Scope & Pinned Chips + Drill Breadcrumb -->
+        <div class="rail-top-dock">
           <div class="rail-search-box">
-            <el-icon :size="14" class="rail-search-icon"><Search /></el-icon>
+            <el-icon :size="13" class="rail-search-icon"><Search /></el-icon>
             <input
               v-model="groupSearch"
               type="text"
               class="rail-search-input"
-              placeholder="快速定位代码组..."
+              placeholder="全局搜索任意层级代码组或路径..."
+              @keydown.esc="groupSearch = ''"
             />
+            <span
+              v-if="isSearchingGroups"
+              class="rail-search-hits font-mono-code"
+              title="全局命中代码组数量"
+            >
+              {{ visibleDrillItems.length }}
+            </span>
             <button
               v-if="groupSearch"
               type="button"
               class="rail-search-clear"
-              title="清除"
+              title="清除搜索"
               @click="groupSearch = ''"
             >
               ×
             </button>
           </div>
-        </div>
 
-        <div class="rail-section-quick">
-          <button
-            type="button"
-            class="rail-row is-overview"
-            :class="{ 'is-active': selectedGroupKey === 'all' }"
-            @click="selectGroup('all')"
-          >
-            <span class="rail-overview-icon">
-              <el-icon :size="14"><Collection /></el-icon>
-            </span>
-            <span class="rail-row-title">全部代码库</span>
-            <span v-if="allReposCount !== null" class="rail-badge">{{ allReposCount }}</span>
-          </button>
-
-          <button
-            v-if="hasRootRepos || selectedGroupKey === '__root__'"
-            type="button"
-            class="rail-row"
-            :class="{ 'is-active': selectedGroupKey === '__root__' }"
-            @click="selectGroup('__root__')"
-          >
-            <span class="rail-sub-icon">
-              <el-icon :size="14"><Folder /></el-icon>
-            </span>
-            <span class="rail-row-title">未分组代码库</span>
-          </button>
-        </div>
-
-        <div class="rail-section-head">
-          <span class="rail-section-title">代码组目录</span>
-          <div class="flex items-center gap-1.5">
-            <span class="rail-section-count">{{ codeGroups.length }}</span>
+          <!-- Quick scope & user-pinned group chips -->
+          <div v-if="!isSearchingGroups" class="rail-quick-chips">
             <button
               type="button"
-              class="rail-icon-btn"
-              title="刷新代码组"
-              @click="loadCodeGroups"
+              class="rail-chip"
+              :class="{ 'is-active': selectedGroupKey === 'all' }"
+              @click="selectGroup('all')"
             >
-              <el-icon :size="13" :class="{ 'is-spin': loadingGroups }"><Refresh /></el-icon>
+              <el-icon :size="11" class="rail-chip-ico"><Collection /></el-icon>
+              <span>全部</span>
+              <span v-if="allReposCount !== null" class="rail-chip-num font-mono-code">
+                {{ allReposCount }}
+              </span>
             </button>
-          </div>
-        </div>
 
-        <div v-loading="loadingGroups" class="rail-tree-scroll">
-          <div v-if="!loadingGroups && visibleTreeRows.length === 0" class="rail-empty">
-            {{ groupSearch ? '没有匹配的代码组' : '当前组织暂无代码组' }}
+            <button
+              v-if="hasRootRepos || selectedGroupKey === '__root__'"
+              type="button"
+              class="rail-chip"
+              :class="{ 'is-active': selectedGroupKey === '__root__' }"
+              @click="selectGroup('__root__')"
+            >
+              <el-icon :size="11" class="rail-chip-ico"><Folder /></el-icon>
+              <span>未分组</span>
+            </button>
+
+            <span
+              v-for="pinNode in pinnedGroupNodes"
+              :key="pinNode.group.id"
+              class="rail-chip is-pinned-chip"
+              :class="{ 'is-active': selectedGroupKey === pinNode.group.id }"
+              :title="`常用置顶：${pinNode.group.displayPath}`"
+              @click="selectPinnedGroup(pinNode.group.id)"
+            >
+              <el-icon :size="10" class="rail-chip-star"><StarFilled /></el-icon>
+              <span class="rail-chip-text">{{ pinNode.group.name }}</span>
+              <button
+                type="button"
+                class="rail-chip-unpin"
+                title="取消置顶"
+                aria-label="取消置顶"
+                @click.stop="togglePinGroup(pinNode.group.id)"
+              >
+                ×
+              </button>
+            </span>
+          </div>
+
+          <!-- Finder Breadcrumb Bar (or Global Search Hit Caption) -->
+          <div v-if="isSearchingGroups" class="rail-search-meta">
+            <span>全局跨层级命中 {{ visibleDrillItems.length }} 个代码组</span>
           </div>
 
           <div
-            v-for="row in visibleTreeRows"
-            :key="row.group.id"
-            class="rail-tree-item"
-            :style="{ '--depth': row.level }"
+            v-else-if="hasAnyNestedGroup || drillParentId !== null"
+            class="rail-breadcrumb-bar"
           >
-            <span v-if="row.level > 0" class="tree-guide-line" aria-hidden="true" />
             <button
+              v-if="drillParentId !== null"
               type="button"
-              class="rail-row"
-              :class="{
-                'is-active': selectedGroupKey === row.group.id,
-                'is-child': row.level > 0
-              }"
-              :style="{
-                paddingLeft: `${10 + row.level * 16}px`
-              }"
-              :title="
-                row.group.description
-                  ? `${row.group.displayPath} — ${row.group.description}`
-                  : row.group.displayPath
-              "
-              @click="selectGroup(row.group.id)"
+              class="rail-back-btn"
+              title="返回上一级代码组"
+              aria-label="返回上一级代码组"
+              @click="drillUpOneLevel"
             >
-              <span
-                v-if="hasAnyNestedGroup"
-                class="tree-caret-slot"
-                :class="{ 'is-clickable': row.hasChildren }"
-                @click.stop="row.hasChildren && toggleTreeNode(row.group.id)"
-              >
-                <el-icon
-                  v-if="row.hasChildren"
-                  :size="11"
-                  class="tree-caret"
-                  :class="{ 'is-collapsed': !row.expanded }"
-                >
-                  <ArrowDown />
-                </el-icon>
-              </span>
-
-              <span
-                v-if="row.level === 0"
-                class="group-avatar"
-                :style="{
-                  background: getGroupBadgeStyle(row.group.name).bg,
-                  color: getGroupBadgeStyle(row.group.name).color,
-                  borderColor: getGroupBadgeStyle(row.group.name).border
-                }"
-              >
-                {{ getGroupInitial(row.group.name) }}
-              </span>
-              <span v-else class="rail-sub-icon">
-                <el-icon :size="14">
-                  <FolderOpened v-if="selectedGroupKey === row.group.id" />
-                  <Folder v-else />
-                </el-icon>
-              </span>
-
-              <span class="rail-row-text">
-                <span class="rail-row-title">{{ row.group.name }}</span>
-                <span v-if="groupSearch && row.group.displayPath !== row.group.name" class="rail-row-sub">
-                  {{ row.group.displayPath }}
-                </span>
-              </span>
-
-              <span
-                v-if="row.group.repoCount !== undefined && row.group.repoCount > 0"
-                class="rail-badge"
-              >
-                {{ row.group.repoCount }}
-              </span>
+              <el-icon :size="12"><ArrowLeft /></el-icon>
             </button>
+            <div class="rail-breadcrumb-trail">
+              <button
+                type="button"
+                class="rail-crumb-btn"
+                :class="{ 'is-current': drillBreadcrumb.length === 0 }"
+                @click="jumpToBreadcrumb(null)"
+              >
+                顶级目录
+              </button>
+              <template v-for="(crumb, idx) in drillBreadcrumb" :key="crumb.group.id">
+                <span class="rail-crumb-sep">/</span>
+                <button
+                  type="button"
+                  class="rail-crumb-btn"
+                  :class="{ 'is-current': idx === drillBreadcrumb.length - 1 }"
+                  :title="crumb.group.displayPath"
+                  @click="jumpToBreadcrumb(crumb.group.id)"
+                >
+                  {{ crumb.group.name }}
+                </button>
+              </template>
+            </div>
           </div>
         </div>
+
+        <!-- Single-level Focus Scroll Body -->
+        <div ref="railScrollRef" v-loading="loadingGroups" class="rail-tree-scroll">
+          <div
+            v-if="!loadingGroups && visibleDrillItems.length === 0 && !drillParentNode"
+            class="rail-empty"
+          >
+            <div>{{ isSearchingGroups ? '没有匹配的代码组' : '当前组织暂无代码组' }}</div>
+            <el-button
+              v-if="!isSearchingGroups && canManageRepo"
+              link
+              type="primary"
+              size="small"
+              class="mt-1.5"
+              :icon="FolderAdd"
+              @click="openCreateGroupDrawer(null)"
+            >
+              新建第一个代码组
+            </el-button>
+          </div>
+
+          <template v-else>
+            <CodeGroupTree
+              :items="visibleDrillItems"
+              :selected-group-key="selectedGroupKey"
+              :include-subgroups="includeSubgroups"
+              :can-manage="canManageRepo"
+              :pinned-ids="pinnedGroupIds"
+              :search-query="groupSearch"
+              :current-parent-node="isSearchingGroups ? null : drillParentNode"
+              :level-key="drillParentId ?? '__top__'"
+              :drill-direction="drillDirection"
+              @select="selectGroup"
+              @drill="drillIntoGroup"
+              @toggle-pin="togglePinGroup"
+              @create-repo="openCreateRepoDrawer"
+              @create-subgroup="openCreateGroupDrawer"
+              @copy-path="handleCopyGroupPath"
+            />
+
+            <div
+              v-if="!loadingGroups && visibleDrillItems.length === 0 && drillParentNode && !isSearchingGroups"
+              class="rail-empty is-compact"
+            >
+              <div>当前分组下暂无子代码组</div>
+              <div class="flex items-center justify-center gap-2 mt-1.5">
+                <el-button
+                  v-if="canManageRepo && isRealCodeGroup(drillParentNode.group)"
+                  link
+                  type="primary"
+                  size="small"
+                  :icon="FolderAdd"
+                  @click="openCreateGroupDrawer(drillParentNode.group)"
+                >
+                  新建子组
+                </el-button>
+                <el-button link size="small" @click="drillUpOneLevel">返回上级</el-button>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <!-- Subtle Contextual Footer Bar -->
+        <div class="rail-footer">
+          <button
+            v-if="!isSearchingGroups && drillParentId !== null"
+            type="button"
+            class="rail-footer-back"
+            @click="drillUpOneLevel"
+          >
+            <el-icon :size="11"><ArrowLeft /></el-icon>
+            <span>返回上级</span>
+          </button>
+          <span v-else class="rail-footer-hint">
+            {{
+              isSearchingGroups
+                ? '按匹配度排序 · 点选即筛选'
+                : hasDrillableInCurrentView
+                  ? '单击筛选 · 双击或点子组进入'
+                  : '悬停可置顶常用或新建代码库'
+            }}
+          </span>
+          <span class="rail-footer-count font-mono-code">{{ visibleDrillItems.length }} 项</span>
+        </div>
+
+        <!-- Drag-to-resize right edge handle -->
+        <div
+          class="rail-resizer"
+          :class="{ 'is-dragging': isResizingRail }"
+          title="拖动调整代码组栏宽度（双击恢复默认）"
+          @mousedown="startRailResize"
+          @dblclick="resetRailWidth"
+        />
       </aside>
 
       <!-- Right Repository Pane -->
       <section class="content-pane">
         <div class="toolbar-row">
           <div class="flex items-center gap-2 flex-wrap">
+            <el-tooltip v-if="!groupPanelOpen" content="展开代码组栏" placement="bottom" :show-after="180">
+              <button
+                type="button"
+                class="rail-expand-btn"
+                aria-label="展开代码组栏"
+                @click="groupPanelOpen = true"
+              >
+                <el-icon :size="15"><Expand /></el-icon>
+              </button>
+            </el-tooltip>
+
             <el-tag
               v-if="selectedGroupObj || selectedGroupKey === '__root__'"
               type="primary"
@@ -768,7 +1321,7 @@ onBeforeUnmount(() => {
               closable
               @close="selectGroup('all')"
             >
-              代码组：{{ selectedGroupObj ? selectedGroupObj.displayPath : '未分组代码库' }}
+              代码组：{{ selectedGroupObj ? selectedGroupObj.displayPath : '组织根目录（未分组）' }}
             </el-tag>
 
             <el-checkbox
@@ -834,7 +1387,7 @@ onBeforeUnmount(() => {
           </template>
         </el-alert>
 
-        <!-- Unified Single-Header Grouped Table (eliminates duplicate table headers & card-in-card nesting) -->
+        <!-- Unified Single-Header Grouped Table -->
         <div v-if="filters.viewMode === 'grouped'" class="pm-card repo-ledger-card">
           <div v-if="loading && repos.length === 0" class="p-6">
             <el-skeleton :rows="8" animated />
@@ -859,7 +1412,17 @@ onBeforeUnmount(() => {
               <tbody>
                 <tr v-if="!loading && groupedRepos.length === 0">
                   <td colspan="4" class="asset-empty-td">
-                    <el-empty description="暂无匹配的代码库" :image-size="68" />
+                    <el-empty description="暂无匹配的代码库" :image-size="68">
+                      <el-button
+                        v-if="canManageRepo"
+                        type="primary"
+                        size="small"
+                        :icon="Plus"
+                        @click="openCreateRepoDrawer()"
+                      >
+                        {{ selectedGroupObj ? `在「${selectedGroupObj.name}」新建代码库` : '新建代码库' }}
+                      </el-button>
+                    </el-empty>
                   </td>
                 </tr>
 
@@ -875,31 +1438,39 @@ onBeforeUnmount(() => {
                           >
                             <ArrowDown />
                           </el-icon>
-                          <span
-                            class="group-avatar"
-                            :style="{
-                              background: getGroupBadgeStyle(grp.groupName).bg,
-                              color: getGroupBadgeStyle(grp.groupName).color,
-                              borderColor: getGroupBadgeStyle(grp.groupName).border
-                            }"
-                          >
-                            {{ getGroupInitial(grp.groupName) }}
+                          <span class="repo-group-folder-badge">
+                            <el-icon :size="13">
+                              <Folder v-if="collapsedRepoGroups[grp.groupKey]" />
+                              <FolderOpened v-else />
+                            </el-icon>
                           </span>
                           <span class="font-semibold text-[13px] text-slate-800 truncate">{{ grp.groupName }}</span>
-                          <span class="count-pill">{{ grp.items.length }}</span>
+                          <span class="count-pill font-mono-code">{{ grp.items.length }}</span>
                           <span v-if="grp.groupPath" class="font-mono-code text-[11.5px] text-slate-400 truncate hidden md:inline">
                             {{ grp.groupPath }}
                           </span>
                         </div>
-                        <el-button
-                          v-if="selectedGroupKey === 'all' && grp.items[0]"
-                          link
-                          type="primary"
-                          size="small"
-                          @click.stop="selectGroupFromRepo(grp.items[0])"
-                        >
-                          仅看此组
-                        </el-button>
+                        <div class="flex items-center gap-2 shrink-0" @click.stop>
+                          <el-button
+                            v-if="canManageRepo && grp.namespaceId && /^\d+$/.test(grp.namespaceId)"
+                            link
+                            type="primary"
+                            size="small"
+                            :icon="Plus"
+                            @click="openCreateRepoInGroupKey(grp.namespaceId)"
+                          >
+                            新建库
+                          </el-button>
+                          <el-button
+                            v-if="selectedGroupKey === 'all' && grp.items[0]"
+                            link
+                            type="primary"
+                            size="small"
+                            @click="selectGroupFromRepo(grp.items[0])"
+                          >
+                            仅看此组
+                          </el-button>
+                        </div>
                       </div>
                     </td>
                   </tr>
@@ -1096,10 +1667,7 @@ onBeforeUnmount(() => {
                   :title="`点击筛选代码组：${row.groupName}`"
                   @click="selectGroupFromRepo(row)"
                 >
-                  <span
-                    class="group-dot"
-                    :style="{ background: getGroupBadgeStyle(row.groupName).color }"
-                  />
+                  <el-icon :size="12" class="text-slate-400 shrink-0"><Folder /></el-icon>
                   <span class="truncate">{{ row.groupName }}</span>
                 </button>
               </template>
@@ -1219,6 +1787,273 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
+
+    <!-- Create Code Group Drawer -->
+    <AppDrawer
+      v-model="createGroupVisible"
+      title="新建代码组"
+      subtitle="在云效 Codeup 中创建顶级代码组或子代码组（需 PAT 具备代码管理读写权限）"
+      size="sm"
+      mode="form"
+    >
+      <el-form label-position="top">
+        <el-form-item label="上级代码组（留空则创建在企业根目录下）">
+          <el-select
+            v-model="createGroupForm.parentId"
+            filterable
+            clearable
+            class="w-full"
+            placeholder="组织根目录（顶级代码组）"
+          >
+            <el-option
+              v-for="opt in selectableGroupOptions"
+              :key="opt.id"
+              :label="opt.displayPath"
+              :value="opt.id"
+              :disabled="opt.disabled"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span :style="{ paddingLeft: `${opt.depth * 12}px` }">
+                  {{ opt.depth > 0 ? '└ ' : '' }}{{ opt.label }}
+                </span>
+                <span class="font-mono-code text-[11px] text-slate-400 truncate max-w-[160px]">
+                  {{ opt.relPath }}
+                </span>
+              </div>
+            </el-option>
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="代码组名称" required>
+          <el-input
+            v-model="createGroupForm.name"
+            placeholder="例如：核心产品线 / acme-core"
+            maxlength="100"
+            @input="handleGroupNameInput"
+          />
+        </el-form-item>
+
+        <el-form-item label="代码组路径（URL Path）" required :error="createGroupPathError || undefined">
+          <div class="flex items-center gap-2 w-full">
+            <el-input
+              v-model="createGroupForm.path"
+              class="font-mono-code flex-1"
+              placeholder="例如：acme-core"
+              maxlength="100"
+              @input="handleGroupPathInput"
+            />
+            <el-button
+              v-if="groupPathManuallyEdited && createGroupForm.name.trim()"
+              size="small"
+              plain
+              @click="resetGroupPathSuggestion"
+            >
+              按名称生成
+            </el-button>
+          </div>
+          <div class="path-preview-box font-mono-code">
+            https://codeup.aliyun.com/{{ createGroupPreviewPath }}
+          </div>
+        </el-form-item>
+
+        <el-form-item label="可见性">
+          <el-radio-group v-model="createGroupForm.visibility">
+            <el-radio-button value="private">私有（仅组成员）</el-radio-button>
+            <el-radio-button value="internal">企业内公开</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item label="代码组描述（可选）" class="mb-0">
+          <el-input
+            v-model="createGroupForm.description"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="简述该代码组归属的业务线或客户交付范围"
+          />
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <el-button @click="createGroupVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :icon="FolderAdd"
+          :loading="creatingGroup"
+          :disabled="!createGroupForm.name.trim() || !createGroupForm.path.trim() || !!createGroupPathError"
+          @click="handleSubmitCreateGroup"
+        >
+          确认创建代码组
+        </el-button>
+      </template>
+    </AppDrawer>
+
+    <!-- Create Repository Drawer -->
+    <AppDrawer
+      v-model="createRepoVisible"
+      title="新建代码库"
+      subtitle="在云效 Codeup 创建空白/初始化仓库，或从外部 Git 地址导入（需 PAT 具备代码管理读写权限）"
+      size="sm"
+      mode="form"
+    >
+      <el-form label-position="top">
+        <el-form-item label="创建方式">
+          <el-radio-group v-model="createRepoForm.mode">
+            <el-radio-button value="new">新建代码库</el-radio-button>
+            <el-radio-button value="import">从外部 Git 导入</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item label="所属代码组（留空则创建在企业根目录）">
+          <el-select
+            v-model="createRepoForm.namespaceId"
+            filterable
+            clearable
+            class="w-full"
+            placeholder="组织根目录（未分组）"
+          >
+            <el-option
+              v-for="opt in selectableGroupOptions"
+              :key="opt.id"
+              :label="opt.displayPath"
+              :value="opt.id"
+              :disabled="opt.disabled"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span :style="{ paddingLeft: `${opt.depth * 12}px` }">
+                  {{ opt.depth > 0 ? '└ ' : '' }}{{ opt.label }}
+                </span>
+                <span class="font-mono-code text-[11px] text-slate-400 truncate max-w-[160px]">
+                  {{ opt.relPath }}
+                </span>
+              </div>
+            </el-option>
+          </el-select>
+        </el-form-item>
+
+        <template v-if="createRepoForm.mode === 'import'">
+          <div class="import-section-box">
+            <div class="text-xs font-semibold text-slate-700 mb-2">外部 Git 源仓库信息</div>
+            <el-form-item label="源仓库 HTTPS/HTTP 地址" required class="mb-2.5">
+              <el-input
+                v-model="createRepoForm.importUrl"
+                class="font-mono-code"
+                placeholder="https://github.com/org/repo.git"
+                @input="handleImportUrlInput"
+              />
+            </el-form-item>
+            <div class="grid grid-cols-2 gap-2.5">
+              <el-form-item label="鉴权账号（私有库必填）" class="mb-0">
+                <el-input v-model="createRepoForm.importAccount" placeholder="用户名（公开库可留空）" />
+              </el-form-item>
+              <el-form-item label="访问令牌 / 密码（可选）" class="mb-0">
+                <el-input
+                  v-model="createRepoForm.importToken"
+                  type="password"
+                  show-password
+                  autocomplete="new-password"
+                  placeholder="Token 或密码"
+                />
+              </el-form-item>
+            </div>
+          </div>
+        </template>
+
+        <el-form-item label="代码库名称" required>
+          <el-input
+            v-model="createRepoForm.name"
+            placeholder="例如：acme-core-web"
+            maxlength="100"
+            @input="handleRepoNameInput"
+          />
+        </el-form-item>
+
+        <el-form-item label="代码库路径（URL Path）" required :error="createRepoPathError || undefined">
+          <div class="flex items-center gap-2 w-full">
+            <el-input
+              v-model="createRepoForm.path"
+              class="font-mono-code flex-1"
+              placeholder="例如：acme-core-web"
+              maxlength="100"
+              @input="handleRepoPathInput"
+            />
+            <el-button
+              v-if="repoPathManuallyEdited && createRepoForm.name.trim()"
+              size="small"
+              plain
+              @click="resetRepoPathSuggestion"
+            >
+              按名称生成
+            </el-button>
+          </div>
+          <div class="path-preview-box font-mono-code">
+            {{ createRepoPreviewUrl }}
+          </div>
+        </el-form-item>
+
+        <el-form-item label="可见性">
+          <el-radio-group v-model="createRepoForm.visibility">
+            <el-radio-button value="private">私有（仅库成员）</el-radio-button>
+            <el-radio-button value="internal">企业内公开</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
+        <template v-if="createRepoForm.mode === 'new'">
+          <div class="grid grid-cols-2 gap-3">
+            <el-form-item label="初始化 README">
+              <el-select v-model="createRepoForm.readmeType" class="w-full">
+                <el-option label="空白 README.md" value="EMPTY" />
+                <el-option label="含新手引导 README" value="USER_GUIDE" />
+                <el-option label="不初始化（空仓库）" value="" />
+              </el-select>
+            </el-form-item>
+
+            <el-form-item label=".gitignore 模板（可选）">
+              <el-select
+                v-model="createRepoForm.gitignoreType"
+                filterable
+                allow-create
+                clearable
+                class="w-full"
+                placeholder="不添加"
+              >
+                <el-option v-for="tpl in GITIGNORE_PRESETS" :key="tpl" :label="tpl" :value="tpl" />
+              </el-select>
+            </el-form-item>
+          </div>
+        </template>
+
+        <el-form-item label="代码库描述（可选）" class="mb-0">
+          <el-input
+            v-model="createRepoForm.description"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="说明该仓库的用途、技术栈或部署服务名"
+          />
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <el-button @click="createRepoVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :icon="Plus"
+          :loading="creatingRepo"
+          :disabled="
+            !createRepoForm.name.trim() ||
+            !createRepoForm.path.trim() ||
+            !!createRepoPathError ||
+            (createRepoForm.mode === 'import' && !createRepoForm.importUrl.trim())
+          "
+          @click="handleSubmitCreateRepo"
+        >
+          {{ createRepoForm.mode === 'import' ? '创建并导入' : '确认创建代码库' }}
+        </el-button>
+      </template>
+    </AppDrawer>
 
     <!-- Repo Detail Drawer -->
     <AppDrawer
@@ -1579,7 +2414,7 @@ onBeforeUnmount(() => {
   color: var(--text-secondary);
 }
 
-/* Full-bleed split workspace: docked left rail + spacious right canvas */
+/* Full-bleed split workspace: subtle tinted directory rail + bright canvas */
 .workspace-split {
   flex: 1;
   min-height: 0;
@@ -1588,7 +2423,7 @@ onBeforeUnmount(() => {
 }
 
 .group-rail {
-  width: 264px;
+  position: relative;
   flex-shrink: 0;
   background: var(--surface-card);
   border-right: 1px solid var(--border-subtle);
@@ -1598,8 +2433,101 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.rail-search-wrap {
-  padding: 12px 12px 8px;
+.rail-header {
+  padding: 12px 10px 6px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rail-header-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rail-header-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.rail-header-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: oklch(0.95 0.008 250);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.rail-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rail-icon-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 120ms, color 120ms;
+}
+
+.rail-icon-btn:hover {
+  background: oklch(0.945 0.008 250);
+  color: var(--text-primary);
+}
+
+.rail-icon-btn.is-brand {
+  color: var(--brand-primary);
+}
+
+.rail-icon-btn.is-brand:hover {
+  background: var(--brand-soft);
+}
+
+.rail-expand-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.rail-expand-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.rail-top-dock {
+  padding: 4px 12px 10px;
+  border-bottom: 1px solid oklch(0.945 0.006 250);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .rail-search-box {
@@ -1626,7 +2554,7 @@ onBeforeUnmount(() => {
 .rail-search-icon {
   color: var(--text-muted);
   flex-shrink: 0;
-  margin-right: 7px;
+  margin-right: 6px;
 }
 
 .rail-search-input {
@@ -1635,7 +2563,7 @@ onBeforeUnmount(() => {
   border: none;
   outline: none;
   background: transparent;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-primary);
   font-family: inherit;
 }
@@ -1644,11 +2572,17 @@ onBeforeUnmount(() => {
   color: var(--text-muted);
 }
 
+.rail-search-hits {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
 .rail-search-clear {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1;
   padding: 0 2px;
   cursor: pointer;
@@ -1658,51 +2592,162 @@ onBeforeUnmount(() => {
   color: var(--text-primary);
 }
 
-.rail-section-quick {
-  padding: 2px 10px 8px;
+.rail-quick-chips {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.rail-chip {
+  height: 24px;
+  max-width: 100%;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 120ms var(--ease-out-expo),
+    border-color 120ms var(--ease-out-expo),
+    color 120ms var(--ease-out-expo);
+}
+
+.rail-chip:hover {
+  background: oklch(0.97 0.006 250);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.rail-chip.is-active {
+  background: var(--brand-soft);
+  border-color: oklch(0.82 0.075 256);
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.rail-chip-ico {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.rail-chip-star {
+  flex-shrink: 0;
+  color: #f59e0b;
+}
+
+.rail-chip-text {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-chip-num {
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+
+.rail-chip-unpin {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 1px;
+  margin-left: 1px;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 110ms, color 110ms;
+}
+
+.rail-chip-unpin:hover {
+  opacity: 1;
+  color: var(--text-primary);
+}
+
+.rail-search-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 1px 2px 0;
+}
+
+.rail-breadcrumb-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+}
+
+.rail-back-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 120ms, border-color 120ms, color 120ms;
+}
+
+.rail-back-btn:hover {
+  background: var(--brand-soft);
+  border-color: oklch(0.82 0.075 256);
+  color: var(--brand-primary);
+}
+
+.rail-breadcrumb-trail {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 2px;
 }
 
-.rail-section-head {
-  padding: 8px 14px 6px;
-  border-top: 1px solid oklch(0.945 0.006 250);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.rail-section-title {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-}
-
-.rail-section-count {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.rail-icon-btn {
-  width: 22px;
-  height: 22px;
+.rail-crumb-btn {
+  max-width: 118px;
+  padding: 2px 5px;
   border: none;
   border-radius: 5px;
   background: transparent;
-  color: var(--text-muted);
-  display: grid;
-  place-items: center;
+  color: var(--brand-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
   cursor: pointer;
-  transition: background-color 120ms, color 120ms;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 110ms, color 110ms;
 }
 
-.rail-icon-btn:hover {
-  background: oklch(0.94 0.01 250);
+.rail-crumb-btn:hover {
+  background: oklch(0.955 0.015 256);
+}
+
+.rail-crumb-btn.is-current {
   color: var(--text-primary);
+  font-weight: 600;
+}
+
+.rail-crumb-sep {
+  font-size: 11px;
+  color: var(--text-muted);
+  user-select: none;
 }
 
 .is-spin {
@@ -1719,185 +2764,8 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 2px 10px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.rail-tree-item {
-  position: relative;
-}
-
-.tree-guide-line {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(10px + var(--depth) * 16px - 10px);
-  width: 1px;
-  background: oklch(0.92 0.008 250);
-  pointer-events: none;
-}
-
-.rail-row {
-  position: relative;
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  text-align: left;
-  transition:
-    background-color 120ms var(--ease-out-expo),
-    color 120ms var(--ease-out-expo);
-}
-
-.rail-row.is-child {
-  min-height: 33px;
-  font-size: 12.5px;
-}
-
-.rail-row:hover {
-  background: oklch(0.965 0.008 250);
-  color: var(--text-primary);
-}
-
-.rail-row.is-active {
-  background: oklch(0.955 0.025 256);
-  color: var(--brand-primary);
-  font-weight: 600;
-}
-
-.rail-row.is-active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 7px;
-  bottom: 7px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--brand-primary);
-}
-
-.tree-caret-slot {
-  width: 14px;
-  height: 18px;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  margin-right: -3px;
-  color: var(--text-muted);
-  border-radius: 4px;
-}
-
-.tree-caret-slot.is-clickable:hover {
-  background: oklch(0.9 0.015 250);
-  color: var(--text-primary);
-}
-
-.tree-caret {
-  transition: transform 150ms var(--ease-out-expo);
-}
-
-.tree-caret.is-collapsed {
-  transform: rotate(-90deg);
-}
-
-.rail-overview-icon {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: oklch(0.945 0.012 250);
-  color: var(--text-secondary);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-
-.rail-row.is-active .rail-overview-icon {
-  background: var(--brand-primary);
-  color: #ffffff;
-}
-
-.group-avatar {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  font-size: 11.5px;
-  font-weight: 700;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  letter-spacing: -0.02em;
-}
-
-.rail-sub-icon {
-  width: 20px;
-  height: 20px;
-  display: grid;
-  place-items: center;
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.rail-row.is-active .rail-sub-icon {
-  color: var(--brand-primary);
-}
-
-.rail-row-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  line-height: 1.3;
-}
-
-.rail-row-title {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.rail-row-sub {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-top: 1px;
-}
-
-.rail-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: oklch(0.95 0.008 250);
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.rail-row.is-active .rail-badge {
-  background: #ffffff;
-  color: var(--brand-primary);
+  overflow-x: hidden;
+  padding: 8px 8px 12px;
 }
 
 .rail-empty {
@@ -1905,6 +2773,74 @@ onBeforeUnmount(() => {
   text-align: center;
   font-size: 12.5px;
   color: var(--text-muted);
+}
+
+.rail-empty.is-compact {
+  padding: 18px 10px;
+}
+
+.rail-footer {
+  height: 32px;
+  padding: 0 12px;
+  border-top: 1px solid oklch(0.945 0.006 250);
+  background: oklch(0.992 0.003 250);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rail-footer-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-footer-back {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 5px;
+  color: var(--brand-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background-color 110ms;
+}
+
+.rail-footer-back:hover {
+  background: var(--brand-soft);
+}
+
+.rail-footer-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.rail-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+  z-index: 6;
+  background: transparent;
+  transition: background-color 140ms;
+}
+
+.rail-resizer:hover,
+.rail-resizer.is-dragging {
+  background: oklch(0.6 0.18 258 / 0.28);
 }
 
 .content-pane {
@@ -1928,7 +2864,6 @@ onBeforeUnmount(() => {
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
 .toolbar-row {
@@ -1973,6 +2908,17 @@ onBeforeUnmount(() => {
   user-select: none;
 }
 
+.repo-group-folder-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: oklch(0.945 0.014 252);
+  color: oklch(0.46 0.08 256);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
 .collapse-chevron {
   color: var(--text-muted);
   transition: transform 150ms var(--ease-out-expo);
@@ -1987,8 +2933,8 @@ onBeforeUnmount(() => {
   max-width: 100%;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 9px;
+  gap: 5px;
+  padding: 2px 8px;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
   background: oklch(0.985 0.004 250);
@@ -2002,13 +2948,6 @@ onBeforeUnmount(() => {
   border-color: var(--brand-primary);
   color: var(--brand-primary);
   background: var(--brand-soft);
-}
-
-.group-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
 }
 
 .repo-name-btn {
@@ -2030,6 +2969,27 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: flex-end;
   padding-top: 12px;
+}
+
+.path-preview-box {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: oklch(0.972 0.006 250);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  word-break: break-all;
+  line-height: 1.45;
+}
+
+.import-section-box {
+  padding: 12px;
+  border-radius: 9px;
+  background: oklch(0.98 0.006 250);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 16px;
 }
 
 .drawer-repo-meta {

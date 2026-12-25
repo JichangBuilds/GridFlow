@@ -9,6 +9,11 @@ import {
   isWorkItemOverdue
 } from '@proj-manager/shared'
 import { computeLifecycleTimestampPatch, toDbDateOnly } from '../src/modules/work-items/service.ts'
+import {
+  buildUtcDateRangeForMonth,
+  buildUtcDateRangeForYear,
+  buildWorkItemWhere
+} from '../src/modules/work-items/query.ts'
 import { carryOverSchema } from '../src/modules/sprints/carry-over.ts'
 import { buildExcelExportBuffer, buildMarkdownReport } from '../src/modules/excel/exporter.ts'
 import { sortMyWorkItems, sortRiskWorkItems } from '../src/modules/workbench/routes.ts'
@@ -111,8 +116,53 @@ test('computeLifecycleTimestampPatch 正确维护 completedAt 与 releasedAt', (
   assert.deepEqual(computeLifecycleTimestampPatch('IN_PROGRESS', 'RELEASED', null, null, t1), { completedAt: t1, releasedAt: t1 })
   assert.deepEqual(computeLifecycleTimestampPatch('PENDING_RELEASE', 'RELEASED', t1, null, t2), { releasedAt: t2 })
 
-  // 已上线退回未完成态 -> 清空 completedAt，不抹掉已有 releasedAt
-  assert.deepEqual(computeLifecycleTimestampPatch('RELEASED', 'IN_PROGRESS', t1, t2, t2), { completedAt: null })
+  // 已上线退回未完成态 -> 同时清空 completedAt 与 releasedAt，便于后续重新上线准确记录上线时间
+  assert.deepEqual(computeLifecycleTimestampPatch('RELEASED', 'IN_PROGRESS', t1, t2, t2), {
+    completedAt: null,
+    releasedAt: null
+  })
+  // 退回后再次上线 -> 记录新的 completedAt 与 releasedAt
+  const t3 = new Date('2026-12-22T09:00:00.000Z')
+  assert.deepEqual(computeLifecycleTimestampPatch('IN_PROGRESS', 'RELEASED', null, null, t3), {
+    completedAt: t3,
+    releasedAt: t3
+  })
+})
+
+test('buildWorkItemWhere：按月/年筛选 @db.Date 使用精确 UTC 零点边界，并拦截非法枚举参数返回 400', () => {
+  const mRange = buildUtcDateRangeForMonth('2026-12')
+  assert.equal(mRange?.start.toISOString(), '2026-12-01T00:00:00.000Z')
+  assert.equal(mRange?.end.toISOString(), '2026-12-31T00:00:00.000Z')
+  assert.equal(buildUtcDateRangeForMonth('2026-02')?.end.toISOString(), '2026-02-28T00:00:00.000Z')
+  assert.equal(buildUtcDateRangeForMonth('2024-02')?.end.toISOString(), '2024-02-29T00:00:00.000Z')
+  assert.equal(buildUtcDateRangeForMonth('2026-13'), null)
+
+  const yRange = buildUtcDateRangeForYear('2026')
+  assert.equal(yRange?.start.toISOString(), '2026-01-01T00:00:00.000Z')
+  assert.equal(yRange?.end.toISOString(), '2026-12-31T00:00:00.000Z')
+
+  const whereMonth = buildWorkItemWhere({ month: '2026-12' }, 1)
+  const monthOr = whereMonth.AND?.[0]?.OR
+  assert.equal(monthOr?.[0]?.sprint?.startDate?.gte?.toISOString(), '2026-12-01T00:00:00.000Z')
+  assert.equal(monthOr?.[0]?.sprint?.startDate?.lte?.toISOString(), '2026-12-31T00:00:00.000Z')
+
+  const whereYear = buildWorkItemWhere({ year: '2026' }, 1)
+  const yearOr = whereYear.AND?.[0]?.OR
+  assert.equal(yearOr?.[0]?.sprint?.startDate?.gte?.toISOString(), '2026-01-01T00:00:00.000Z')
+  assert.equal(yearOr?.[0]?.sprint?.startDate?.lte?.toISOString(), '2026-12-31T00:00:00.000Z')
+
+  assert.throws(
+    () => buildWorkItemWhere({ statuses: 'INVALID_STATUS' }, 1),
+    (err) => err?.statusCode === 400 && err?.code === 'INVALID_QUERY_ENUM'
+  )
+  assert.throws(
+    () => buildWorkItemWhere({ types: 'REQ,BAD_TYPE' }, 1),
+    (err) => err?.statusCode === 400 && err?.code === 'INVALID_QUERY_ENUM'
+  )
+  assert.throws(
+    () => buildWorkItemWhere({ priorities: 'P9' }, 1),
+    (err) => err?.statusCode === 400 && err?.code === 'INVALID_QUERY_ENUM'
+  )
 })
 
 test('carryOverSchema 默认保留原截止日期并校验合法策略', () => {
@@ -175,7 +225,7 @@ test('Excel 导出包含截止日期列，Markdown 报告仅给未完成设截�
     {
       id: 1,
       code: 'REQ-20261220-000001',
-      project: { name: '医院端', color: '#2563eb' },
+      project: { name: '核心平台', color: '#2563eb' },
       moduleName: '登录',
       type: 'REQ',
       description: '完成截止日测试任务',
@@ -191,7 +241,7 @@ test('Excel 导出包含截止日期列，Markdown 报告仅给未完成设截�
     {
       id: 2,
       code: 'REQ-20261110-000002',
-      project: { name: '医院端', color: '#2563eb' },
+      project: { name: '核心平台', color: '#2563eb' },
       moduleName: '历史',
       type: 'REQ',
       description: '历史完成无截止日任务',

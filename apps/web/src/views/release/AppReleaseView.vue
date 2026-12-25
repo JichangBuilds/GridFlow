@@ -23,7 +23,6 @@ import {
   APP_RELEASE_PACKAGE_STATUS_LIST,
   APP_RELEASE_PACKAGE_TYPE_LIST,
   APP_RELEASE_PLATFORM_LIST,
-  canOperateAppReleasePackageLifecycle,
   formatFileSize,
   getAppReleasePackageStatusMeta,
   getAppReleasePackageTypeMeta,
@@ -47,9 +46,7 @@ const auth = useAuthStore()
 const workspace = useWorkspaceStore()
 
 const canManage = computed(() => auth.can('release:app:manage'))
-const canOperatePackageLifecycle = computed(
-  () => canManage.value && canOperateAppReleasePackageLifecycle(auth.user?.username)
-)
+const canOperatePackageLifecycle = computed(() => auth.can('release:app:lifecycle'))
 
 // ==================== Applications State ====================
 const appsLoading = ref(false)
@@ -477,7 +474,7 @@ function canEditPackage(pkg: AppReleasePackageDTO): boolean {
 
 function openEditPackage(pkg: AppReleasePackageDTO) {
   if (!canEditPackage(pkg)) {
-    ElMessage.warning('仅发布专人可编辑非草稿或曾发布过的版本包')
+    ElMessage.warning('当前账号缺少「发布、回滚与删除版本包」权限，不可编辑非草稿或曾发布过的版本包')
     return
   }
   hydratingPkgForm = true
@@ -1489,7 +1486,7 @@ function formatTime(iso: string | null) {
             {{
               canOperatePackageLifecycle
                 ? '创建后立即发布生效（取消勾选则保存为草稿，稍后再发布）'
-                : '创建后立即发布生效（仅发布专人可操作，当前将保存为草稿）'
+                : '创建后立即发布生效（需具备「发布、回滚与删除版本包」权限，当前将保存为草稿）'
             }}
           </el-checkbox>
         </el-form-item>

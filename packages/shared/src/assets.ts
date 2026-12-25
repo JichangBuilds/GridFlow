@@ -1,3 +1,5 @@
+import type { ServiceLinkedDatabaseDTO } from './databases.js'
+
 export const ASSET_ENV_LIST = ['PROD', 'STAGING', 'TEST', 'GRAY'] as const
 export const ASSET_PANEL_TYPE_LIST = ['ONE_PANEL', 'BT', 'NONE'] as const
 export const ASSET_SERVER_STATUS_LIST = ['ACTIVE', 'DEPRECATED'] as const
@@ -60,10 +62,11 @@ export const assetTitles = {
   cloudAccounts: '云账号'
 }
 export type AssetKind = keyof typeof assetTitles
-export type AssetPageKind = AssetKind | 'domains'
+export type AssetPageKind = AssetKind | 'domains' | 'databases'
 export const assetPageTitles: Record<AssetPageKind, string> = {
   ...assetTitles,
-  domains: '域名与解析'
+  domains: '域名与解析',
+  databases: '数据库管理'
 }
 export const assetPaths = {
   servers: 'servers',
@@ -72,13 +75,32 @@ export const assetPaths = {
   cloudAccounts: 'cloud-accounts'
 }
 export const assetPagePath = (kind: AssetPageKind) =>
-  '/assets/' + (kind === 'domains' ? 'domains' : kind === 'miniPrograms' ? 'miniprograms' : assetPaths[kind])
+  '/assets/' +
+  (kind === 'domains'
+    ? 'domains'
+    : kind === 'databases'
+      ? 'databases'
+      : kind === 'miniPrograms'
+        ? 'miniprograms'
+        : assetPaths[kind])
 export type AssetUrgency = 'NONE' | 'EXPIRED' | 'URGENT' | 'WARNING' | 'EXPIRING' | 'NORMAL'
 export interface AssetSummary {
-  servers: { total: number; active: number; deprecated: number; expiringCount: number; expiredCount: number }
-  services: { total: number; hostCount: number }
+  servers: {
+    total: number
+    active: number
+    deprecated: number
+    expiringCount: number
+    expiredCount: number
+    byEnv?: Partial<Record<AssetEnv, number>>
+  }
+  services: {
+    total: number
+    hostCount: number
+    hosts?: Array<{ hostIp: string; serverId: number | null; serverName: string | null; count: number }>
+  }
   miniPrograms: { total: number; expiringCount: number; expiredCount: number }
   domains: { total: number; active: number; expiringCount: number; expiredCount: number; accountCount: number }
+  databases: { total: number; onlineCount: number; failedCount: number; prodCount: number }
   cloudAccounts: { total: number } | null
 }
 interface AssetBase {
@@ -121,7 +143,8 @@ export interface AssetServiceDTO extends ProjectAsset {
   redisHost: string | null
   redisDb: number | null
   env: AssetEnv
-  server: { id: number; name: string; ip: string; purpose: string } | null
+  server: { id: number; name: string; ip: string; purpose: string; env?: AssetEnv } | null
+  databases?: ServiceLinkedDatabaseDTO[]
 }
 export interface AssetMiniProgramDTO extends ProjectAsset {
   customerName: string

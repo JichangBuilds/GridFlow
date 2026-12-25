@@ -426,7 +426,13 @@ async function save() {
 
             <el-form-item label="客户对接负责人">
               <el-select v-model="form.ownerId" clearable filterable placeholder="选择内部对接人" class="w-full">
-                <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
+                <el-option
+                  v-if="form.ownerId && !workspace.memberUsers.some((u) => u.id === form.ownerId)"
+                  :label="workspace.users.find((u) => u.id === form.ownerId)?.realName || String(form.ownerId)"
+                  :value="form.ownerId"
+                  style="display: none"
+                />
+                <el-option v-for="u in workspace.memberUsers" :key="u.id" :label="u.realName" :value="u.id" />
               </el-select>
             </el-form-item>
           </div>
@@ -466,7 +472,7 @@ async function save() {
                   关联研发需求全部「已上线」时，自动标记客户反馈为「已上线」
                 </div>
                 <div class="text-[11px] text-slate-500 mt-0.5">
-                  SaaS 客户建议开启；私有化部署客户（如医院现场升级）建议关闭，停留在「处理中」待出版本发布单后批量上线。
+                  SaaS 客户建议开启；私有化部署客户（如客户现场升级）建议关闭，停留在「处理中」待出版本发布单后批量上线。
                 </div>
               </div>
               <el-switch v-model="form.autoReleaseOnWorkItemsDone" />
@@ -475,7 +481,7 @@ async function save() {
 
           <div v-if="!isEditing" class="mt-4">
             <div class="flex items-center justify-between mb-2">
-              <span class="text-xs font-semibold text-slate-700">初始专题页签（可选，如 医院端 / ERP）</span>
+              <span class="text-xs font-semibold text-slate-700">初始专题页签（可选，如 核心平台 / ERP）</span>
               <el-button size="small" link type="primary" :icon="Plus" @click="addDraftSection">
                 添加专题
               </el-button>

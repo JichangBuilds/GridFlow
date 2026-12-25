@@ -43,6 +43,12 @@ export const ASSET_VIEW_META: Record<
     createLabel: '手工登记域名',
     searchPlaceholder: '搜索域名、所属主体、备注...'
   },
+  databases: {
+    title: '数据库管理',
+    subtitle: '加密托管数据库连接信息与 SSH 隧道、双向关联后端服务，提供受控只读/读写 SQL 查询工作台',
+    createLabel: '新增数据库',
+    searchPlaceholder: '搜索连接名、主机地址、库名、账号或关联服务...'
+  },
   cloudAccounts: {
     title: '云账号',
     subtitle: '仅管理员可见 · 集中保管各云厂商主账号与子账号控制台入口、登录凭据及阿里云 OpenAPI 配置',
@@ -293,6 +299,7 @@ export function getUrgencyMeta(
 export const AUDIT_TARGET_LABELS: Record<string, string> = {
   SERVER: '服务器与面板',
   SERVICE: '服务与端口',
+  DATABASE: '数据库管理',
   MINI_PROGRAM: '微信小程序',
   CLOUD_ACCOUNT: '云账号',
   DOMAIN: '域名台账',
@@ -410,6 +417,36 @@ export const AUDIT_ACTION_META: Record<string, PillPalette & { sensitive?: boole
     border: '#fca5a5',
     dot: '#dc2626',
     sensitive: true
+  },
+  TEST_CONNECTION: {
+    label: '连通性测试',
+    color: '#0369a1',
+    bg: '#f0f9ff',
+    border: '#bae6fd',
+    dot: '#0284c7'
+  },
+  SQL_WRITE: {
+    label: 'SQL 写操作',
+    color: '#b91c1c',
+    bg: '#fef2f2',
+    border: '#fca5a5',
+    dot: '#dc2626',
+    sensitive: true
+  },
+  SQL_EXPORT: {
+    label: '导出查询结果',
+    color: '#c2410c',
+    bg: '#fff7ed',
+    border: '#fdba74',
+    dot: '#ea580c',
+    sensitive: true
+  },
+  DICT_EXPORT: {
+    label: '导出数据字典',
+    color: '#0f766e',
+    bg: '#f0fdfa',
+    border: '#99f6e4',
+    dot: '#0d9488'
   }
 }
 

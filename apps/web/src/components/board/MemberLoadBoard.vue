@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Paperclip, Picture } from '@element-plus/icons-vue'
-import { getStatusMeta, parseRichContent, type WorkItemDTO } from '@proj-manager/shared'
+import { getStatusMeta, isAdminUser, parseRichContent, type WorkItemDTO } from '@proj-manager/shared'
+import { useWorkspaceStore } from '@/stores/workspace'
 import CarryOverBadge from '@/components/common/CarryOverBadge.vue'
 import DueDateBadge from '@/components/common/DueDateBadge.vue'
+
+const workspace = useWorkspaceStore()
 
 const props = defineProps<{
   items: WorkItemDTO[]
@@ -31,6 +34,12 @@ const memberColumns = computed<MemberColumn[]>(() => {
   const map = new Map<string, MemberColumn>()
 
   for (const item of props.items) {
+    if (
+      item.ownerId !== null &&
+      (isAdminUser(item.owner) || workspace.adminUserIdSet.has(item.ownerId))
+    ) {
+      continue
+    }
     const key = item.ownerId ? String(item.ownerId) : 'unassigned'
     const name = item.owner?.realName || '未分配'
     if (!map.has(key)) {

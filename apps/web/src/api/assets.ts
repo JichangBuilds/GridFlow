@@ -45,8 +45,9 @@ export const assetApi = {
   async remove(kind: AssetKind, id: number) {
     await apiClient.delete(endpoint(kind) + '/' + id)
   },
-  async reveal(kind: AssetKind, id: number, field: string, action: 'VIEW' | 'COPY') {
-    return (await apiClient.post<{ value: string }>(endpoint(kind) + '/' + id + '/reveal', { field, action }))
+  async reveal(kind: AssetKind | 'databases', id: number, field: string, action: 'VIEW' | 'COPY') {
+    const base = kind === 'databases' ? '/assets/databases' : endpoint(kind)
+    return (await apiClient.post<{ value: string }>(base + '/' + id + '/reveal', { field, action }))
       .data.value
   },
   async completeReview(id: number, nextReviewDate?: string) {

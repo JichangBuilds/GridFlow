@@ -122,7 +122,7 @@ async function copy() {
   place-items: center;
   cursor: pointer;
   flex-shrink: 0;
-  opacity: 0.5;
+  opacity: var(--copy-btn-idle-opacity, 0.5);
   transition:
     opacity 120ms var(--ease-out-expo),
     background-color 120ms var(--ease-out-expo),

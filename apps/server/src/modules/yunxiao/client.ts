@@ -4,6 +4,11 @@ import type {
   YunxiaoChangeRequestDTO,
   YunxiaoCodeGroupDTO,
   YunxiaoCommitDTO,
+  YunxiaoCreateCodeGroupPayload,
+  YunxiaoCreatePipelinePayload,
+  YunxiaoCreatePipelineResultDTO,
+  YunxiaoCreateRepoPayload,
+  YunxiaoHostGroupDTO,
   YunxiaoOrganizationDTO,
   YunxiaoPipelineDetailDTO,
   YunxiaoPipelineDTO,
@@ -17,6 +22,7 @@ import type {
   YunxiaoPipelineSourceDTO,
   YunxiaoPipelineStageDTO,
   YunxiaoRepoDTO,
+  YunxiaoServiceConnectionDTO,
   YunxiaoUserProfileDTO,
   YunxiaoVMDeployMachineDTO,
   YunxiaoVMDeploySummaryDTO
@@ -149,6 +155,14 @@ async function yunxiaoRequest<T>(
         response.status
       )
     }
+    if (response.status === 400 || response.status === 409 || response.status === 422) {
+      throw new YunxiaoApiError(
+        422,
+        upstreamMsg || `云效请求参数校验失败（HTTP ${response.status}）`,
+        'YUNXIAO_INVALID_PARAMS',
+        response.status
+      )
+    }
     if (response.status === 429) {
       throw new YunxiaoApiError(429, '云效 OpenAPI 调用过于频繁，请稍后再试', 'YUNXIAO_RATE_LIMITED', response.status)
     }
@@ -178,6 +192,13 @@ function asString(val: unknown): string | null {
     return t.length > 0 ? t : null
   }
   if (typeof val === 'number' && Number.isFinite(val)) return String(val)
+  return null
+}
+
+function asRawNonEmptyString(val: unknown): string | null {
+  if (typeof val === 'string' && val.trim().length > 0) {
+    return val
+  }
   return null
 }
 
@@ -375,6 +396,128 @@ function normalizeRepoRow(r: Record<string, unknown>, orgId: string): YunxiaoRep
   }
 }
 
+function normalizeCodeGroupRow(
+  row: Record<string, unknown>,
+  orgId: string
+): YunxiaoCodeGroupDTO | null {
+  const id = asString(row.id) || asString(row.namespaceId) || ''
+  if (!id) return null
+
+  const resourceType = (asString(row.type) || asString(row.resourceType) || '').toLowerCase()
+  if (resourceType === 'user') return null
+
+  const pathWithNamespace =
+    asString(row.pathWithNamespace) || asString(row.fullPath) || asString(row.path) || ''
+  const path = asString(row.path) || pathWithNamespace.split('/').pop() || ''
+  const name = asString(row.name) || path || `代码组 #${id}`
+
+  // Skip org root namespace entry itself
+  const segs = pathWithNamespace
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const isOrgRoot =
+    pathWithNamespace === orgId ||
+    path === orgId ||
+    (segs.length === 1 && (segs[0] === orgId || /^[a-f0-9]{24}$/i.test(segs[0])))
+  if (isOrgRoot) return null
+
+  const relSegs =
+    segs.length > 1 && (segs[0] === orgId || /^[a-f0-9]{24}$/i.test(segs[0]))
+      ? segs.slice(1)
+      : segs
+  const nameWithNs = asString(row.nameWithNamespace) || asString(row.fullName) || ''
+  const nameSegs = nameWithNs
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const relNameSegs =
+    nameSegs.length > relSegs.length
+      ? nameSegs.slice(nameSegs.length - relSegs.length)
+      : nameSegs.length === relSegs.length && nameSegs.length > 0
+        ? nameSegs
+        : relSegs
+  const displayPath = relNameSegs.join(' / ') || name
+  const depth = Math.max(0, relSegs.length - 1)
+  const webUrl =
+    asString(row.webUrl) ||
+    (pathWithNamespace ? `https://codeup.aliyun.com/${pathWithNamespace}` : null)
+
+  return {
+    id,
+    name,
+    path,
+    pathWithNamespace,
+    displayPath,
+    parentId: asString(row.parentId),
+    depth,
+    visibility: normalizeVisibility(row),
+    description: asString(row.description),
+    webUrl,
+    repoCount: asNumber(row.projectCount) ?? asNumber(row.repoCount) ?? undefined
+  }
+}
+
+async function fetchCodeupNamespacesPage(
+  apiBaseUrl: string,
+  token: string,
+  prefix: string,
+  parentId?: string
+): Promise<Record<string, unknown>[]> {
+  const rawAll: Record<string, unknown>[] = []
+  const perPage = 100
+  const maxPages = parentId ? 2 : 5
+  for (let page = 1; page <= maxPages; page++) {
+    const { data, headers } = await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/namespaces`, {
+      query: { page, perPage, parentId },
+      timeoutMs: parentId ? 4000 : 12000
+    })
+    const rows = extractArray(data, ['namespaces', 'groups', 'result', 'items', 'data'])
+    rawAll.push(...rows)
+    const totalPages = asNumber(headers.get('x-total-pages'))
+    const nextPage = asNumber(headers.get('x-next-page'))
+    if (rows.length < perPage || (totalPages !== null && page >= totalPages) || nextPage === 0) {
+      break
+    }
+  }
+  return rawAll
+}
+
+function getRelativeGroupPath(pathWithNamespace: string, orgId: string): string {
+  const segs = pathWithNamespace
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (segs.length > 1 && (segs[0] === orgId || /^[a-f0-9]{24}$/i.test(segs[0]))) {
+    return segs.slice(1).join('/')
+  }
+  return segs.join('/')
+}
+
+async function fetchAccessibleReposForCounts(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string
+): Promise<YunxiaoRepoDTO[]> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'codeup', orgId)
+  const all: YunxiaoRepoDTO[] = []
+  const perPage = 100
+  for (let page = 1; page <= 3; page++) {
+    const { data, headers } = await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/repositories`, {
+      query: { page, perPage, archived: false },
+      timeoutMs: 5000
+    })
+    const rows = extractArray(data, ['repositories', 'result', 'items', 'data'])
+    all.push(...rows.map((r) => normalizeRepoRow(r, orgId)))
+    const totalPages = asNumber(headers.get('x-total-pages'))
+    const nextPage = asNumber(headers.get('x-next-page'))
+    if (rows.length < perPage || (totalPages !== null && page >= totalPages) || nextPage === 0) {
+      break
+    }
+  }
+  return all
+}
+
 export async function listYunxiaoCodeGroups(
   apiBaseUrl: string,
   token: string,
@@ -383,76 +526,81 @@ export async function listYunxiaoCodeGroups(
   const prefix = buildOrgPrefix(apiBaseUrl, 'codeup', orgId)
 
   try {
-    const rawAll: Record<string, unknown>[] = []
-    const perPage = 100
-    for (let page = 1; page <= 5; page++) {
-      const { data, headers } = await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/namespaces`, {
-        query: { page, perPage }
-      })
-      const rows = extractArray(data, ['namespaces', 'groups', 'result', 'items', 'data'])
-      rawAll.push(...rows)
-      const totalPages = asNumber(headers.get('x-total-pages'))
-      const nextPage = asNumber(headers.get('x-next-page'))
-      if (rows.length < perPage || (totalPages !== null && page >= totalPages) || nextPage === 0) {
-        break
-      }
-    }
-
+    const rawAll = await fetchCodeupNamespacesPage(apiBaseUrl, token, prefix)
     const mapped: YunxiaoCodeGroupDTO[] = []
     const seenIds = new Set<string>()
 
-    for (const row of rawAll) {
-      const id = asString(row.id) || ''
-      if (!id || seenIds.has(id)) continue
-      const pathWithNamespace = asString(row.pathWithNamespace) || asString(row.path) || ''
-      const path = asString(row.path) || pathWithNamespace.split('/').pop() || ''
-      const name = asString(row.name) || path || `代码组 #${id}`
-
-      // Skip org root namespace entry itself
-      const segs = pathWithNamespace
-        .split('/')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      const isOrgRoot =
-        pathWithNamespace === orgId ||
-        path === orgId ||
-        (segs.length === 1 && (segs[0] === orgId || /^[a-f0-9]{24}$/i.test(segs[0])))
-      if (isOrgRoot) continue
-
-      seenIds.add(id)
-      const relSegs =
-        segs.length > 1 && (segs[0] === orgId || /^[a-f0-9]{24}$/i.test(segs[0]))
-          ? segs.slice(1)
-          : segs
-      const nameWithNs = asString(row.nameWithNamespace) || ''
-      const nameSegs = nameWithNs
-        .split('/')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      const relNameSegs = nameSegs.length > relSegs.length ? nameSegs.slice(nameSegs.length - relSegs.length) : relSegs
-      const displayPath = relNameSegs.join(' / ') || name
-      const depth = Math.max(0, relSegs.length - 1)
-      const webUrl =
-        asString(row.webUrl) ||
-        (pathWithNamespace ? `https://codeup.aliyun.com/${pathWithNamespace}` : null)
-
-      mapped.push({
-        id,
-        name,
-        path,
-        pathWithNamespace,
-        displayPath,
-        parentId: asString(row.parentId),
-        depth,
-        visibility: normalizeVisibility(row),
-        description: asString(row.description),
-        webUrl,
-        repoCount: asNumber(row.projectCount) ?? asNumber(row.repoCount) ?? undefined
-      })
+    const ingestRows = (rows: Record<string, unknown>[], fallbackParentId?: string) => {
+      const added: YunxiaoCodeGroupDTO[] = []
+      for (const row of rows) {
+        const normalized = normalizeCodeGroupRow(row, orgId)
+        if (!normalized || seenIds.has(normalized.id)) continue
+        if (!normalized.parentId && fallbackParentId) {
+          normalized.parentId = fallbackParentId
+        }
+        seenIds.add(normalized.id)
+        mapped.push(normalized)
+        added.push(normalized)
+      }
+      return added
     }
 
-    mapped.sort((a, b) => a.pathWithNamespace.localeCompare(b.pathWithNamespace, 'zh-CN'))
+    ingestRows(rawAll)
+
+    // Codeup ListNamespaces without parentId may only return top-level groups in some editions.
+    // If no nested group was returned, probe child namespaces bounded to depth 3 / max 30 requests.
+    const alreadyNested = mapped.some((g) => g.depth > 0 || (g.parentId && seenIds.has(g.parentId)))
+    if (mapped.length > 0 && !alreadyNested) {
+      let frontier = mapped.filter((g) => /^\d+$/.test(g.id)).map((g) => g.id)
+      let probed = 0
+      const MAX_PROBES = 30
+      for (let level = 0; level < 2 && frontier.length > 0 && probed < MAX_PROBES; level++) {
+        const batch = frontier.slice(0, MAX_PROBES - probed)
+        probed += batch.length
+        const nextFrontier: string[] = []
+        await runWithConcurrency(batch, 5, async (pid) => {
+          try {
+            const childRows = await fetchCodeupNamespacesPage(apiBaseUrl, token, prefix, pid)
+            const added = ingestRows(childRows, pid)
+            for (const ch of added) {
+              if (/^\d+$/.test(ch.id)) nextFrontier.push(ch.id)
+            }
+          } catch {
+            // Ignore permission/404 errors on individual child namespace probes
+          }
+        })
+        frontier = nextFrontier
+      }
+    }
+
     if (mapped.length > 0) {
+      // Best-effort backfill of direct repo counts if ListNamespaces omitted projectCount/repoCount
+      const needsCounts = mapped.some((g) => g.repoCount === undefined)
+      if (needsCounts) {
+        try {
+          const accessibleRepos = await fetchAccessibleReposForCounts(apiBaseUrl, token, orgId)
+          const countById = new Map<string, number>()
+          const countByRelPath = new Map<string, number>()
+          for (const repo of accessibleRepos) {
+            if (repo.namespaceId) {
+              countById.set(repo.namespaceId, (countById.get(repo.namespaceId) ?? 0) + 1)
+            }
+            if (repo.groupPath) {
+              countByRelPath.set(repo.groupPath, (countByRelPath.get(repo.groupPath) ?? 0) + 1)
+            }
+          }
+          for (const g of mapped) {
+            if (g.repoCount === undefined) {
+              const relPath = getRelativeGroupPath(g.pathWithNamespace, orgId)
+              g.repoCount = countById.get(g.id) ?? countByRelPath.get(relPath) ?? 0
+            }
+          }
+        } catch {
+          // Repo count enrichment is strictly best-effort
+        }
+      }
+
+      mapped.sort((a, b) => a.pathWithNamespace.localeCompare(b.pathWithNamespace, 'zh-CN'))
       return { items: mapped, source: 'api' }
     }
   } catch {
@@ -508,6 +656,124 @@ export async function listYunxiaoCodeGroups(
     a.displayPath.localeCompare(b.displayPath, 'zh-CN')
   )
   return { items: derivedItems, source: 'derived' }
+}
+
+export async function createYunxiaoCodeGroup(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  payload: YunxiaoCreateCodeGroupPayload
+): Promise<YunxiaoCodeGroupDTO> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'codeup', orgId)
+  const body: Record<string, unknown> = {
+    name: payload.name.trim(),
+    path: payload.path.trim(),
+    visibility: payload.visibility || 'private'
+  }
+  if (payload.description?.trim()) {
+    body.description = payload.description.trim()
+  }
+  const trimmedParent = payload.parentId?.trim()
+  if (trimmedParent && /^\d+$/.test(trimmedParent)) {
+    body.parentId = Number(trimmedParent)
+  }
+
+  const { data } = await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/groups`, {
+    method: 'POST',
+    body
+  })
+
+  const root = asRecord(data)
+  const raw =
+    root.group && typeof root.group === 'object'
+      ? asRecord(root.group)
+      : root.result && typeof root.result === 'object'
+        ? asRecord(root.result)
+        : root
+
+  const normalized = normalizeCodeGroupRow(raw, orgId)
+  if (normalized) {
+    if (normalized.repoCount === undefined) normalized.repoCount = 0
+    return normalized
+  }
+
+  const fallbackId = asString(raw.id) || asString(raw.namespaceId) || `tmp:${payload.path.trim()}`
+  const fallbackPath = `${orgId}/${payload.path.trim()}`
+  return {
+    id: fallbackId,
+    name: payload.name.trim(),
+    path: payload.path.trim(),
+    pathWithNamespace: fallbackPath,
+    displayPath: payload.name.trim(),
+    parentId: trimmedParent || null,
+    depth: trimmedParent ? 1 : 0,
+    visibility: payload.visibility || 'private',
+    description: payload.description?.trim() || null,
+    webUrl: `https://codeup.aliyun.com/${fallbackPath}`,
+    repoCount: 0
+  }
+}
+
+export async function createYunxiaoRepo(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  payload: YunxiaoCreateRepoPayload
+): Promise<YunxiaoRepoDTO> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'codeup', orgId)
+  const body: Record<string, unknown> = {
+    name: payload.name.trim(),
+    path: payload.path.trim(),
+    visibility: payload.visibility || 'private'
+  }
+  const trimmedNs = payload.namespaceId?.trim()
+  if (trimmedNs && /^\d+$/.test(trimmedNs)) {
+    body.namespaceId = Number(trimmedNs)
+  }
+  if (payload.description?.trim()) {
+    body.description = payload.description.trim()
+  }
+  if (payload.readmeType) {
+    body.readMeType = payload.readmeType
+  }
+  if (payload.gitignoreType?.trim()) {
+    body.gitignoreType = payload.gitignoreType.trim()
+  }
+  if (payload.importUrl?.trim()) {
+    body.importUrl = payload.importUrl.trim()
+    if (payload.importAccount?.trim()) {
+      body.importAccount = payload.importAccount.trim()
+    }
+    if (payload.importToken?.trim()) {
+      body.importToken = payload.importToken.trim()
+    }
+  }
+
+  const { data } = await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/repositories`, {
+    method: 'POST',
+    query: payload.createParentPath ? { createParentPath: true } : undefined,
+    body,
+    timeoutMs: payload.importUrl?.trim() ? 30000 : 15000
+  })
+
+  const root = asRecord(data)
+  const raw =
+    root.repository && typeof root.repository === 'object'
+      ? asRecord(root.repository)
+      : root.result && typeof root.result === 'object'
+        ? asRecord(root.result)
+        : root
+
+  return normalizeRepoRow(
+    {
+      name: payload.name.trim(),
+      path: payload.path.trim(),
+      visibility: payload.visibility || 'private',
+      description: payload.description?.trim() || null,
+      ...raw
+    },
+    orgId
+  )
 }
 
 export async function listYunxiaoRepos(
@@ -1029,6 +1295,12 @@ export async function getYunxiaoPipeline(
   const id = asString(p.id) || asString(p.pipelineId) || pipelineId
   const sources = parsePipelineSources(config.sources ?? p.sources)
   const globalParams = parseGlobalParams(config.globalParams ?? p.globalParams)
+  const content =
+    asRawNonEmptyString(p.content) ??
+    asRawNonEmptyString(config.content) ??
+    asRawNonEmptyString(config.yaml) ??
+    asRawNonEmptyString(config.flow)
+  const isLegacyFlowSchema = Boolean(content && /(?:^|\n)\s*schema\s*:\s*tb(?:\s|$)/i.test(content))
 
   return {
     id,
@@ -1036,10 +1308,172 @@ export async function getYunxiaoPipeline(
     creatorAccountId: asString(p.creatorAccountId),
     createTime: asNumber(p.createTime),
     updateTime: asNumber(p.updateTime),
+    groupId: p.groupId === null || p.groupId === undefined ? null : asNumber(p.groupId),
+    groupName: asString(p.groupName),
+    pipelineType: asString(p.type),
+    content,
+    isLegacyFlowSchema,
     webUrl: `https://flow.aliyun.com/pipelines/${encodeURIComponent(id)}/current`,
     sources,
     globalParams
   }
+}
+
+export async function joinYunxiaoPipelineGroup(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  pipelineId: string,
+  groupId: number
+): Promise<boolean> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/pipelineGroups/join`, {
+    method: 'POST',
+    query: {
+      pipelineIds: pipelineId,
+      groupId
+    }
+  })
+  return true
+}
+
+export async function createYunxiaoPipeline(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  payload: YunxiaoCreatePipelinePayload
+): Promise<YunxiaoCreatePipelineResultDTO> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const name = payload.name.trim()
+  const { data } = await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/pipelines`, {
+    method: 'POST',
+    body: {
+      name,
+      content: payload.content
+    }
+  })
+
+  let pipelineId = ''
+  if (typeof data === 'number' || typeof data === 'string') {
+    pipelineId = String(data).trim()
+  } else {
+    const obj = asRecord(data)
+    pipelineId =
+      asString(obj.pipelineId) ||
+      asString(obj.id) ||
+      asString(obj.result) ||
+      ''
+  }
+
+  if (!pipelineId) {
+    throw new YunxiaoApiError(502, '云效已响应创建请求但未返回新流水线 ID', 'YUNXIAO_UPSTREAM_ERROR')
+  }
+
+  const targetGroupId = payload.groupId != null && payload.groupId > 0 ? payload.groupId : null
+  let groupJoined = false
+  let groupWarning: string | null = null
+
+  if (targetGroupId !== null) {
+    try {
+      await joinYunxiaoPipelineGroup(apiBaseUrl, token, orgId, pipelineId, targetGroupId)
+      groupJoined = true
+    } catch (err) {
+      if (err instanceof YunxiaoApiError) {
+        groupWarning = err.message
+      } else {
+        throw err
+      }
+    }
+  }
+
+  // Clear cached group info for this pipeline if present
+  const scope = createHash('sha256').update(JSON.stringify([apiBaseUrl, orgId, token])).digest('hex')
+  pipelineGroupInfo.delete(`${scope}:${pipelineId}`)
+
+  return {
+    pipelineId,
+    name,
+    groupId: targetGroupId,
+    groupJoined,
+    groupWarning,
+    webUrl: `https://flow.aliyun.com/pipelines/${encodeURIComponent(pipelineId)}/current`
+  }
+}
+
+export async function listYunxiaoServiceConnections(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  serviceConnectionType = 'Codeup'
+): Promise<YunxiaoServiceConnectionDTO[]> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const resolvedType = serviceConnectionType.trim() || 'Codeup'
+  const { data } = await yunxiaoRequest<unknown>(
+    apiBaseUrl,
+    token,
+    `${prefix}/serviceConnections`,
+    {
+      query: {
+        serviceConnectionType: resolvedType
+      },
+      timeoutMs: 8000
+    }
+  )
+
+  const rows = extractArray(data, ['serviceConnections', 'result', 'items', 'data'])
+  return rows
+    .map((row): YunxiaoServiceConnectionDTO | null => {
+      const id = asString(row.id)
+      const uuid = asString(row.uuid)
+      const yamlRef = uuid || id || ''
+      if (!yamlRef) return null
+      return {
+        id: id || yamlRef,
+        uuid,
+        yamlRef,
+        name: asString(row.name) || `服务连接 #${id || yamlRef}`,
+        type: asString(row.type) || resolvedType,
+        ownerAccountId: asString(row.ownerAccountId),
+        createTime: asNumber(row.createTime)
+      }
+    })
+    .filter((item): item is YunxiaoServiceConnectionDTO => item !== null)
+}
+
+export async function listYunxiaoHostGroups(
+  apiBaseUrl: string,
+  token: string,
+  orgId: string,
+  params: { name?: string; page?: number; perPage?: number } = {}
+): Promise<YunxiaoHostGroupDTO[]> {
+  const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
+  const { data } = await yunxiaoRequest<unknown>(apiBaseUrl, token, `${prefix}/hostGroups`, {
+    query: {
+      name: params.name?.trim() || undefined,
+      page: params.page ?? 1,
+      perPage: params.perPage ?? 100
+    },
+    timeoutMs: 8000
+  })
+
+  const rows = extractArray(data, ['hostGroups', 'result', 'items', 'data'])
+  return rows
+    .map((row): YunxiaoHostGroupDTO | null => {
+      const id = asString(row.id)
+      const uuid = asString(row.uuid)
+      const yamlRef = uuid || id || ''
+      if (!yamlRef) return null
+      return {
+        id: id || yamlRef,
+        uuid,
+        yamlRef,
+        name: asString(row.name) || `主机组 #${id || yamlRef}`,
+        type: asString(row.type),
+        hostNum: asNumber(row.hostNum) ?? 0,
+        description: asString(row.description)
+      }
+    })
+    .filter((item): item is YunxiaoHostGroupDTO => item !== null)
 }
 
 export async function getYunxiaoPipelineMemberNames(

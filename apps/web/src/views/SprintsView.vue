@@ -3,12 +3,15 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { useRoute } from 'vue-router'
 import {
+  ArrowDown,
+  ArrowUp,
   Download,
   Edit,
   Filter,
   Finished,
   Grid,
   Histogram,
+  MoreFilled,
   Plus,
   Search,
   Upload,
@@ -39,11 +42,13 @@ import WorkItemGrid, { type GroupMode } from '@/components/grid/WorkItemGrid.vue
 import InlinePasteModal from '@/components/grid/InlinePasteModal.vue'
 import WorkItemDrawer from '@/components/grid/WorkItemDrawer.vue'
 import StatusKanban from '@/components/board/StatusKanban.vue'
+import type { KanbanGroupMode, KanbanSortMode } from '@/components/board/kanban-layout'
 import MemberLoadBoard from '@/components/board/MemberLoadBoard.vue'
 import SprintModal from '@/components/sprint/SprintModal.vue'
 import CarryOverModal from '@/components/sprint/CarryOverModal.vue'
 import ExcelImportModal from '@/components/excel/ExcelImportModal.vue'
 import ReportExportModal from '@/components/excel/ReportExportModal.vue'
+import TopbarPortal from '@/components/layout/TopbarPortal.vue'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -66,6 +71,22 @@ const groupMode = ref<GroupMode>(
   savedGroupMode === 'project' || savedGroupMode === 'none' ? savedGroupMode : 'project-module'
 )
 watch(groupMode, (v) => localStorage.setItem('pm_sprint_group_mode', v))
+
+const savedKanbanGroupMode = localStorage.getItem('pm_sprint_kanban_group_mode')
+const kanbanGroupMode = ref<KanbanGroupMode>(
+  savedKanbanGroupMode === 'swimlane' || savedKanbanGroupMode === 'none'
+    ? savedKanbanGroupMode
+    : 'project'
+)
+watch(kanbanGroupMode, (v) => localStorage.setItem('pm_sprint_kanban_group_mode', v))
+
+const savedKanbanSortMode = localStorage.getItem('pm_sprint_kanban_sort_mode')
+const kanbanSortMode = ref<KanbanSortMode>(
+  savedKanbanSortMode === 'module' || savedKanbanSortMode === 'default'
+    ? savedKanbanSortMode
+    : 'urgency'
+)
+watch(kanbanSortMode, (v) => localStorage.setItem('pm_sprint_kanban_sort_mode', v))
 
 // 头部工具条：筛选分层与列表密度
 const moreFiltersOpen = ref(false)
@@ -100,6 +121,9 @@ const availableModules = computed<string[]>(() => {
 
 // Modals & Drawers
 const gridRef = ref<InstanceType<typeof WorkItemGrid> | null>(null)
+const kanbanRef = ref<InstanceType<typeof StatusKanban> | null>(null)
+const kanbanAllCollapsed = ref(false)
+const kanbanHasGroups = ref(false)
 const pasteVisible = ref(false)
 const drawerVisible = ref(false)
 const activeItem = ref<WorkItemDTO | null>(null)
@@ -476,114 +500,132 @@ function clearFilters() {
 
 <template>
   <div class="sprint-page">
-    <!-- Sprint Command Header -->
-    <header class="sprint-header">
-      <div class="sprint-title-row">
-        <div class="sprint-title-left">
-          <div class="sprint-title-line">
-            <h1 class="sprint-title">双周迭代</h1>
-            <span class="sprint-kicker">SPRINT WORKSPACE</span>
-          </div>
-          <div class="sprint-context">
-            <el-select
-              v-model="selectedSprintId"
-              placeholder="请选择双周迭代"
-              class="sprint-select"
-              size="default"
-            >
-              <el-option
-                v-for="sp in workspace.sprints"
-                :key="sp.id"
-                :label="sp.name"
-                :value="sp.id"
-              >
-                <div class="flex items-center justify-between gap-3">
-                  <span class="font-medium">{{ sp.name }}</span>
-                  <span
-                    class="text-[11px] px-1.5 py-0.5 rounded"
-                    :style="{
-                      color: getSprintStatusMeta(sp.status).color,
-                      backgroundColor: getSprintStatusMeta(sp.status).bgColor
-                    }"
-                  >
-                    {{ getSprintStatusMeta(sp.status).label }}
-                  </span>
-                </div>
-              </el-option>
-            </el-select>
-
-            <template v-if="currentSprint">
+    <!-- Topbar Context & Actions Portaled into Unified AppTopbar -->
+    <TopbarPortal target="context">
+      <div class="sprint-topbar-ctx">
+        <el-select
+          v-model="selectedSprintId"
+          placeholder="选择双周迭代"
+          class="sprint-topbar-select"
+          size="small"
+        >
+          <el-option
+            v-for="sp in workspace.sprints"
+            :key="sp.id"
+            :label="sp.name"
+            :value="sp.id"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <span class="font-medium">{{ sp.name }}</span>
               <span
-                class="pm-pill"
+                class="text-[11px] px-1.5 py-0.5 rounded"
                 :style="{
-                  color: getSprintStatusMeta(currentSprint.status).color,
-                  backgroundColor: getSprintStatusMeta(currentSprint.status).bgColor,
-                  borderColor: getSprintStatusMeta(currentSprint.status).borderColor
+                  color: getSprintStatusMeta(sp.status).color,
+                  backgroundColor: getSprintStatusMeta(sp.status).bgColor
                 }"
               >
-                {{ getSprintStatusMeta(currentSprint.status).label }}
+                {{ getSprintStatusMeta(sp.status).label }}
               </span>
-              <span class="sprint-date font-mono-code">
-                {{ currentSprint.startDate }} ~ {{ currentSprint.endDate }}
-              </span>
-              <span
-                v-if="sprintDaysLeft"
-                class="sprint-days"
-                :class="'is-' + sprintDaysLeft.tone"
-              >
-                {{ sprintDaysLeft.text }}
-              </span>
-              <el-button
-                v-if="canManageSprint"
-                size="small"
-                link
-                :icon="Edit"
-                @click="openEditSprint"
-              >
-                编辑
-              </el-button>
-              <span
-                v-if="isSprintReadonly"
-                class="sprint-readonly"
-              >
-                {{
-                  !canWriteWorkItems
-                    ? '当前账号仅只读查看'
-                    : '已归档只读（需「全局需求管理」权限）'
-                }}
-              </span>
-            </template>
-          </div>
-        </div>
+            </div>
+          </el-option>
+        </el-select>
 
-        <div class="sprint-actions">
-          <el-button v-if="canManageSprint" size="small" :icon="Plus" @click="openCreateSprint">
-            新建迭代
-          </el-button>
-          <el-button
-            v-if="canManageSprint && currentSprint && currentSprint.status !== 'CLOSED'"
-            size="small"
-            type="warning"
-            plain
-            :icon="Finished"
-            @click="carryOverVisible = true"
+        <template v-if="currentSprint">
+          <span
+            class="pm-pill compact-pill"
+            :style="{
+              color: getSprintStatusMeta(currentSprint.status).color,
+              backgroundColor: getSprintStatusMeta(currentSprint.status).bgColor,
+              borderColor: getSprintStatusMeta(currentSprint.status).borderColor
+            }"
           >
-            结束并结转
-          </el-button>
-          <el-button v-if="canImportWorkItems" size="small" :icon="Upload" @click="importVisible = true">
-            导入 Excel
-          </el-button>
-          <el-button
-            v-if="currentSprint && canExportWorkItems"
-            size="small"
-            :icon="Download"
-            @click="exportVisible = true"
+            {{ getSprintStatusMeta(currentSprint.status).label }}
+          </span>
+          <el-tooltip
+            :content="`迭代周期：${currentSprint.startDate} ~ ${currentSprint.endDate}`"
+            placement="bottom"
+            :show-after="160"
           >
-            导出 / 周报
-          </el-button>
-        </div>
+            <span
+              v-if="sprintDaysLeft"
+              class="sprint-days"
+              :class="'is-' + sprintDaysLeft.tone"
+            >
+              {{ sprintDaysLeft.text }}
+            </span>
+          </el-tooltip>
+          <el-tooltip v-if="canManageSprint" content="编辑当前迭代信息" placement="bottom" :show-after="180">
+            <button
+              type="button"
+              class="pm-topbar-ghost-btn"
+              aria-label="编辑当前迭代"
+              @click="openEditSprint"
+            >
+              <el-icon :size="14"><Edit /></el-icon>
+            </button>
+          </el-tooltip>
+          <span v-if="isSprintReadonly" class="sprint-readonly">
+            {{ !canWriteWorkItems ? '只读' : '已归档只读' }}
+          </span>
+        </template>
       </div>
+    </TopbarPortal>
 
+    <TopbarPortal target="actions">
+      <div class="pm-topbar-btn-group">
+        <el-button
+          v-if="currentSprint && canExportWorkItems"
+          size="small"
+          :icon="Download"
+          @click="exportVisible = true"
+        >
+          导出 / 周报
+        </el-button>
+
+        <el-dropdown
+          v-if="canManageSprint || canImportWorkItems"
+          trigger="click"
+        >
+          <button
+            type="button"
+            class="pm-topbar-ghost-btn"
+            title="新建迭代、结转与 Excel 导入"
+            aria-label="迭代更多操作"
+          >
+            <el-icon :size="15"><MoreFilled /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-if="canManageSprint"
+                :icon="Plus"
+                @click="openCreateSprint"
+              >
+                新建双周迭代
+              </el-dropdown-item>
+              <el-dropdown-item
+                v-if="canManageSprint && currentSprint && currentSprint.status !== 'CLOSED'"
+                :icon="Finished"
+                @click="carryOverVisible = true"
+              >
+                结束并结转未完成项
+              </el-dropdown-item>
+              <el-dropdown-item
+                v-if="canImportWorkItems"
+                :icon="Upload"
+                :divided="canManageSprint"
+                @click="importVisible = true"
+              >
+                导入 Excel 排期
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
+    </TopbarPortal>
+
+    <!-- Slim Sprint Progress Strip -->
+    <header v-if="currentSprint || carryOutRecords.length > 0" class="sprint-header">
       <!-- Sprint pulse: one bar instead of a row of loose numbers -->
       <div v-if="currentSprint" class="sprint-pulse">
         <div class="pulse-total">
@@ -727,7 +769,7 @@ function clearFilters() {
             class="filter-owner"
           >
             <el-option label="未分配" value="unassigned" />
-            <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
+            <el-option v-for="u in workspace.memberUsers" :key="u.id" :label="u.realName" :value="u.id" />
           </el-select>
           <el-select
             v-model="filters.statuses"
@@ -816,6 +858,37 @@ function clearFilters() {
             <el-option label="平铺表格" value="none" />
           </el-select>
 
+          <template v-else-if="viewMode === 'kanban'">
+            <el-select
+              v-model="kanbanGroupMode"
+              size="small"
+              class="kanban-group-select"
+              title="切换看板分组方式"
+            >
+              <el-option label="列内按项目分组" value="project" />
+              <el-option label="横向项目泳道" value="swimlane" />
+              <el-option label="平铺卡片" value="none" />
+            </el-select>
+            <el-select
+              v-model="kanbanSortMode"
+              size="small"
+              class="kanban-sort-select"
+              title="切换组内卡片排序规则"
+            >
+              <el-option label="优先级与逾期" value="urgency" />
+              <el-option label="按模块聚集" value="module" />
+              <el-option label="默认顺序" value="default" />
+            </el-select>
+            <el-button
+              v-if="kanbanGroupMode !== 'none' && kanbanHasGroups"
+              size="small"
+              :icon="kanbanAllCollapsed ? ArrowDown : ArrowUp"
+              @click="kanbanRef?.toggleAllGroups()"
+            >
+              {{ kanbanAllCollapsed ? '全部展开' : '全部折叠' }}
+            </el-button>
+          </template>
+
           <el-radio-group v-model="viewMode" size="small" class="view-switch">
             <el-radio-button value="grid">
               <el-icon class="mr-1"><Grid /></el-icon>表格
@@ -873,11 +946,16 @@ function clearFilters() {
 
       <StatusKanban
         v-else-if="viewMode === 'kanban'"
+        ref="kanbanRef"
         :items="items"
         :loading="loading"
         :readonly="isSprintReadonly"
+        :group-mode="kanbanGroupMode"
+        :sort-mode="kanbanSortMode"
         @item-updated="handleItemUpdated"
         @open-detail="openDetail"
+        @update:all-collapsed="kanbanAllCollapsed = $event"
+        @update:has-groups="kanbanHasGroups = $event"
       />
 
       <MemberLoadBoard
@@ -931,12 +1009,24 @@ function clearFilters() {
 }
 
 .sprint-header {
-  padding: 12px 20px 10px;
-  background: var(--surface-card);
+  padding: 8px 20px;
+  background: oklch(0.992 0.003 250);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sprint-topbar-ctx {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.sprint-topbar-select {
+  width: 168px;
 }
 
 .carry-history-btn {
@@ -1276,6 +1366,14 @@ function clearFilters() {
 
 .group-select {
   width: 150px;
+}
+
+.kanban-group-select {
+  width: 144px;
+}
+
+.kanban-sort-select {
+  width: 128px;
 }
 
 .advanced-filter-btn.is-active {

@@ -99,7 +99,7 @@ async function submit() {
 
         <el-form-item label="统一指定负责人（可选）">
           <el-select v-model="form.ownerId" clearable filterable placeholder="待分配" class="w-full">
-            <el-option v-for="u in workspace.users" :key="u.id" :label="u.realName" :value="u.id" />
+            <el-option v-for="u in workspace.memberUsers" :key="u.id" :label="u.realName" :value="u.id" />
           </el-select>
         </el-form-item>
       </div>

@@ -169,7 +169,7 @@ GridFlow · 格流 已演进为面向研发与交付团队的一体化协同工�
 ### 3.3 客户反馈本与对外免登录门户（`/customer-feedback`、`/share/feedback/:token`）
 
 #### 3.3.1 产线反馈本与专题结构
-- **客户反馈本（`CustomerFeedbackBoard`）**：按客户或业务线独立建本，配置唯一产线简称 `code`（自动生成展示编号如 `SDYG-001`）、色标、默认研发项目、负责人、关联外部文档链接及**「全部关联需求已上线后自动标记已上线」开关（`autoReleaseOnWorkItemsDone`）**；
+- **客户反馈本（`CustomerFeedbackBoard`）**：按客户或业务线独立建本，配置唯一产线简称 `code`（自动生成展示编号如 `ACME-001`）、色标、默认研发项目、负责人、关联外部文档链接及**「全部关联需求已上线后自动标记已上线」开关（`autoReleaseOnWorkItemsDone`）**；
 - **专题页签（`CustomerFeedbackSection`）**：每个反馈本下可细分多个专题（如不同业务子系统或版本阶段），专题可单独覆盖默认研发项目。
 
 #### 3.3.2 反馈字段、8 态生命周期与研发联动

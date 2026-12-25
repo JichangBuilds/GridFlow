@@ -6,7 +6,7 @@ import {
   type PermissionCode,
   type RoleSummaryDTO
 } from '@proj-manager/shared'
-import { extractRoleSummaries } from './rbac.js'
+import { extractRoleSummaries, isAdminUserRecord } from './rbac.js'
 
 export function formatDateOnly(d: Date | string | null | undefined): string {
   if (!d) return ''
@@ -95,7 +95,19 @@ export function formatUser(
 
 export const WORK_ITEM_INCLUDE = {
   project: { select: { id: true, name: true, color: true, category: true } },
-  owner: { select: { id: true, realName: true, username: true } },
+  owner: {
+    select: {
+      id: true,
+      realName: true,
+      username: true,
+      role: true,
+      userRoles: {
+        select: {
+          role: { select: { isSuperAdmin: true } }
+        }
+      }
+    }
+  },
   sprint: { select: { id: true, name: true, status: true, endDate: true } },
   feedbackLinks: {
     select: {
@@ -151,7 +163,15 @@ export function formatWorkItem(item: WorkItemWithRelations) {
     description: item.description,
     priority: item.priority,
     ownerId: item.ownerId,
-    owner: item.owner,
+    owner: item.owner
+      ? {
+          id: item.owner.id,
+          realName: item.owner.realName,
+          username: item.owner.username,
+          role: (isAdminUserRecord(item.owner) ? 'ADMIN' : 'MEMBER') as 'ADMIN' | 'MEMBER',
+          isSuperAdmin: isAdminUserRecord(item.owner)
+        }
+      : null,
     sprintId: item.sprintId,
     sprint: item.sprint
       ? {

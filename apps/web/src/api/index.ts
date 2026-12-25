@@ -43,9 +43,14 @@ import type {
   YunxiaoChangeRequestDTO,
   YunxiaoCodeGroupDTO,
   YunxiaoCommitDTO,
+  YunxiaoCreateCodeGroupPayload,
+  YunxiaoCreatePipelinePayload,
+  YunxiaoCreatePipelineResultDTO,
+  YunxiaoCreateRepoPayload,
   YunxiaoEnterpriseConfigDTO,
   YunxiaoEnterpriseConfigItemDTO,
   YunxiaoEnterpriseConfigUpsertPayload,
+  YunxiaoHostGroupDTO,
   YunxiaoOrganizationDTO,
   YunxiaoPipelineDetailDTO,
   YunxiaoPipelineDTO,
@@ -54,6 +59,7 @@ import type {
   YunxiaoPipelineRunDetailDTO,
   YunxiaoPipelineRunSummaryDTO,
   YunxiaoRepoDTO,
+  YunxiaoServiceConnectionDTO,
   YunxiaoUserProfileDTO
 } from '@proj-manager/shared'
 import { apiClient } from './client'
@@ -90,15 +96,23 @@ export const authApi = {
     )
     return data
   },
-  async logout() {
-    await apiClient.post('/auth/logout').catch(() => {})
+  async logout(token?: string) {
+    await apiClient
+      .post(
+        '/auth/logout',
+        undefined,
+        token
+          ? { headers: { Authorization: `Bearer ${token}` }, silentError: true }
+          : { silentError: true }
+      )
+      .catch(() => {})
   },
   async me() {
     const { data } = await apiClient.get<{ user: UserDTO }>('/auth/me')
     return data.user
   },
   async changePassword(payload: { oldPassword: string; newPassword: string }) {
-    const { data } = await apiClient.put<{ message: string }>('/auth/password', payload)
+    const { data } = await apiClient.put<{ message: string; token?: string }>('/auth/password', payload)
     return data
   },
   async updateProfile(payload: { realName: string }) {
@@ -795,6 +809,20 @@ export const yunxiaoApi = {
     }>('/yunxiao/codeup/groups')
     return data
   },
+  async createCodeGroup(payload: YunxiaoCreateCodeGroupPayload) {
+    const { data } = await apiClient.post<{ group: YunxiaoCodeGroupDTO }>(
+      '/yunxiao/codeup/groups',
+      payload
+    )
+    return data.group
+  },
+  async createRepo(payload: YunxiaoCreateRepoPayload) {
+    const { data } = await apiClient.post<{ repository: YunxiaoRepoDTO }>(
+      '/yunxiao/codeup/repositories',
+      payload
+    )
+    return data.repository
+  },
   async listRepos(params: {
     groupId?: string
     groupPath?: string
@@ -869,6 +897,27 @@ export const yunxiaoApi = {
       { silentError: options.silentError }
     )
     return data.pipeline
+  },
+  async createPipeline(payload: YunxiaoCreatePipelinePayload) {
+    const { data } = await apiClient.post<YunxiaoCreatePipelineResultDTO>(
+      '/yunxiao/flow/pipelines',
+      payload
+    )
+    return data
+  },
+  async listServiceConnections(type = 'Codeup', options: { silentError?: boolean } = {}) {
+    const { data } = await apiClient.get<{ items: YunxiaoServiceConnectionDTO[] }>(
+      '/yunxiao/flow/service-connections',
+      { params: { type }, silentError: options.silentError }
+    )
+    return data.items
+  },
+  async listHostGroups(name?: string, options: { silentError?: boolean } = {}) {
+    const { data } = await apiClient.get<{ items: YunxiaoHostGroupDTO[] }>(
+      '/yunxiao/flow/host-groups',
+      { params: name ? { name } : undefined, silentError: options.silentError }
+    )
+    return data.items
   },
   async listPipelineRuns(
     pipelineId: string,
@@ -1030,6 +1079,7 @@ export const storageApi = {
 }
 
 export { assetApi } from './assets'
+export { databaseApi } from './databases'
 
 // System · 登录日志 / 操作日志（仅管理员）
 export interface SystemLogQuery {

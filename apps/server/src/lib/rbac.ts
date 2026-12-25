@@ -13,6 +13,7 @@ const RBAC_PRESETS_SEEDED_KEY = 'rbac.presets_seeded'
 const RBAC_FEEDBACK_GRANULARITY_V1_KEY = 'rbac.migration.feedback_granularity_v1'
 const RBAC_HELP_CENTER_V1_KEY = 'rbac.migration.help_center_v1'
 const RBAC_APP_RELEASE_V1_KEY = 'rbac.migration.app_release_v1'
+const RBAC_APP_RELEASE_LIFECYCLE_V1_KEY = 'rbac.migration.app_release_lifecycle_v1'
 const RBAC_PERFORMANCE_V1_KEY = 'rbac.migration.performance_v1'
 const CACHE_TTL_MS = 30_000
 
@@ -22,6 +23,7 @@ export interface ResolvedUserAuth {
   realName: string
   role: 'ADMIN' | 'MEMBER'
   isActive: boolean
+  tokenVersion?: number
   isSuperAdmin: boolean
   roles: RoleSummaryDTO[]
   permissions: PermissionCode[]
@@ -59,6 +61,33 @@ export const USER_ROLES_INCLUDE = {
     }
   }
 } as const
+
+export const ADMIN_USER_SELECT = {
+  id: true,
+  realName: true,
+  role: true,
+  userRoles: {
+    select: {
+      role: {
+        select: { isSuperAdmin: true }
+      }
+    }
+  }
+} as const
+
+export function isAdminUserRecord(
+  user:
+    | {
+        role?: string | null
+        userRoles?: ReadonlyArray<{ role: { isSuperAdmin: boolean } }> | null
+      }
+    | null
+    | undefined
+): boolean {
+  if (!user) return false
+  if (user.role === 'ADMIN') return true
+  return Boolean(user.userRoles?.some((ur) => ur.role.isSuperAdmin))
+}
 
 export function sortRoleSummaries<T extends { sortOrder?: number; id: number }>(list: T[]): T[] {
   return [...list].sort((a, b) => (a.sortOrder ?? 100) - (b.sortOrder ?? 100) || a.id - b.id)
@@ -281,6 +310,85 @@ export async function ensureRbacInitialized(): Promise<void> {
     })
   }
 
+  // 一次性幂等升级：将原硬编码发布专人平滑迁移至可管理的 RBAC 角色「应用发布专员」（含 release:app:lifecycle）
+  const appReleaseLifecycleMigrated = await prisma.systemSetting.findUnique({
+    where: { key: RBAC_APP_RELEASE_LIFECYCLE_V1_KEY }
+  })
+  if (!appReleaseLifecycleMigrated) {
+    const legacyOperator = await prisma.user.findUnique({
+      where: { username: 'haoshuangjiang' },
+      select: {
+        id: true,
+        userRoles: {
+          select: {
+            role: {
+              select: {
+                isSuperAdmin: true,
+                permissions: { select: { permissionCode: true } }
+              }
+            }
+          }
+        }
+      }
+    })
+    if (legacyOperator) {
+      const alreadyHasLifecycle = legacyOperator.userRoles.some(
+        (ur) =>
+          ur.role.isSuperAdmin ||
+          ur.role.permissions.some((p) => p.permissionCode === 'release:app:lifecycle')
+      )
+      if (!alreadyHasLifecycle) {
+        let publisherRole = await prisma.role.findUnique({
+          where: { code: 'APP_RELEASE_PUBLISHER' },
+          select: { id: true }
+        })
+        if (!publisherRole) {
+          publisherRole = await prisma.role.create({
+            data: {
+              code: 'APP_RELEASE_PUBLISHER',
+              name: '应用发布专员',
+              description: '负责应用版本包正式发布、停用、回滚、归档、删除及应用删除（可在角色管理中随时调整成员）',
+              color: '#d97706',
+              isSystem: false,
+              isSuperAdmin: false,
+              sortOrder: 35,
+              permissions: {
+                createMany: {
+                  data: [
+                    { permissionCode: 'release:app:view' },
+                    { permissionCode: 'release:app:manage' },
+                    { permissionCode: 'release:app:lifecycle' }
+                  ],
+                  skipDuplicates: true
+                }
+              }
+            },
+            select: { id: true }
+          })
+        } else {
+          await prisma.rolePermission.createMany({
+            data: [
+              { roleId: publisherRole.id, permissionCode: 'release:app:view' },
+              { roleId: publisherRole.id, permissionCode: 'release:app:manage' },
+              { roleId: publisherRole.id, permissionCode: 'release:app:lifecycle' }
+            ],
+            skipDuplicates: true
+          })
+        }
+        await prisma.userRoleBinding.createMany({
+          data: [{ userId: legacyOperator.id, roleId: publisherRole.id }],
+          skipDuplicates: true
+        })
+        console.log('[RBAC] 已将原应用发布专人平滑迁移至「应用发布专员」RBAC 角色')
+      }
+    }
+    await prisma.systemSetting.upsert({
+      where: { key: RBAC_APP_RELEASE_LIFECYCLE_V1_KEY },
+      update: { value: '1' },
+      create: { key: RBAC_APP_RELEASE_LIFECYCLE_V1_KEY, value: '1' }
+    })
+  }
+
   // 一次性幂等升级：为存量研发/PM/运维角色补齐「查看个人绩效」默认权限（仅查看本人，不可见他人）
   const performanceMigrated = await prisma.systemSetting.findUnique({
     where: { key: RBAC_PERFORMANCE_V1_KEY }
@@ -421,6 +529,7 @@ export async function resolveUserAuth(userId: number, bypassCache = false): Prom
       realName: true,
       role: true,
       isActive: true,
+      tokenVersion: true,
       userRoles: {
         include: {
           role: {
@@ -479,6 +588,7 @@ export async function resolveUserAuth(userId: number, bypassCache = false): Prom
     realName: dbUser.realName,
     role: isSuperAdmin ? 'ADMIN' : 'MEMBER',
     isActive: dbUser.isActive,
+    tokenVersion: dbUser.tokenVersion ?? 0,
     isSuperAdmin,
     roles,
     permissions

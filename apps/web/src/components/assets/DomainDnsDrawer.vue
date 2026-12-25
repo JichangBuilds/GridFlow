@@ -5,6 +5,7 @@ import {
   CircleCheck,
   Connection,
   Lock,
+  MoreFilled,
   Plus,
   Refresh,
   Search,
@@ -92,6 +93,15 @@ const readOnlyReason = computed(() => {
   }
   return ''
 })
+
+const quickDnsTypes = ['A', 'CNAME', 'TXT', 'MX'] as const
+
+const orderedRecords = computed(() =>
+  [...records.value].sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'ENABLE' ? -1 : 1
+    return a.rr.localeCompare(b.rr)
+  })
+)
 
 const lineLabelMap = Object.fromEntries(DNS_RECORD_LINE_OPTIONS.map((o) => [o.value, o.label]))
 
@@ -396,26 +406,47 @@ onMounted(async () => {
 
       <!-- Filter Bar -->
       <div class="records-filter">
+        <div class="asset-segmented">
+          <button
+            type="button"
+            class="asset-seg-btn"
+            :class="{ 'is-active': !filters.type }"
+            @click="filters.type = ''"
+          >
+            全部
+          </button>
+          <button
+            v-for="qt in quickDnsTypes"
+            :key="qt"
+            type="button"
+            class="asset-seg-btn font-mono-code"
+            :class="{ 'is-active': filters.type === qt }"
+            @click="filters.type = filters.type === qt ? '' : qt"
+          >
+            {{ qt }}
+          </button>
+        </div>
+
         <el-input
           v-model="filters.keyword"
           size="small"
           clearable
           :prefix-icon="Search"
           placeholder="搜索主机记录 (RR)、记录值..."
-          style="width: 240px"
+          style="width: 220px"
         />
 
-        <el-select v-model="filters.type" size="small" clearable placeholder="全部类型" style="width: 120px">
+        <el-select v-model="filters.type" size="small" clearable placeholder="更多类型" style="width: 108px">
           <el-option v-for="t in DNS_RECORD_TYPE_LIST" :key="t" :label="t" :value="t" />
         </el-select>
 
-        <el-select v-model="filters.status" size="small" clearable placeholder="全部状态" style="width: 112px">
+        <el-select v-model="filters.status" size="small" clearable placeholder="全部状态" style="width: 104px">
           <el-option label="已启用" value="ENABLE" />
           <el-option label="已暂停" value="DISABLE" />
         </el-select>
 
         <span class="records-count font-mono-code">
-          展示 {{ records.length }} / {{ total }} 条
+          展示 {{ orderedRecords.length }} / {{ total }} 条
         </span>
       </div>
 
@@ -429,15 +460,15 @@ onMounted(async () => {
         </div>
 
         <div v-else class="records-scroll" :class="{ 'is-dimmed': loading }">
-          <table class="pm-grid-table pm-table-sticky-left pm-table-sticky-right" style="min-width: 1104px">
+          <table class="pm-grid-table asset-ledger-table pm-table-sticky-left pm-table-sticky-right" style="min-width: 980px">
             <colgroup>
               <col style="width: 210px" />
-              <col style="width: 82px" />
-              <col style="width: 250px" />
-              <col style="width: 146px" />
-              <col style="width: 82px" />
+              <col style="width: 78px" />
+              <col style="width: 256px" />
               <col style="width: 138px" />
-              <col style="width: 196px" />
+              <col style="width: 78px" />
+              <col style="width: 130px" />
+              <col style="width: 122px" />
             </colgroup>
             <thead>
               <tr>
@@ -451,7 +482,7 @@ onMounted(async () => {
               </tr>
             </thead>
             <tbody>
-              <tr v-if="records.length === 0">
+              <tr v-if="orderedRecords.length === 0">
                 <td colspan="7" class="asset-empty-td">
                   <div class="text-sm text-slate-500">
                     {{
@@ -464,7 +495,7 @@ onMounted(async () => {
               </tr>
 
               <tr
-                v-for="rec in records"
+                v-for="rec in orderedRecords"
                 :key="rec.recordId"
                 class="pm-grid-row"
                 :class="{ 'is-paused': rec.status === 'DISABLE' }"
@@ -552,16 +583,9 @@ onMounted(async () => {
 
                 <!-- Status -->
                 <td class="pm-grid-cell">
-                  <span
-                    class="pm-pill compact-pill"
-                    :style="
-                      rec.status === 'ENABLE'
-                        ? { color: '#15803d', backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' }
-                        : { color: '#64748b', backgroundColor: '#f1f5f9', borderColor: '#cbd5e1' }
-                    "
-                  >
+                  <span class="asset-dot-label">
                     <span
-                      class="pm-pill-dot"
+                      class="dot"
                       :style="{ background: rec.status === 'ENABLE' ? '#16a34a' : '#94a3b8' }"
                     />
                     <span>{{ rec.status === 'ENABLE' ? '启用' : '暂停' }}</span>
@@ -596,26 +620,33 @@ onMounted(async () => {
                     >
                       编辑
                     </el-button>
-                    <el-button
-                      link
-                      :type="rec.status === 'ENABLE' ? 'warning' : 'success'"
-                      size="small"
-                      :disabled="isReadOnly || rec.locked"
-                      :loading="mutatingId === rec.recordId"
-                      @click="handleToggleStatus(rec)"
-                    >
-                      {{ rec.status === 'ENABLE' ? '暂停' : '启用' }}
-                    </el-button>
-                    <el-button
-                      link
-                      type="danger"
-                      size="small"
-                      :disabled="isReadOnly || rec.locked"
-                      :loading="mutatingId === rec.recordId"
-                      @click="handleDelete(rec)"
-                    >
-                      删除
-                    </el-button>
+                    <el-dropdown trigger="click" placement="bottom-end">
+                      <button
+                        type="button"
+                        class="asset-more-btn"
+                        aria-label="更多操作"
+                        :disabled="isReadOnly || rec.locked || mutatingId === rec.recordId"
+                      >
+                        <el-icon :size="14"><MoreFilled /></el-icon>
+                      </button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item
+                            :disabled="isReadOnly || rec.locked"
+                            @click="handleToggleStatus(rec)"
+                          >
+                            {{ rec.status === 'ENABLE' ? '暂停该解析' : '启用该解析' }}
+                          </el-dropdown-item>
+                          <el-dropdown-item
+                            divided
+                            :disabled="isReadOnly || rec.locked"
+                            @click="handleDelete(rec)"
+                          >
+                            <span class="text-red-600">删除解析记录</span>
+                          </el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
                   </div>
                 </td>
               </tr>

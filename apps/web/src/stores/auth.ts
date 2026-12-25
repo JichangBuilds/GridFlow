@@ -84,14 +84,20 @@ export const useAuthStore = defineStore('auth', () => {
     await fetchMe()
   }
 
+  function setToken(nextToken: string) {
+    token.value = nextToken
+    localStorage.setItem('pm_token', nextToken)
+  }
+
   function logout() {
-    void authApi.logout()
+    const prevToken = token.value || localStorage.getItem('pm_token') || ''
     token.value = ''
     user.value = null
     meLoaded.value = false
     pendingMePromise = null
     localStorage.removeItem('pm_token')
     localStorage.removeItem('pm_user')
+    void authApi.logout(prevToken || undefined)
   }
 
   return {
@@ -109,6 +115,7 @@ export const useAuthStore = defineStore('auth', () => {
     canAll,
     getLandingPath,
     login,
+    setToken,
     fetchMe,
     ensureAuthLoaded,
     logout

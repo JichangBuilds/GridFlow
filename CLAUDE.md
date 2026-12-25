@@ -16,7 +16,7 @@ pnpm dev            # shared (tsc --watch) + server (tsx watch, :3001) + web (vi
 pnpm dev:server     # server only
 pnpm dev:web        # web only (proxies /api → 127.0.0.1:3001)
 pnpm typecheck      # shared → server → web; main static verification step
-pnpm test           # server contract & unit tests (no DB required)
+pnpm test           # server + web unit & component tests (no DB required)
 pnpm test:mysql     # server MySQL transaction rollback integration tests (requires local MySQL)
 pnpm build          # shared → server → web (order matters)
 pnpm db:generate    # prisma generate (run after editing schema.prisma)
@@ -66,3 +66,36 @@ The schema and comments are maintained in three synchronized places:
 On every server start, `lib/db-bootstrap.ts` (`ensureDatabaseSchema`, controlled by `AUTO_MIGRATE_DDL`, default on) takes a MySQL `GET_LOCK`, inspects `information_schema`, idempotently creates missing tables/columns/indexes/foreign keys/column-type changes, and then runs `syncDatabaseComments` to losslessly backfill any missing or updated table/column comments (rebuilding `MODIFY COLUMN` clauses directly from `information_schema.COLUMNS`), recording applied IDs in `_app_schema_migrations`. Production never runs `prisma db push`.
 
 When adding a table, column, index, or FK: update `schema.prisma`, **append** a new entry to the end of `DDL_MIGRATIONS` (id format `YYYYMMDD_NNN_description`), add Chinese comments in `DB_SCHEMA_COMMENTS` (`db-comments.ts`), and run `pnpm db:comments:generate` to refresh `apps/server/prisma/comments.sql` (enforced by unit tests in `apps/server/test/db-comments.test.mjs`). Don't edit already-shipped migration entries. Column `definitionSql` used for ALTER self-healing should include a `DEFAULT` for `NOT NULL` columns so it can be added to tables with existing rows.
+
+## Coding Standards & Modularity Guardrails (STRICT)
+
+All future feature development, refactors, and bug fixes MUST strictly enforce the following rules to prevent single-file bloat and regression debt:
+
+### 1. Single-File Size Ceiling (Hard Rule: ≤ 800–1000 Lines)
+- **New files and substantially modified modules MUST NOT exceed 800–1000 lines.**
+- **Refactor-Before-Add on Legacy Oversized Modules**: Before adding new features or major changes to existing oversized modules (>1500 lines, especially:
+  - 客户反馈：`apps/web/src/views/CustomerFeedbackView.vue`、`apps/server/src/modules/feedback/routes.ts`
+  - 帮助文档：`apps/web/src/views/help/HelpDocsView.vue`、`apps/server/src/modules/help/routes.ts`
+  - 部署流水线：`apps/web/src/views/DeploymentsView.vue`、`apps/web/src/components/yunxiao/PipelineEditorDrawer.vue`
+  - 代码仓库：`apps/web/src/views/CodeReposView.vue`、`apps/server/src/modules/yunxiao/client.ts`
+  - 工作项表格 / 演示门户 / 应用发布 / 绩效明细等 >1500 行文件),
+  **MUST first extract the touched logic into independent frontend composables (`apps/web/src/composables/`), sub-components (`apps/web/src/components/<domain>/`), or backend service/helper modules (`apps/server/src/modules/<domain>/<subfeature>.ts`).**
+- **Prohibited**: Never append new feature state, dialogs, route handlers, or helper functions directly into an already oversized file.
+
+### 2. Layer Separation & Shared Utilities
+- **Backend (`apps/server`)**: Keep `routes.ts` thin (route registration, auth/RBAC preHandlers, Zod schema validation, response shaping); place business rules, transaction locking, and cross-module orchestration in `service.ts` or dedicated sub-modules.
+- **Frontend (`apps/web`)**:
+  - Keep views focused on page assembly; extract reusable state/fetch flows to `composables/`, dialogs/drawers/tables to child components.
+  - Reuse shared utilities (`src/utils/clipboard.ts`, shared time/format/escape helpers) instead of copy-pasting `formatTime`, `escapeHtml`, or `copyText` across views.
+  - Always use `<style scoped>` in SFCs; do not add unscoped `<style>` blocks in views unless strictly documented and namespaced.
+- **Type Safety**: Maintain `strict: true` and zero `any` / `@ts-ignore`. Share domain types, enum metadata, and RBAC permission codes via `packages/shared`.
+
+### 3. Security, Concurrency & Data Integrity Guardrails
+- **RBAC over Hardcoding**: Never hardcode usernames or role strings in business logic; express access controls via `packages/shared/src/permissions.ts` and `app.requirePermission` / `app.requireAnyPermission`.
+- **Rate Limiting on All Public Auth/Passcode Entrypoints**: Any public endpoint that verifies a passcode, token, or triggers heavy export/write operations MUST share the same rate limiter (never guard only `/verify` while leaving data-fetch headers unthrottled).
+- **Transaction & Row Locking**: Multi-step writes that check state before mutating (`FINALIZED`, `isArchived`, unique `seqNo` allocation, batch dedup, cycle ranking recompute) MUST verify state **inside** `$transaction` after acquiring InnoDB row locks (`SELECT ... FOR UPDATE`), ordered deterministically by ID to prevent deadlocks.
+- **Input Validation & Date Boundaries**: Validate both request bodies and query enum arrays with Zod (return 400, never let invalid enums trigger Prisma 500). For MySQL `@db.Date` comparisons, construct UTC date boundaries (`Date.UTC(...)`) instead of local-timezone `dayjs().startOf(...)`.
+- **Production Fail-Fast**: Never silently fall back to insecure defaults in production (e.g., empty `CORS_ORIGIN` must reject cross-origin rather than reflecting `origin: true`; default dev `JWT_SECRET` must be rejected when `NODE_ENV=production`).
+
+### 4. Verification Before Commit
+- Every change MUST pass `pnpm typecheck` and `pnpm test` (covering both server and web test suites) before commit, and follow Chinese Conventional Commits (`type(scope): 中文描述`).

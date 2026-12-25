@@ -26,7 +26,9 @@ import {
   parseValuePoints
 } from '../src/modules/demo-portal/bootstrap.ts'
 import { demoPortalRoutes, resetDemoUnlockRateLimit } from '../src/modules/demo-portal/routes.ts'
+import { invalidateRemoteCredentialCache, maskDemoSecret } from '../src/modules/demo-portal/credential-sync.ts'
 import { buildRequestSummary } from '../src/lib/request-meta.ts'
+import { buildDemoPrefillUrl } from '../../web/src/utils/demo-prefill.ts'
 
 test('demo-portal scrypt 口令哈希与校验', () => {
   const hash = hashDemoAccessCode('gridflow-demo-2026')
@@ -117,7 +119,7 @@ test('demo-portal 权限码与依赖链注册完整', () => {
   assert.ok(expanded.includes('demo:portal:manage'))
 })
 
-test('操作日志摘要不记录演示密码、口令与 Webhook 明文', () => {
+test('操作日志摘要不记录演示密码、口令、授权码与 Webhook 明文', () => {
   const fakeReq = {
     method: 'PUT',
     params: { code: 'core-app' },
@@ -132,6 +134,20 @@ test('操作日志摘要不记录演示密码、口令与 Webhook 明文', () =>
   assert.ok(summary)
   assert.ok(!summary.includes('SuperSecretCode123'))
   assert.ok(!summary.includes('access_token=secret'))
+
+  const testCredReq = {
+    method: 'POST',
+    params: {},
+    routeOptions: { url: '/api/demo-portal/credential/test' },
+    isMultipart: () => false,
+    body: {
+      credentialApiUrl: 'https://demo.example.com/server/admin-api/system/user-password-reset/open/credential',
+      credentialAuthCode: 'demo_SuperSecretAuthCodeValue123456'
+    }
+  }
+  const credSummary = buildRequestSummary(testCredReq)
+  assert.ok(credSummary)
+  assert.ok(!credSummary.includes('demo_SuperSecretAuthCodeValue123456'))
 })
 
 test('P2-7: 管理员修改演示门户访问口令后，旧解锁 Cookie 立即失效且不再泄露凭据', async () => {
@@ -258,4 +274,197 @@ test('P2-7: 管理员修改演示门户访问口令后，旧解锁 Cookie 立即
   } finally {
     await app.close()
   }
+})
+
+test('REMOTE_API 动态同步：未解锁不触发远端拉取，解锁后自动拉取最新周期密码并支持短缓存与强制刷新', async () => {
+  resetDemoUnlockRateLimit()
+  invalidateRemoteCredentialCache()
+
+  const settings = new Map([
+    [DEMO_SETTING_KEYS.ACCESS_CODE_HASH, hashDemoAccessCode('demo-sync-2026')],
+    [DEMO_SETTING_KEYS.COMPANY_PROFILE, JSON.stringify(DEFAULT_DEMO_COMPANY_PROFILE)]
+  ])
+  const encryptedAuthCode = encryptAssetSecret('demo_valid_auth_code_1234567890')
+  const products = [
+    {
+      id: 1,
+      code: 'core-app',
+      theme: 'light',
+      indexLabel: '01',
+      audience: '企业',
+      productName: '核心平台演示',
+      thesis: '简介',
+      valuePointsJson: '[]',
+      pcUrl: 'https://demo.example.com',
+      pcEntryUrl: 'https://demo.example.com/index',
+      subLinksJson: '[]',
+      tenantName: '默认租户',
+      demoUsername: '',
+      demoPasswordEnc: '',
+      credentialMode: 'REMOTE_API',
+      credentialApiUrl: 'https://demo.example.com/server/admin-api/system/user-password-reset/open/credential',
+      credentialAuthCodeEnc: encryptedAuthCode,
+      credentialCacheTtlSec: 60,
+      miniappName: '',
+      miniappDesc: '',
+      miniappQrUrl: '',
+      sortOrder: 1,
+      isEnabled: true,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    }
+  ]
+
+  let fetchCalls = 0
+  const mockPrisma = {
+    demoPortalProduct: {
+      findMany: async () => products,
+      findUnique: async ({ where }) => products.find((p) => p.code === where.code) || null
+    },
+    demoPortalAuditLog: {
+      create: async () => ({ id: 1 })
+    },
+    systemSetting: {
+      findUnique: async ({ where }) => {
+        const val = settings.get(where.key)
+        return val !== undefined ? { key: where.key, value: val } : null
+      }
+    }
+  }
+
+  const app = Fastify()
+  app.decorate('requirePermission', () => async (req) => {
+    req.user = { id: 1, username: 'admin', realName: '管理员', role: 'ADMIN' }
+  })
+  await demoPortalRoutes(app, mockPrisma, {
+    getHealthSnapshot: async () => ({}),
+    fetchRemoteCredential: async ({ authCode }) => {
+      fetchCalls += 1
+      assert.equal(authCode, 'demo_valid_auth_code_1234567890')
+      return {
+        credential: {
+          tenantId: 174,
+          tenantName: '示例演示租户',
+          username: 'demo_user',
+          nickname: '演示账号',
+          password: `CyclePass#${fetchCalls}AbCd`,
+          passwordVersion: fetchCalls,
+          lastResetTime: '2026-12-24 10:00:00',
+          nextResetTime: '2026-12-31 10:00:00'
+        },
+        latencyMs: 18
+      }
+    }
+  })
+
+  try {
+    // 1) 未解锁请求公开门户 -> 绝不调用远端接口，不泄露账号密码
+    const lockedRes = await app.inject({ method: 'GET', url: '/api/public/demo/portal' })
+    assert.equal(lockedRes.statusCode, 200)
+    assert.equal(fetchCalls, 0)
+    assert.equal(lockedRes.json().products[0].credentialMode, 'REMOTE_API')
+    assert.equal(lockedRes.json().products[0].credentialsConfigured, true)
+    assert.equal(lockedRes.json().products[0].demoPassword, undefined)
+
+    // 2) 解锁后拉取 -> 调用远端 1 次并覆盖租户/账号/密码
+    const unlock = await app.inject({
+      method: 'POST',
+      url: '/api/public/demo/unlock',
+      payload: { code: 'demo-sync-2026' }
+    })
+    assert.equal(unlock.statusCode, 200)
+    const cookiePair = String(unlock.headers['set-cookie'] || '').split(';')[0]
+
+    const first = await app.inject({
+      method: 'GET',
+      url: '/api/public/demo/portal',
+      headers: { cookie: cookiePair }
+    })
+    assert.equal(first.statusCode, 200)
+    assert.equal(fetchCalls, 1)
+    assert.equal(first.json().products[0].tenantName, '示例演示租户')
+    assert.equal(first.json().products[0].demoUsername, 'demo_user')
+    assert.equal(first.json().products[0].demoPassword, 'CyclePass#1AbCd')
+    assert.equal(first.json().products[0].nextResetTime, '2026-12-31 10:00:00')
+
+    // 3) 短缓存窗口内重复访问 -> 命中缓存不再打远端
+    const cached = await app.inject({
+      method: 'GET',
+      url: '/api/public/demo/portal',
+      headers: { cookie: cookiePair }
+    })
+    assert.equal(cached.statusCode, 200)
+    assert.equal(fetchCalls, 1)
+    assert.equal(cached.json().products[0].demoPassword, 'CyclePass#1AbCd')
+
+    // 4) 带 refresh=1 -> 穿透缓存实时拉最新密码
+    const refreshed = await app.inject({
+      method: 'GET',
+      url: '/api/public/demo/portal?refresh=1',
+      headers: { cookie: cookiePair }
+    })
+    assert.equal(refreshed.statusCode, 200)
+    assert.equal(fetchCalls, 2)
+    assert.equal(refreshed.json().products[0].demoPassword, 'CyclePass#2AbCd')
+
+    // 5) 后台联调测试接口复用已保存授权码，返回掩码密码
+    const testRes = await app.inject({
+      method: 'POST',
+      url: '/api/demo-portal/credential/test',
+      payload: {
+        productCode: 'core-app',
+        credentialApiUrl: 'https://demo.example.com/server/admin-api/system/user-password-reset/open/credential'
+      }
+    })
+    assert.equal(testRes.statusCode, 200)
+    assert.equal(testRes.json().tenantName, '示例演示租户')
+    assert.equal(testRes.json().username, 'demo_user')
+    assert.equal(testRes.json().passwordMasked, maskDemoSecret('CyclePass#3AbCd'))
+  } finally {
+    invalidateRemoteCredentialCache()
+    await app.close()
+  }
+})
+
+test('演示门户前端链接预填：支持中文租户与特殊字符密码、同源子入口带参、异域与大屏跳过', () => {
+  const now = 1766578000000
+  const creds = {
+    tenantName: '示例演示租户',
+    username: 'demo_user',
+    password: 'Abc#2026!@$%中文Pass'
+  }
+  const baseUrls = ['https://demo.example.com', 'https://demo.example.com/index']
+
+  // 1) 主入口与同源子入口自动拼接 #demo-prefill=
+  const mainUrl = buildDemoPrefillUrl('https://demo.example.com/index', creds, baseUrls, now)
+  assert.ok(mainUrl.startsWith('https://demo.example.com/index#demo-prefill='))
+  const subUrl = buildDemoPrefillUrl(
+    'https://demo.example.com/ai/assistant',
+    creds,
+    baseUrls,
+    now
+  )
+  assert.ok(subUrl.startsWith('https://demo.example.com/ai/assistant#demo-prefill='))
+
+  // 解码核对 UTF-8 中文与特殊字符完整性
+  const encoded = new URL(mainUrl).hash.replace(/^#demo-prefill=/, '')
+  const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))
+  assert.equal(decoded.t, '示例演示租户')
+  assert.equal(decoded.u, 'demo_user')
+  assert.equal(decoded.p, 'Abc#2026!@$%中文Pass')
+  assert.equal(decoded.ts, now)
+
+  // 2) 异域第三方链接（智慧物联）绝不带凭据
+  const thirdParty = 'https://iot.other-example.com/#/assetModule/assetManagement'
+  assert.equal(buildDemoPrefillUrl(thirdParty, creds, baseUrls, now), thirdParty)
+
+  // 3) 免登录大屏路由跳过预填
+  const screenUrl = 'https://demo.example.com/device-monitor-screen?tenantId=174'
+  assert.equal(buildDemoPrefillUrl(screenUrl, creds, baseUrls, now), screenUrl)
+
+  // 4) 缺少账号或密码时不改写链接
+  assert.equal(
+    buildDemoPrefillUrl('https://demo.example.com/index', { tenantName: '演示', username: 'u', password: '' }, baseUrls, now),
+    'https://demo.example.com/index'
+  )
 })

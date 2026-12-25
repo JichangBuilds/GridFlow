@@ -4,6 +4,8 @@ import {
   assetEnvLabels,
   assetPanelLabels,
   assetTitles,
+  DATABASE_ENGINE_META,
+  databaseConnectionModeLabels,
   type AssetKind
 } from '@proj-manager/shared'
 import { decryptAssetSecret } from '../../lib/crypto.js'
@@ -11,22 +13,37 @@ import { prisma } from '../../lib/prisma.js'
 import { headers, maskedCell } from './importer.js'
 import { domainExpiry, domainProjectsInclude, iso, miniExpiry, project, serverExpiry } from './formatters.js'
 
-export async function exportLedger(admin: boolean, full: boolean) {
+export async function exportLedger(admin: boolean, full: boolean, includeDatabases = true) {
   const book = new ExcelJS.Workbook()
   const overview = book.addWorksheet('总览')
   overview.addRow(['资源类别', '记录数'])
   const secret = (cipher: string | null) => (cipher ? (full ? decryptAssetSecret(cipher) : maskedCell) : null)
-  const [servers, services, minis, domains, clouds] = await prisma.$transaction(async (tx) =>
+  const [servers, services, minis, domains, databases, clouds] = await prisma.$transaction(async (tx) =>
     Promise.all([
       tx.assetServer.findMany({
         include: { project, cloudAccount: { select: { provider: true, account: true } } }
       }),
-      tx.assetService.findMany({ include: { project } }),
+      tx.assetService.findMany({
+        include: {
+          project,
+          databaseLinks: { include: { database: { select: { name: true } } } }
+        }
+      }),
       tx.assetMiniProgram.findMany({ include: { project } }),
       tx.assetDomain.findMany({
         include: { project, domainProjects: domainProjectsInclude, cloudAccount: { select: { entityName: true } } },
         orderBy: [{ syncStatus: 'asc' }, { domainName: 'asc' }]
       }),
+      includeDatabases
+        ? tx.assetDatabase.findMany({
+            include: {
+              project,
+              server: { select: { name: true, ip: true } },
+              serviceLinks: { include: { service: { select: { name: true } } } }
+            },
+            orderBy: [{ env: 'asc' }, { name: 'asc' }]
+          })
+        : [],
       admin ? tx.assetCloudAccount.findMany() : []
     ])
   )
@@ -147,6 +164,48 @@ export async function exportLedger(admin: boolean, full: boolean) {
         d.remark
       ])
       color(row.getCell(7), domainExpiry(d).expireUrgency)
+    })
+  }
+  if (databases.length > 0) {
+    const dbs = book.addWorksheet('数据库管理')
+    dbs.addRow([
+      '序号',
+      '连接名称',
+      '引擎类型',
+      '环境',
+      '主机地址',
+      '端口',
+      '默认库名',
+      '账号',
+      '密码',
+      '接入方式',
+      '只读锁',
+      '连通状态',
+      '版本',
+      '关联服务',
+      '关联项目',
+      '备注'
+    ])
+    overview.addRow(['数据库管理', databases.length])
+    databases.forEach((d, i) => {
+      dbs.addRow([
+        i + 1,
+        d.name,
+        DATABASE_ENGINE_META[d.engine]?.label ?? d.engine,
+        assetEnvLabels[d.env],
+        d.host,
+        d.port,
+        d.databaseName,
+        d.username,
+        secret(d.passwordEncrypted),
+        databaseConnectionModeLabels[d.connectionMode],
+        d.isReadOnly ? '只读保护' : '允许读写',
+        d.lastCheckOk === true ? '在线' : d.lastCheckOk === false ? '异常' : '未检测',
+        d.lastCheckVersion,
+        d.serviceLinks.map((l) => l.service.name).join('、') || null,
+        d.project?.name ?? null,
+        d.remark
+      ])
     })
   }
   if (admin) {

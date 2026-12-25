@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import Fastify from 'fastify'
 import {
+  computeMemberAvgScore,
   computeMemberRankingsAndRules,
   computeWeightedTaskScore,
   normalizeSelfWeight,
@@ -100,6 +101,14 @@ test('40%自评+60%管理加权公式：正常加权、跳过自评回退、关�
     }),
     8.5
   )
+})
+
+test('computeMemberAvgScore：部分打分按已评任务数求均值，不把未评任务按0分拉低', () => {
+  assert.equal(computeMemberAvgScore(0, 0), null)
+  // 10 个任务里仅评了 2 个 9.0 分任务：已评均分应为 9.0，而不是 18 / 10 = 1.8
+  assert.equal(computeMemberAvgScore(18, 2), 9)
+  // 全部 5 个任务均评完，总分 43.2 -> 8.64
+  assert.equal(computeMemberAvgScore(43.2, 5), 8.64)
 })
 
 test('10分制排名与A/B/C定级规则：最高分可评A/B、中间名次固定B、唯一最低分强制锁定C，且开启自评时校验提交状态', () => {
@@ -429,7 +438,8 @@ test('权限严格隔离、草稿期隐私脱敏与自评/复评接口契约', a
   const mockPrisma = {
     performanceCycle: {
       async findUnique({ where }) {
-        if (where.id === 1) return { id: 1, status: 'DRAFT', scoreMax: 10 }
+        if (where.id === 1) return { id: 1, status: 'DRAFT', scoreMax: 10, selfReviewEnabled: true }
+        if (where.id === 2) return { id: 2, status: 'DRAFT', scoreMax: 10, selfReviewEnabled: true }
         return null
       }
     },

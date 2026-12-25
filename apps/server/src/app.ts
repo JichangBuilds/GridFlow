@@ -8,7 +8,7 @@ import cors from '@fastify/cors'
 import multipart from '@fastify/multipart'
 import fastifyStatic from '@fastify/static'
 import { registerErrorHandler } from './lib/errors.js'
-import { env } from './config/env.js'
+import { env, resolveCorsOriginOption } from './config/env.js'
 import { getLastBootstrapSummary } from './lib/db-bootstrap.js'
 import { registerAuthPlugin } from './plugins/auth.js'
 import { authRoutes } from './modules/auth/routes.js'
@@ -48,11 +48,7 @@ export async function buildApp() {
   })
 
   await app.register(cors, {
-    origin: env.CORS_ORIGIN
-      ? env.CORS_ORIGIN.split(',')
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : true,
+    origin: resolveCorsOriginOption(env.NODE_ENV, env.CORS_ORIGIN),
     credentials: true
   })
 

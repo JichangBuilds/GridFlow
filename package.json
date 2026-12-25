@@ -14,7 +14,9 @@
     "db:comments": "pnpm --filter @proj-manager/server db:comments",
     "db:comments:generate": "pnpm --filter @proj-manager/server db:comments:generate",
     "db:repair:feedback-backlog": "pnpm --filter @proj-manager/server db:repair:feedback-backlog",
-    "test": "pnpm --filter @proj-manager/server test",
+    "test": "pnpm --filter @proj-manager/server test && pnpm --filter @proj-manager/web test",
+    "test:server": "pnpm --filter @proj-manager/server test",
+    "test:web": "pnpm --filter @proj-manager/web test",
     "test:mysql": "pnpm --filter @proj-manager/server test:mysql",
     "typecheck": "pnpm --filter @proj-manager/shared typecheck && pnpm --filter @proj-manager/server typecheck && pnpm --filter @proj-manager/web typecheck",
     "deploy:prod": "node scripts/deploy-prod.mjs"

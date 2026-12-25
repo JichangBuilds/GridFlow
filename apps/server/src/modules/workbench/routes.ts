@@ -12,6 +12,7 @@ import {
   getStatusMeta,
   hasAnyPermission,
   hasPermission,
+  isAdminUser,
   isWorkItemDueSoon,
   isWorkItemOverdue,
   resolveDefaultWorkbenchMode,
@@ -523,50 +524,10 @@ async function loadWorkItemsSection(
     .sort((a, b) => b.total - a.total || a.projectName.localeCompare(b.projectName, 'zh-CN'))
     .slice(0, 10)
 
-  // Member loads (admin view)
-  let memberLoads: WorkbenchMemberLoadDTO[] = []
-  if (includeMemberLoads) {
-    const memberMap = new Map<string, WorkbenchMemberLoadDTO>()
-    for (const item of sprintItems) {
-      const key = item.ownerId ? String(item.ownerId) : 'unassigned'
-      if (!memberMap.has(key)) {
-        memberMap.set(key, {
-          ownerId: item.ownerId,
-          ownerName: item.owner?.realName || '未分配',
-          total: 0,
-          released: 0,
-          pendingRelease: 0,
-          inProgress: 0,
-          notStarted: 0,
-          carriedOver: 0,
-          openCount: 0
-        })
-      }
-      const m = memberMap.get(key)!
-      m.total++
-      if (item.status === 'RELEASED') m.released++
-      else if (item.status === 'PENDING_RELEASE') {
-        m.pendingRelease++
-        m.openCount++
-      } else if (item.status === 'IN_PROGRESS' || item.status === 'INTEGRATING') {
-        m.inProgress++
-        m.openCount++
-      } else {
-        m.notStarted++
-        m.openCount++
-      }
-      if (item.carryOverCount > 0 && !DONE_STATUS_SET.has(item.status)) {
-        m.carriedOver++
-      }
-    }
-    memberLoads = Array.from(memberMap.values())
-      .sort((a, b) => {
-        if (a.ownerId === null && b.ownerId !== null) return 1
-        if (b.ownerId === null && a.ownerId !== null) return -1
-        return b.openCount - a.openCount || b.total - a.total
-      })
-      .slice(0, 10)
-  }
+  // Member loads (admin view, excluding admin owners)
+  const memberLoads: WorkbenchMemberLoadDTO[] = includeMemberLoads
+    ? buildWorkbenchMemberLoads(sprintItems)
+    : []
 
   return {
     sprint: sprintSummary,
@@ -583,6 +544,50 @@ async function loadWorkItemsSection(
       memberLoads
     }
   }
+}
+
+export function buildWorkbenchMemberLoads(sprintItems: ReadonlyArray<WorkItemDTO>): WorkbenchMemberLoadDTO[] {
+  const memberMap = new Map<string, WorkbenchMemberLoadDTO>()
+  for (const item of sprintItems) {
+    if (item.ownerId !== null && isAdminUser(item.owner)) continue
+    const key = item.ownerId ? String(item.ownerId) : 'unassigned'
+    if (!memberMap.has(key)) {
+      memberMap.set(key, {
+        ownerId: item.ownerId,
+        ownerName: item.owner?.realName || '未分配',
+        total: 0,
+        released: 0,
+        pendingRelease: 0,
+        inProgress: 0,
+        notStarted: 0,
+        carriedOver: 0,
+        openCount: 0
+      })
+    }
+    const m = memberMap.get(key)!
+    m.total++
+    if (item.status === 'RELEASED') m.released++
+    else if (item.status === 'PENDING_RELEASE') {
+      m.pendingRelease++
+      m.openCount++
+    } else if (item.status === 'IN_PROGRESS' || item.status === 'INTEGRATING') {
+      m.inProgress++
+      m.openCount++
+    } else {
+      m.notStarted++
+      m.openCount++
+    }
+    if (item.carryOverCount > 0 && !DONE_STATUS_SET.has(item.status)) {
+      m.carriedOver++
+    }
+  }
+  return Array.from(memberMap.values())
+    .sort((a, b) => {
+      if (a.ownerId === null && b.ownerId !== null) return 1
+      if (b.ownerId === null && a.ownerId !== null) return -1
+      return b.openCount - a.openCount || b.total - a.total
+    })
+    .slice(0, 10)
 }
 
 export async function attentionFeedback(db: Prisma.TransactionClient) {

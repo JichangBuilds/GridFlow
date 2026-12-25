@@ -1,6 +1,12 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import type { ProjectDTO, SprintDTO, UserDTO } from '@proj-manager/shared'
+import {
+  isAdminUser,
+  isNonAdminUser,
+  type ProjectDTO,
+  type SprintDTO,
+  type UserDTO
+} from '@proj-manager/shared'
 import { projectApi, sprintApi, userApi } from '@/api'
 
 export const useWorkspaceStore = defineStore('workspace', () => {
@@ -9,6 +15,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const sprints = ref<SprintDTO[]>([])
   const modulesByProject = ref<Record<number, string[]>>({})
   const loaded = ref(false)
+
+  /** 非管理员业务成员列表（用于筛选下拉、负责人指派等所有人员选择场景） */
+  const memberUsers = computed(() => users.value.filter((u) => isNonAdminUser(u)))
+
+  /** 管理员账号 ID 集合（用于前端负载统计与归类时排除管理员） */
+  const adminUserIdSet = computed(() => new Set(users.value.filter((u) => isAdminUser(u)).map((u) => u.id)))
 
   const activeSprint = computed(
     () => sprints.value.find((s) => s.status === 'ACTIVE') ?? sprints.value[0] ?? null
@@ -62,6 +74,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   return {
     projects,
     users,
+    memberUsers,
+    adminUserIdSet,
     sprints,
     modulesByProject,
     loaded,
