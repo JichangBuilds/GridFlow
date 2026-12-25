@@ -89,7 +89,7 @@ export function encryptAssetSecret(value: string) {
   return [iv, cipher.getAuthTag(), ciphertext].map(part => part.toString('hex')).join(':')
 }
 
-function readAssetSecret(value: string) {
+export function decryptAssetSecret(value: string) {
   const parts = value.split(':')
   if (parts.length !== 3) {
     throw new Error('已保存的加密凭据格式无效')
@@ -99,28 +99,16 @@ function readAssetSecret(value: string) {
     throw new Error('已保存的加密凭据格式无效')
   }
   let lastError: unknown
-  for (const [index, key] of assetCandidateKeys().entries()) {
+  for (const key of assetCandidateKeys()) {
     try {
       const cipher = crypto.createDecipheriv(ALGORITHM, key, iv)
       cipher.setAuthTag(tag)
-      const plaintext = Buffer.concat([cipher.update(ciphertext), cipher.final()]).toString('utf8')
-      return { plaintext, legacy: index !== 0 }
+      return Buffer.concat([cipher.update(ciphertext), cipher.final()]).toString('utf8')
     } catch (err) {
       lastError = err
     }
   }
   throw lastError instanceof Error ? lastError : new Error('已保存的加密凭据解密失败')
-}
-
-export function decryptAssetSecret(value: string) {
-  return readAssetSecret(value).plaintext
-}
-
-/** 只更新由旧回退密钥成功认证的密文。错误密文不覆盖，现用密钥不重复加密。 */
-export function reencryptLegacyAssetSecret(value: string | null) {
-  if (!value || !env.ASSET_SECRET_KEY) return null
-  const { plaintext, legacy } = readAssetSecret(value)
-  return legacy ? encryptAssetSecret(plaintext) : null
 }
 
 export const ASSET_SECRET_MASK = '••••••••'

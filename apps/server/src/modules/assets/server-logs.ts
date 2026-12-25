@@ -12,7 +12,6 @@ import type {
 } from '@proj-manager/shared'
 import { prisma } from '../../lib/prisma.js'
 import { decryptAssetSecret, encryptAssetSecret, maskAssetSecret } from '../../lib/crypto.js'
-import { sshHostVerifier } from './trusted-hosts.js'
 import { fail } from './schema.js'
 
 const SSH_CONNECT_TIMEOUT_MS = 10_000
@@ -109,10 +108,7 @@ export function mapSshError(
       `连接 ${ip}:${port} 超时，请检查网络连通性或安全组策略`
     )
   }
-  if (/host denied|host key|verification/i.test(msg)) {
-    return new ServerSshError(403, 'SSH_CONNECT_FAILED', credentialSource, 'SSH 主机指纹不匹配，已中止连接')
-  }
-  return new ServerSshError(502, 'SSH_CONNECT_FAILED', credentialSource, 'SSH 连接失败，请检查网络和主机指纹')
+  return new ServerSshError(502, 'SSH_CONNECT_FAILED', credentialSource, 'SSH 连接失败，请检查网络和 SSH 服务')
 }
 
 export async function getServerSshCredentialStatus(
@@ -259,7 +255,6 @@ function connectSingleHost(
       port: ctx.port,
       username: ctx.username,
       password: ctx.password,
-      hostVerifier: sshHostVerifier(host, ctx.port, ctx.id),
       readyTimeout: timeoutMs,
       keepaliveInterval: 10_000,
       keepaliveCountMax: 3

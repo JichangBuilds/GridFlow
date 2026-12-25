@@ -53,8 +53,10 @@ test('validateProductionSecurityEnv：生产环境拦截弱/默认 JWT_SECRET �
     corsOrigin: '*',
     trustProxy: false
   })
-  assert.equal(bad.errors.length, 3)
-  assert.equal(bad.warnings.length, 1)
+  assert.equal(bad.errors.length, 2)
+  assert.equal(bad.warnings.length, 2)
+  assert.ok(bad.errors.some(msg => msg.includes('JWT_SECRET')))
+  assert.ok(bad.errors.some(msg => msg.includes('CORS_ORIGIN')))
 
   const placeholder = validateProductionSecurityEnv({
     nodeEnv: 'production',
@@ -64,7 +66,7 @@ test('validateProductionSecurityEnv：生产环境拦截弱/默认 JWT_SECRET �
     corsOrigin: '',
     trustProxy: true
   })
-  assert.equal(placeholder.errors.length, 2)
+  assert.equal(placeholder.errors.length, 1)
   assert.equal(placeholder.warnings.length, 0)
 
   const good = validateProductionSecurityEnv({

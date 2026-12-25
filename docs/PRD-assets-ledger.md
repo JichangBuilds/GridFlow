@@ -37,7 +37,7 @@
 
 1. **禁止破坏既有加密密钥派生**（[apps/server/src/lib/crypto.ts](../apps/server/src/lib/crypto.ts)）：
    - 云效 PAT 使用 `encryptSecret` / `decryptSecret`（基于 `YUNXIAO_TOKEN_SECRET` 或 `JWT_SECRET` 派生）；
-   - 资源台账凭据、个人 SSH 凭据、阿里云 RAM AccessKey 与 OBS 凭据使用独立的 `encryptAssetSecret` / `decryptAssetSecret` / `maskAssetSecret`（基于 `ASSET_SECRET_KEY`，生产环境必填且须独立，读取旧密文兼容原派生方式）。**严禁修改既有派生逻辑**，否则已存密文将无法解密。
+   - 资源台账凭据、个人 SSH 凭据、阿里云 RAM AccessKey 与 OBS 凭据使用独立的 `encryptAssetSecret` / `decryptAssetSecret` / `maskAssetSecret`（基于 `ASSET_SECRET_KEY`，未配置时逐级回退派生）。**严禁修改既有派生逻辑**，否则已存密文将无法解密。
 2. **数据脱敏与响应头保护**：
    - 所有 `/api/assets/*` 响应均附带 `Cache-Control: no-store`；
    - 严禁在控制台日志、列表接口、审计日志中输出明文密码、明文 `AppSecret` 或 RAM `AccessKeySecret`；

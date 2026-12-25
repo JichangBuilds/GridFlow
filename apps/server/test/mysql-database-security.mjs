@@ -43,9 +43,7 @@ test('数据库安全升级、逐库授权、二次验证、导出和驱动脱�
       const app = Fastify()
       try {
         assert.equal((await prisma.$queryRaw`SELECT DATABASE() AS db`)[0].db, dbName)
-        const { env } = await import('../src/config/env.ts')
         const { migrateSnippetText } = await import('../src/modules/assets/databases/snippets.ts')
-        const { migrateDatabaseCredentials } = await import('../src/modules/assets/databases/credential-migration.ts')
         const { encryptAssetSecret, decryptAssetSecret, ASSET_SECRET_MASK } = await import('../src/lib/crypto.ts')
         const { registerAuthPlugin } = await import('../src/plugins/auth.ts')
         const { registerErrorHandler } = await import('../src/lib/errors.ts')
@@ -86,7 +84,6 @@ test('数据库安全升级、逐库授权、二次验证、导出和驱动脱�
           targetLabel: legacy.name, action: 'SQL_WRITE', detail: marker } })
         await prisma.operationLog.create({ data: { module: '资源台账', action: '预览', method: 'GET',
           route: '/api/assets/databases/:id/tables/:table/preview', statusCode: 200, durationMs: 1, summary: marker } })
-        env.ASSET_SECRET_KEY = fresh()
         assert.ok((await upgrade()).executedMigrations.includes(databaseSecurityMigration.id))
         const migrated = await prisma.assetDatabase.findUniqueOrThrow({ where: { id: legacy.id } })
         assert.equal(migrated.passwordMask, ASSET_SECRET_MASK)
@@ -96,12 +93,7 @@ test('数据库安全升级、逐库授权、二次验证、导出和驱动脱�
         const [sslDefault] = await prisma.$queryRaw`SELECT COLUMN_DEFAULT AS enabled FROM information_schema.COLUMNS
           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'asset_databases' AND COLUMN_NAME = 'use_ssl'`
         assert.equal(Number(sslDefault.enabled), 1)
-        assert.deepEqual(await migrateDatabaseCredentials(prisma), { migrated: 1, unreadable: 0 })
-        env.YUNXIAO_TOKEN_SECRET = fresh()
-        const rotated = await prisma.assetDatabase.findUniqueOrThrow({ where: { id: legacy.id } })
-        assert.ok(rotated.passwordEncrypted !== legacy.passwordEncrypted)
-        assert.ok(decryptAssetSecret(rotated.passwordEncrypted) === dbSecret)
-        assert.deepEqual(await migrateDatabaseCredentials(prisma), { migrated: 0, unreadable: 0 })
+        assert.ok(decryptAssetSecret(migrated.passwordEncrypted) === dbSecret)
         assert.equal(await prisma.assetDatabaseAccess.count(), 0)
         assert.equal((await prisma.assetDatabaseQueryLog.findFirst()).errorMessage, null)
         assert.equal((await prisma.assetDatabaseQueryLog.findFirst()).sqlText, '[SELECT] 已脱敏')

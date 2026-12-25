@@ -5,7 +5,6 @@ import { hasPermission, isDatabaseOnlineSupported, type DatabaseEngine } from '@
 import { prisma } from '../../../lib/prisma.js'
 import { decryptAssetSecret } from '../../../lib/crypto.js'
 import { connectSsh, loadServerSshContext, ServerSshError } from '../server-logs.js'
-import { sshHostVerifier } from '../trusted-hosts.js'
 import { productionConnection, validateTransport } from './connection-policy.js'
 import { assertDatabasePermissions, databaseKey, type DatabaseActor } from './access.js'
 import { assertSafeHost } from './schema.js'
@@ -47,7 +46,7 @@ function connectCustomSsh(host: string, port: number, username: string, password
       if (/authentication|auth/i.test(msg)) {
         reject(new DatabaseOpError(400, 'DB_SSH_FAILED', `自定义 SSH 跳板机认证失败（${host}:${port}），请检查账号密码`))
       } else {
-        reject(new DatabaseOpError(502, 'DB_SSH_FAILED', `无法连接自定义 SSH 跳板机（${host}:${port}），请检查网络和主机指纹`))
+        reject(new DatabaseOpError(502, 'DB_SSH_FAILED', `无法连接自定义 SSH 跳板机（${host}:${port}），请检查网络和 SSH 服务`))
       }
     }
     conn.once('ready', () => {
@@ -62,7 +61,6 @@ function connectCustomSsh(host: string, port: number, username: string, password
       port,
       username,
       password,
-      hostVerifier: sshHostVerifier(host, port),
       readyTimeout: SSH_TUNNEL_TIMEOUT_MS
     })
   })

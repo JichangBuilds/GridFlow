@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
+import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
-import { env, validateProductionSecurityEnv } from '../src/config/env.ts'
-import { ASSET_SECRET_MASK, encryptAssetSecret, maskAssetSecret, reencryptLegacyAssetSecret } from '../src/lib/crypto.ts'
+import { Client } from 'ssh2'
+import { env, validateRuntimeSecurity } from '../src/config/env.ts'
+import { ASSET_SECRET_MASK, decryptAssetSecret, encryptAssetSecret, maskAssetSecret } from '../src/lib/crypto.ts'
 import { buildRequestSummary } from '../src/lib/request-meta.ts'
 import { databaseScope, assertDatabasePermissions } from '../src/modules/assets/databases/access.ts'
 import { draftTarget, validateBinding, validateTransport } from '../src/modules/assets/databases/connection-policy.ts'
 import { assertSchema, assertScopedGrants, protectedValue } from '../src/modules/assets/databases/drivers/mysql-privacy.ts'
 import { buildConnectionStrings, databaseCreateSchema, databaseData } from '../src/modules/assets/databases/schema.ts'
 import { databaseDTO, queryLogDTO } from '../src/modules/assets/databases/service.ts'
-import { sshHostVerifier } from '../src/modules/assets/trusted-hosts.ts'
+import { withDatabaseTransport } from '../src/modules/assets/databases/connector.ts'
+import { connectSsh } from '../src/modules/assets/server-logs.ts'
 
 const makeSecret = () => randomBytes(32).toString('hex')
 const superAdmin = { id: 11, isSuperAdmin: true }
@@ -80,17 +83,31 @@ test('生产连接按环境与目标精确匹配，强制 TLS 和证书域名，
   assert.throws(() => validateBinding(null, { ...ip, useSsl: false }, {}, superAdmin), invalid)
 })
 
-test('SSH 主机密钥按服务器身份和地址绑定，缺失、错误或串用指纹均拒绝', t => {
-  const key = randomBytes(48)
-  const fingerprint = 'SHA256:' + createHash('sha256').update(key).digest('base64').replace(/=+$/, '')
-  configure(t, { ASSET_SSH_HOST_KEYS: JSON.stringify({ 'server/3@jump.example.org:22': fingerprint }) })
-  const verify = sshHostVerifier('jump.example.org', 22, 3)
-  assert.ok(verify(key))
-  assert.equal(verify(randomBytes(48)), false)
-  for (const id of [4, undefined]) assert.throws(() => sshHostVerifier('jump.example.org', 22, id), invalid)
-  assert.throws(() => sshHostVerifier('jump.example.org', 2200, 3), invalid)
-  env.ASSET_SSH_HOST_KEYS = '{'
-  assert.throws(() => sshHostVerifier('jump.example.org', 22, 3), error => error.statusCode === 503)
+test('沿用台账 SSH 登录和自定义跳板机，数据库白名单仍在建立隧道前检查', async t => {
+  configure(t, { NODE_ENV: 'production', ASSET_DB_ALLOWED_TARGETS: '' })
+  const hosts = []
+  t.mock.method(Client.prototype, 'connect', function ({ host }) {
+    hosts.push(host)
+    this.emit('ready')
+    return this
+  })
+  t.mock.method(Client.prototype, 'end', () => {})
+  t.mock.method(Client.prototype, 'forwardOut', (_src, _port, _dest, _targetPort, done) => done(null, new PassThrough()))
+
+  const ctx = { id: 3, ip: 'server.example.org', internalIp: '192.0.2.1', port: 22,
+    username: 'test', password: makeSecret(), credentialSource: 'PERSONAL' }
+  const connection = await connectSsh(ctx)
+  connection.end()
+  assert.equal(ctx.connectedHost, ctx.internalIp)
+  const target = { ...direct, connectionMode: 'SSH_CUSTOM', sshHost: 'jump.example.org',
+    sshAccount: 'tunnel', sshPassword: makeSecret() }
+  await assert.rejects(withDatabaseTransport(target, () => assert.fail()), isDenied)
+  assert.deepEqual(hosts, [ctx.internalIp])
+  env.ASSET_DB_ALLOWED_TARGETS = 'TEST/db.example.org:3306'
+  const result = await withDatabaseTransport(target, async resolved => resolved)
+  assert.equal(result.usedSshTunnel, true)
+  assert.equal(result.tunnelStream.destroyed, true)
+  assert.deepEqual(hosts, [ctx.internalIp, target.sshHost])
 })
 
 test('只读、写入专用账号校验实际授权，拒绝跨库、系统库、全局权限与未知角色', () => {
@@ -148,14 +165,19 @@ test('旧掩码、连接示例、查询历史、预览与二次验证均不回�
   }
 })
 
-test('生产环境拒绝复用其他用途的密钥，无法认证的旧密文不能被覆盖', t => {
-  const cfg = { nodeEnv: 'production', jwtSecret: makeSecret(), yunxiaoTokenSecret: makeSecret(), trustProxy: true }
-  for (const assetSecretKey of [cfg.jwtSecret, cfg.yunxiaoTokenSecret, cfg.jwtSecret + ':asset-secret-key-v1']) {
-    assert.ok(validateProductionSecurityEnv({ ...cfg, assetSecretKey }).errors.length)
-  }
-  configure(t, { ASSET_SECRET_KEY: makeSecret() })
-  const encrypted = encryptAssetSecret(makeSecret())
-  assert.equal(reencryptLegacyAssetSecret(encrypted), null)
+test('生产启动缺少独立资产密钥只提示，旧凭据可读且仍加密存储', t => {
+  configure(t, { NODE_ENV: 'production', JWT_SECRET: makeSecret(), YUNXIAO_TOKEN_SECRET: makeSecret(),
+    ASSET_SECRET_KEY: '', CORS_ORIGIN: '', TRUST_PROXY: true })
+  const { errors, warnings } = validateRuntimeSecurity()
+  assert.deepEqual(errors, [])
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /ASSET_SECRET_KEY/)
+  const secret = makeSecret()
+  const encrypted = encryptAssetSecret(secret)
+  assert.ok(!encrypted.includes(secret))
+  assert.ok(decryptAssetSecret(encrypted) === secret)
   env.ASSET_SECRET_KEY = makeSecret()
-  assert.throws(() => reencryptLegacyAssetSecret(encrypted))
+  assert.ok(decryptAssetSecret(encrypted) === secret)
+  env.YUNXIAO_TOKEN_SECRET = makeSecret()
+  assert.throws(() => decryptAssetSecret(encrypted))
 })

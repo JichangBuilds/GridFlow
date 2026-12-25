@@ -1,7 +1,6 @@
 import { buildApp } from './app.js'
 import { env, validateRuntimeSecurity } from './config/env.js'
 import { migrateSnippetText } from './modules/assets/databases/snippets.js'
-import { migrateDatabaseCredentials } from './modules/assets/databases/credential-migration.js'
 import { ensureDatabaseSchema } from './lib/db-bootstrap.js'
 import { prisma } from './lib/prisma.js'
 import { ensureRbacInitialized } from './lib/rbac.js'
@@ -20,7 +19,6 @@ async function start() {
   try {
     await ensureDatabaseSchema()
     if (env.NODE_ENV.trim().toLowerCase() === 'production' && env.AUTO_MIGRATE_DDL) {
-      await migrateDatabaseCredentials(prisma)
       await migrateSnippetText(prisma)
     }
     await ensureRbacInitialized()
