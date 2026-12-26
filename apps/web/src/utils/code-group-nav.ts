@@ -11,14 +11,14 @@ export interface CodeGroupBadgePalette {
  * 同顶级代码组及其全部子组共享同一视觉色系，便于一秒锚定业务域。
  */
 export const CODE_GROUP_PALETTES: readonly CodeGroupBadgePalette[] = [
-  { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' },
-  { bg: '#f0fdfa', color: '#0f766e', border: '#99f6e4' },
-  { bg: '#eef2ff', color: '#4338ca', border: '#c7d2fe' },
-  { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' },
-  { bg: '#fffbeb', color: '#b45309', border: '#fde68a' },
-  { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' },
-  { bg: '#fff1f2', color: '#be123c', border: '#fecdd3' },
-  { bg: '#f0f9ff', color: '#0369a1', border: '#bae6fd' }
+  { bg: 'var(--status-info-bg)', color: 'var(--status-info-fg)', border: 'var(--status-info-border)' },
+  { bg: 'var(--status-teal-bg)', color: 'var(--status-teal-fg)', border: 'var(--status-teal-border)' },
+  { bg: 'var(--status-purple-bg)', color: 'var(--status-purple-fg)', border: 'var(--status-purple-border)' },
+  { bg: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)', border: 'var(--status-warning-border)' },
+  { bg: 'var(--status-success-bg)', color: 'var(--status-success-fg)', border: 'var(--status-success-border)' },
+  { bg: 'var(--status-pink-bg)', color: 'var(--status-pink-fg)', border: 'var(--status-pink-border)' },
+  { bg: 'var(--status-danger-bg)', color: 'var(--status-danger-fg)', border: 'var(--status-danger-border)' },
+  { bg: 'var(--brand-soft)', color: 'var(--brand-primary)', border: 'var(--surface-sidebar-active-border)' }
 ] as const
 
 export interface CodeGroupTreeNode {

@@ -1547,7 +1547,9 @@ html.dark .text-red-600 {
 
 /* Harmonize inline-styled semantic pills/badges from @proj-manager/shared in dark mode */
 html.dark [style*='background-color: rgb(240, 253, 244)'],
-html.dark [style*='background: rgb(240, 253, 244)'] {
+html.dark [style*='background: rgb(240, 253, 244)'],
+html.dark [style*='background-color: rgb(236, 253, 245)'],
+html.dark [style*='background: rgb(236, 253, 245)'] {
   background-color: var(--status-success-bg) !important;
   border-color: var(--status-success-border) !important;
   color: var(--status-success-fg) !important;
@@ -1574,7 +1576,9 @@ html.dark [style*='background: rgb(255, 247, 237)'] {
 }
 
 html.dark [style*='background-color: rgb(254, 242, 242)'],
-html.dark [style*='background: rgb(254, 242, 242)'] {
+html.dark [style*='background: rgb(254, 242, 242)'],
+html.dark [style*='background-color: rgb(255, 241, 242)'],
+html.dark [style*='background: rgb(255, 241, 242)'] {
   background-color: var(--status-danger-bg) !important;
   border-color: var(--status-danger-border) !important;
   color: var(--status-danger-fg) !important;

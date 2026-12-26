@@ -2523,7 +2523,7 @@ onBeforeUnmount(() => {
 
 .rail-top-dock {
   padding: 4px 12px 10px;
-  border-bottom: 1px solid oklch(0.945 0.006 250);
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2629,7 +2629,7 @@ onBeforeUnmount(() => {
 
 .rail-chip.is-active {
   background: var(--brand-soft);
-  border-color: oklch(0.82 0.075 256);
+  border-color: var(--surface-sidebar-active-border);
   color: var(--brand-primary);
   font-weight: 600;
 }
@@ -2705,7 +2705,7 @@ onBeforeUnmount(() => {
 
 .rail-back-btn:hover {
   background: var(--brand-soft);
-  border-color: oklch(0.82 0.075 256);
+  border-color: var(--surface-sidebar-active-border);
   color: var(--brand-primary);
 }
 
@@ -2782,7 +2782,7 @@ onBeforeUnmount(() => {
 .rail-footer {
   height: 32px;
   padding: 0 12px;
-  border-top: 1px solid oklch(0.945 0.006 250);
+  border-top: 1px solid var(--border-subtle);
   background: var(--surface-subtle);
   display: flex;
   align-items: center;

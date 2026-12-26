@@ -385,7 +385,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
   gap: 7px;
   padding: 7px 9px;
   border-radius: 9px;
-  border: 1px dashed oklch(0.855 0.018 252);
+  border: 1px dashed var(--border-default);
   background: var(--surface-subtle);
   color: var(--text-secondary);
   cursor: pointer;
@@ -398,13 +398,13 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 
 .cg-parent-banner:hover {
   background: var(--surface-hover);
-  border-color: oklch(0.76 0.08 256);
+  border-color: var(--brand-primary);
   color: var(--text-primary);
 }
 
 .cg-parent-banner.is-active {
   border-style: solid;
-  border-color: oklch(0.82 0.075 256);
+  border-color: var(--surface-sidebar-active-border);
   background: var(--brand-soft);
   color: var(--brand-primary);
 }
@@ -474,7 +474,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 }
 
 .cg-card {
-  --cg-row-bg: #ffffff;
+  --cg-row-bg: var(--surface-card);
   position: relative;
   display: flex;
   align-items: center;
@@ -493,14 +493,14 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 
 .cg-card:hover,
 .cg-card.is-menu-open {
-  --cg-row-bg: oklch(0.972 0.006 250);
-  border-color: oklch(0.93 0.008 250);
+  --cg-row-bg: var(--surface-hover);
+  border-color: var(--border-subtle);
 }
 
 .cg-card.is-active {
-  --cg-row-bg: oklch(0.955 0.028 256);
-  border-color: oklch(0.84 0.068 256);
-  box-shadow: 0 1px 2px oklch(0.54 0.21 258 / 0.06);
+  --cg-row-bg: var(--brand-soft);
+  border-color: var(--surface-sidebar-active-border);
+  box-shadow: var(--shadow-card);
 }
 
 .cg-avatar-wrap {
@@ -617,7 +617,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 }
 
 .cg-card.is-active .cg-micro-btn:hover {
-  background: oklch(0.89 0.045 256);
+  background: var(--brand-soft);
   color: var(--brand-primary);
 }
 
@@ -673,7 +673,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
   height: 19px;
   padding: 0 5px 0 6px;
   border-radius: 5px;
-  border: 1px solid oklch(0.91 0.008 250);
+  border: 1px solid var(--border-subtle);
   background: var(--surface-hover);
   color: var(--text-secondary);
   font-size: 10.5px;
@@ -692,13 +692,13 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 
 .cg-drill-chip:hover {
   background: var(--surface-card);
-  border-color: oklch(0.74 0.12 256);
+  border-color: var(--brand-primary);
   color: var(--brand-primary);
 }
 
 .cg-card.is-active .cg-drill-chip {
   background: var(--surface-card);
-  border-color: oklch(0.84 0.06 256);
+  border-color: var(--surface-sidebar-active-border);
   color: var(--brand-primary);
 }
 
