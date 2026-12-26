@@ -1034,7 +1034,7 @@ export async function listYunxiaoChangeRequests(
   })
 }
 
-async function runWithConcurrency<T, R>(
+export async function runWithConcurrency<T, R>(
   items: T[],
   limit: number,
   worker: (item: T) => Promise<R>
@@ -1051,7 +1051,12 @@ async function runWithConcurrency<T, R>(
   return results
 }
 
-type PipelineFilters = { pipelineName?: string; statusList?: string }
+export type PipelineFilters = {
+  pipelineName?: string
+  statusList?: string
+  executeStartTime?: number
+  executeEndTime?: number
+}
 type PipelineGroupInfo = Pick<YunxiaoPipelineDTO, 'groupId' | 'groupName'>
 
 // 只复用同一绑定的分组元数据，绝不缓存可见范围、流水线配置或运行记录。
@@ -1100,14 +1105,16 @@ async function readFlowPages(
   keys: string[],
   filters: PipelineFilters = {},
   singlePage?: { page: number; perPage: number },
-  options: Pick<RequestOptions, 'timeoutMs' | 'rejectRedirects'> = {}
+  options: Pick<RequestOptions, 'timeoutMs' | 'rejectRedirects'> & { maxPages?: number } = {}
 ) {
   const perPage = singlePage?.perPage ?? 30
+  const maxPages = options.maxPages ?? 100
   const rows: Record<string, unknown>[] = []
   let total = 0
   for (let page = singlePage?.page ?? 1; ; page++) {
     const { data, headers } = await yunxiaoRequest<unknown>(apiBaseUrl, token, endpoint, {
-      ...options,
+      timeoutMs: options.timeoutMs,
+      rejectRedirects: options.rejectRedirects,
       query: { ...filters, page, perPage }
     })
     const batch = extractArray(data, keys)
@@ -1117,21 +1124,32 @@ async function readFlowPages(
     if (singlePage || !batch.length || (pages !== null && page >= pages) ||
         (total >= 0 && rows.length >= total) || headers.get('x-next-page') === '0' ||
         (pages === null && total < 0 && batch.length < perPage)) break
-    if (page >= 100) throw new YunxiaoApiError(502, '云效分页数量超出限制，请缩小查询范围')
+    if (page >= maxPages) {
+      if (options.maxPages !== undefined) break
+      throw new YunxiaoApiError(502, '云效分页数量超出限制，请缩小查询范围')
+    }
   }
   return { rows, total: total < 0 ? rows.length : total }
 }
 
-async function readVisiblePipelines(
+export async function readVisiblePipelines(
   apiBaseUrl: string,
   token: string,
   orgId: string,
   filters: PipelineFilters,
-  singlePage?: { page: number; perPage: number }
+  singlePage?: { page: number; perPage: number },
+  options: { maxPages?: number } = {}
 ) {
   const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
-  const { rows, total } = await readFlowPages(apiBaseUrl, token, prefix + '/pipelines',
-    ['pipelines', 'result', 'items', 'data'], filters, singlePage)
+  const { rows, total } = await readFlowPages(
+    apiBaseUrl,
+    token,
+    prefix + '/pipelines',
+    ['pipelines', 'result', 'items', 'data'],
+    filters,
+    singlePage,
+    options
+  )
   const seen = new Set<string>()
   const items: YunxiaoPipelineDTO[] = []
   for (const p of rows) {

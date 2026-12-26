@@ -10,6 +10,7 @@ import {
   type UserDTO
 } from '@proj-manager/shared'
 import { authApi } from '@/api'
+import { clearYunxiaoSwrCache } from '@/utils/yunxiao-swr-cache'
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string>(localStorage.getItem('pm_token') || '')
@@ -55,6 +56,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function login(username: string, password: string, captchaToken?: string) {
     const res = await authApi.login({ username, password, captchaToken })
+    clearYunxiaoSwrCache()
     token.value = res.token
     user.value = res.user
     meLoaded.value = true
@@ -91,6 +93,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function logout() {
     const prevToken = token.value || localStorage.getItem('pm_token') || ''
+    clearYunxiaoSwrCache()
     token.value = ''
     user.value = null
     meLoaded.value = false

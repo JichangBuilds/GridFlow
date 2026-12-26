@@ -11,30 +11,20 @@ import { formatYunxiaoBinding } from '../../lib/formatters.js'
 import { prisma } from '../../lib/prisma.js'
 import {
   createYunxiaoCodeGroup,
-  createYunxiaoPipeline,
-  createYunxiaoPipelineRun,
   createYunxiaoRepo,
   getYunxiaoCurrentUser,
-  getYunxiaoPipeline,
-  getYunxiaoPipelineJobLog,
   getYunxiaoPipelineMemberNames,
-  getYunxiaoPipelineRun,
   listYunxiaoBranches,
   listYunxiaoChangeRequests,
   listYunxiaoCodeGroups,
   listYunxiaoCommits,
-  listYunxiaoHostGroups,
   listYunxiaoOrganizationMemberNames,
   listYunxiaoOrganizations,
-  listYunxiaoPipelineGroups,
-  listYunxiaoPipelineRuns,
-  listYunxiaoPipelines,
   listYunxiaoRepos,
-  listYunxiaoServiceConnections,
-  stopYunxiaoPipelineRun,
   YunxiaoApiError
 } from './client.js'
-import { lookupVisibleGroupNames } from './group-names.js'
+import { buildYunxiaoScopeKey, CODEUP_ALL_DOMAINS, yunxiaoSwrCache } from './cache.js'
+import { registerYunxiaoFlowRoutes } from './flow-routes.js'
 
 const SETTING_KEYS = {
   API_BASE_URL: 'yunxiao_api_base_url',
@@ -75,14 +65,6 @@ const saveBindingSchema = z.object({
   token: z.string().trim().min(8, '请输入完整的云效个人访问令牌（PAT）').max(512).optional(),
   orgId: z.string().trim().min(4, '请输入或选择云效组织 ID').max(64),
   orgName: z.string().trim().max(128).optional().nullable()
-})
-
-const triggerPipelineSchema = z.object({
-  runningBranchs: z.record(z.string(), z.string()).optional(),
-  runningTags: z.record(z.string(), z.string()).optional(),
-  branchModeBranchs: z.array(z.string()).optional(),
-  envs: z.record(z.string(), z.string()).optional(),
-  comment: z.string().max(300).optional()
 })
 
 const CODEUP_PATH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/
@@ -138,15 +120,6 @@ const createRepoSchema = z.object({
   importAccount: z.string().trim().max(128).optional().nullable(),
   importToken: z.string().trim().max(512).optional().nullable(),
   createParentPath: z.boolean().optional()
-})
-
-const createPipelineSchema = z.object({
-  name: z.string().trim().min(1, '请输入流水线名称').max(60, '流水线名称不能超过 60 个字符'),
-  content: z
-    .string()
-    .refine((val) => val.trim().length > 0, '请输入流水线 YAML 配置内容')
-    .refine((val) => val.length <= 200_000, '流水线 YAML 内容过长'),
-  groupId: z.number().int().min(0).optional().nullable()
 })
 
 let yunxiaoMigratePromise: Promise<void> | null = null
@@ -278,6 +251,7 @@ async function resolveUserContext(userId: number) {
 }
 
 type YunxiaoUserContext = Awaited<ReturnType<typeof resolveUserContext>>
+type YunxiaoApiCreds = Pick<YunxiaoUserContext, 'apiBaseUrl' | 'orgId' | 'token'>
 
 /**
  * 企业成员姓名缓存：成员变动不频繁，10 分钟内复用；遇到未知账号且缓存超过 1 分钟则提前刷新。
@@ -287,7 +261,7 @@ const MEMBER_NAME_TTL_MS = 10 * 60 * 1000
 const MEMBER_NAME_MIN_REFRESH_MS = 60 * 1000
 const memberNameCache = new Map<string, { fetchedAt: number; names: Map<string, string>; failed: boolean }>()
 
-async function getOrgMemberNames(ctx: YunxiaoUserContext, requiredIds: string[]) {
+async function getOrgMemberNames(ctx: YunxiaoApiCreds, requiredIds: string[]) {
   const cacheKey = `${ctx.apiBaseUrl}|${ctx.orgId}`
   const cached = memberNameCache.get(cacheKey)
   if (cached) {
@@ -316,7 +290,7 @@ async function getOrgMemberNames(ctx: YunxiaoUserContext, requiredIds: string[])
  * 名称解析失败不影响运行记录本身的返回。
  */
 async function resolveYunxiaoAccountNames(
-  ctx: YunxiaoUserContext,
+  ctx: YunxiaoApiCreds,
   pipelineId: string,
   accountIds: Array<string | null | undefined>
 ): Promise<Map<string, string>> {
@@ -344,6 +318,60 @@ async function resolveYunxiaoAccountNames(
     missing = missing.filter((id) => !result.has(id))
   }
 
+  if (missing.length) {
+    const bindings = await prisma.userYunxiaoBinding.findMany({
+      where: { yunxiaoUserId: { in: missing } },
+      select: { yunxiaoUserId: true, yunxiaoName: true, yunxiaoUsername: true, user: { select: { realName: true } } },
+      orderBy: { lastVerifiedAt: 'desc' }
+    })
+    for (const binding of bindings) {
+      const id = binding.yunxiaoUserId
+      const name = binding.user?.realName || binding.yunxiaoName || binding.yunxiaoUsername
+      if (id && name && name !== id && !result.has(id)) result.set(id, name)
+    }
+  }
+
+  return result
+}
+
+function parseForceRefresh(raw?: string): boolean {
+  return raw === '1' || raw === 'true'
+}
+
+async function invalidateUserBindingCache(userId: number) {
+  try {
+    const [config, binding] = await Promise.all([
+      getEnterpriseConfig(),
+      prisma.userYunxiaoBinding.findUnique({ where: { userId } })
+    ])
+    if (!binding) return
+    const plain = decryptSecret(binding.tokenEncrypted)
+    const scope = buildYunxiaoScopeKey(config.apiBaseUrl, binding.orgId || config.defaultOrgId, plain)
+    yunxiaoSwrCache.invalidateScope(scope)
+  } catch {
+    // 若历史密钥已变更无法解密，跳过精准清理，不影响正常绑定/解绑流程
+  }
+}
+
+/**
+ * 列表场景专用快速成员名解析：仅读 10 分钟企业成员缓存 + 一次本地绑定表查询，
+ * 绝不按流水线逐条请求云效成员接口，保障多条流水线聚合速度。
+ */
+async function resolveOrgAccountNamesFast(
+  ctx: YunxiaoApiCreds,
+  accountIds: Array<string | null | undefined>
+): Promise<Map<string, string>> {
+  const ids = [...new Set(accountIds.filter((id): id is string => Boolean(id)))]
+  const result = new Map<string, string>()
+  if (!ids.length) return result
+
+  const orgNames = await getOrgMemberNames(ctx, ids)
+  for (const id of ids) {
+    const name = orgNames.get(id)
+    if (name) result.set(id, name)
+  }
+
+  const missing = ids.filter((id) => !result.has(id))
   if (missing.length) {
     const bindings = await prisma.userYunxiaoBinding.findMany({
       where: { yunxiaoUserId: { in: missing } },
@@ -418,6 +446,21 @@ async function verifyAndUpsertBinding(
     }
   })
 
+  // 清理旧凭据与新凭据对应缓存，防止切换组织/令牌后读到旧数据
+  if (existing) {
+    try {
+      const oldToken = decryptSecret(existing.tokenEncrypted)
+      yunxiaoSwrCache.invalidateScope(
+        buildYunxiaoScopeKey(config.apiBaseUrl, existing.orgId || config.defaultOrgId, oldToken)
+      )
+    } catch {
+      // ignore decrypt error on old secret
+    }
+  }
+  yunxiaoSwrCache.invalidateScope(
+    buildYunxiaoScopeKey(config.apiBaseUrl, saved.orgId || config.defaultOrgId, plainToken)
+  )
+
   return {
     binding: formatYunxiaoBinding(saved),
     profile,
@@ -470,6 +513,8 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
         }
       })
     }
+
+    yunxiaoSwrCache.clearAll()
 
     return {
       config: {
@@ -570,6 +615,8 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
       })
     })
 
+    yunxiaoSwrCache.clearAll()
+
     const countMap = await getBoundUserCountMap()
     return {
       item: formatYunxiaoConfigItem(updated, countMap.get(updated.defaultOrgId) ?? 0)
@@ -595,6 +642,8 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
       })
     })
 
+    yunxiaoSwrCache.clearAll()
+
     const countMap = await getBoundUserCountMap()
     return {
       item: formatYunxiaoConfigItem(updated, countMap.get(updated.defaultOrgId) ?? 0)
@@ -615,6 +664,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     }
 
     await prisma.yunxiaoEnterpriseConfig.delete({ where: { id } })
+    yunxiaoSwrCache.clearAll()
     return { message: '云效企业配置已删除' }
   })
 
@@ -666,6 +716,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
   // Unbind current user
   app.delete('/api/yunxiao/binding', { preHandler: [app.authenticate] }, async (request) => {
+    await invalidateUserBindingCache(request.user.id)
     await prisma.userYunxiaoBinding.deleteMany({ where: { userId: request.user.id } })
     return { message: '已解除云效账号绑定' }
   })
@@ -698,6 +749,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     if (!Number.isInteger(targetUserId)) {
       return reply.code(400).send({ message: '无效的用户 ID' })
     }
+    await invalidateUserBindingCache(targetUserId)
     await prisma.userYunxiaoBinding.deleteMany({ where: { userId: targetUserId } })
     return { message: '已解除该成员的云效账号绑定' }
   })
@@ -705,10 +757,18 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   // ================= Codeup Proxy APIs =================
 
   app.get('/api/yunxiao/codeup/groups', { preHandler: [app.requirePermission('devops:repo:view')] }, async (request, reply) => {
+    const q = request.query as { refresh?: string }
     try {
       const ctx = await resolveUserContext(request.user.id)
-      const data = await listYunxiaoCodeGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId)
-      return data
+      const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
+      const { value, cache } = await yunxiaoSwrCache.getOrFetch({
+        scope,
+        domain: 'codeup:groups',
+        subKey: 'all',
+        forceRefresh: parseForceRefresh(q.refresh),
+        fetcher: () => listYunxiaoCodeGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId)
+      })
+      return { ...value, cache }
     } catch (err) {
       return handleYunxiaoError(err, reply)
     }
@@ -725,6 +785,8 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
         ...parsed.data,
         parentId: parsed.data.parentId || null
       })
+      const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
+      yunxiaoSwrCache.invalidateScope(scope, CODEUP_ALL_DOMAINS)
       return reply.code(201).send({ group })
     } catch (err) {
       return handleYunxiaoError(err, reply)
@@ -742,6 +804,8 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
         ...parsed.data,
         namespaceId: parsed.data.namespaceId || null
       })
+      const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
+      yunxiaoSwrCache.invalidateScope(scope, CODEUP_ALL_DOMAINS)
       return reply.code(201).send({ repository })
     } catch (err) {
       return handleYunxiaoError(err, reply)
@@ -759,6 +823,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
       sort?: string
       page?: string
       perPage?: string
+      refresh?: string
     }
     try {
       const ctx = await resolveUserContext(request.user.id)
@@ -766,7 +831,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
       const includeSubgroups = q.includeSubgroups === 'false' ? false : true
       const page = Math.max(1, Number(q.page) || 1)
       const perPage = Math.min(100, Math.max(1, Number(q.perPage) || 20))
-      const data = await listYunxiaoRepos(ctx.apiBaseUrl, ctx.token, ctx.orgId, {
+      const queryParams = {
         groupId: q.groupId?.trim() || undefined,
         groupPath: q.groupPath?.trim() || undefined,
         includeSubgroups,
@@ -776,8 +841,16 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
         sort: q.sort || 'desc',
         page,
         perPage
+      }
+      const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
+      const { value, cache } = await yunxiaoSwrCache.getOrFetch({
+        scope,
+        domain: 'codeup:repos',
+        subKey: JSON.stringify(queryParams),
+        forceRefresh: parseForceRefresh(q.refresh),
+        fetcher: () => listYunxiaoRepos(ctx.apiBaseUrl, ctx.token, ctx.orgId, queryParams)
       })
-      return data
+      return { ...value, cache }
     } catch (err) {
       return handleYunxiaoError(err, reply)
     }
@@ -844,252 +917,11 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
   )
 
   // ================= Flow Proxy APIs =================
-
-  app.get('/api/yunxiao/flow/pipeline-groups', { preHandler: [app.requirePermission('devops:deploy:view')] }, async (request, reply) => {
-    try {
-      const ctx = await resolveUserContext(request.user.id)
-      const data = await listYunxiaoPipelineGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId,
-        ids => lookupVisibleGroupNames(ctx.apiBaseUrl, ctx.orgId, ids)
-      )
-      return data
-    } catch (err) {
-      return handleYunxiaoError(err, reply)
-    }
+  registerYunxiaoFlowRoutes(app, {
+    resolveUserContext,
+    resolveYunxiaoAccountNames,
+    resolveOrgAccountNamesFast,
+    handleYunxiaoError,
+    parseForceRefresh
   })
-
-  app.get('/api/yunxiao/flow/pipelines', { preHandler: [app.requirePermission('devops:deploy:view')] }, async (request, reply) => {
-    const q = request.query as {
-      groupId?: string
-      pipelineName?: string
-      statusList?: string
-      page?: string
-      perPage?: string
-    }
-    try {
-      const ctx = await resolveUserContext(request.user.id)
-      const page = Math.max(1, Number(q.page) || 1)
-      const perPage = Math.min(30, Math.max(1, Number(q.perPage) || 20))
-      const parsedGroupId =
-        q.groupId !== undefined && q.groupId !== '' && q.groupId !== 'all'
-          ? Number(q.groupId)
-          : undefined
-      const groupId =
-        parsedGroupId !== undefined && Number.isInteger(parsedGroupId) ? parsedGroupId : undefined
-
-      const data = await listYunxiaoPipelines(ctx.apiBaseUrl, ctx.token, ctx.orgId, {
-        groupId,
-        pipelineName: q.pipelineName?.trim() || undefined,
-        statusList: q.statusList?.trim() || undefined,
-        page,
-        perPage,
-        includeLatestRun: true
-      })
-      return data
-    } catch (err) {
-      return handleYunxiaoError(err, reply)
-    }
-  })
-
-  app.get(
-    '/api/yunxiao/flow/service-connections',
-    { preHandler: [app.requirePermission('devops:deploy:view')] },
-    async (request, reply) => {
-      const q = request.query as { type?: string }
-      try {
-        const ctx = await resolveUserContext(request.user.id)
-        const items = await listYunxiaoServiceConnections(
-          ctx.apiBaseUrl,
-          ctx.token,
-          ctx.orgId,
-          q.type?.trim() || 'Codeup'
-        )
-        return { items }
-      } catch (err) {
-        return handleYunxiaoError(err, reply)
-      }
-    }
-  )
-
-  app.get(
-    '/api/yunxiao/flow/host-groups',
-    { preHandler: [app.requirePermission('devops:deploy:view')] },
-    async (request, reply) => {
-      const q = request.query as { name?: string }
-      try {
-        const ctx = await resolveUserContext(request.user.id)
-        const items = await listYunxiaoHostGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId, {
-          name: q.name?.trim() || undefined
-        })
-        return { items }
-      } catch (err) {
-        return handleYunxiaoError(err, reply)
-      }
-    }
-  )
-
-  app.post('/api/yunxiao/flow/pipelines', { preHandler: [app.requirePermission('devops:deploy:manage')] }, async (request, reply) => {
-    const parsed = createPipelineSchema.safeParse(request.body || {})
-    if (!parsed.success) {
-      return reply.code(400).send({ message: parsed.error.issues[0]?.message || '流水线参数有误' })
-    }
-    try {
-      const ctx = await resolveUserContext(request.user.id)
-      const result = await createYunxiaoPipeline(ctx.apiBaseUrl, ctx.token, ctx.orgId, parsed.data)
-      return reply.code(201).send(result)
-    } catch (err) {
-      return handleYunxiaoError(err, reply)
-    }
-  })
-
-  app.get(
-    '/api/yunxiao/flow/pipelines/:pipelineId',
-    { preHandler: [app.requirePermission('devops:deploy:view')] },
-    async (request, reply) => {
-      const { pipelineId } = request.params as { pipelineId: string }
-      try {
-        const ctx = await resolveUserContext(request.user.id)
-        const pipeline = await getYunxiaoPipeline(ctx.apiBaseUrl, ctx.token, ctx.orgId, pipelineId)
-        return { pipeline }
-      } catch (err) {
-        return handleYunxiaoError(err, reply)
-      }
-    }
-  )
-
-  app.get(
-    '/api/yunxiao/flow/pipelines/:pipelineId/runs',
-    { preHandler: [app.requirePermission('devops:deploy:view')] },
-    async (request, reply) => {
-      const { pipelineId } = request.params as { pipelineId: string }
-      const q = request.query as { page?: string; perPage?: string; status?: string; triggerMode?: string }
-      try {
-        const ctx = await resolveUserContext(request.user.id)
-        const data = await listYunxiaoPipelineRuns(ctx.apiBaseUrl, ctx.token, ctx.orgId, pipelineId, {
-          page: Math.max(1, Number(q.page) || 1),
-          perPage: Math.min(30, Math.max(1, Number(q.perPage) || 15)),
-          status: q.status?.trim() || undefined,
-          triggerMode: q.triggerMode ? Number(q.triggerMode) : undefined
-        })
-        if (!data.items.length) return data
-
-        const names = await resolveYunxiaoAccountNames(
-          ctx,
-          pipelineId,
-          data.items.map((r) => r.creatorAccountId)
-        )
-        for (const run of data.items) {
-          run.creatorName = run.creatorAccountId ? names.get(run.creatorAccountId) || null : null
-        }
-        return data
-      } catch (err) {
-        return handleYunxiaoError(err, reply)
-      }
-    }
-  )
-
-  app.get(
-    '/api/yunxiao/flow/pipelines/:pipelineId/runs/:runId',
-    { preHandler: [app.requirePermission('devops:deploy:view')] },
-    async (request, reply) => {
-      const { pipelineId, runId } = request.params as { pipelineId: string; runId: string }
-      try {
-        const ctx = await resolveUserContext(request.user.id)
-        const run = await getYunxiaoPipelineRun(ctx.apiBaseUrl, ctx.token, ctx.orgId, pipelineId, runId)
-        if (run.creatorAccountId) {
-          const names = await resolveYunxiaoAccountNames(ctx, pipelineId, [run.creatorAccountId])
-          run.creatorName = names.get(run.creatorAccountId) || null
-        }
-        return { run }
-      } catch (err) {
-        return handleYunxiaoError(err, reply)
-      }
-    }
-  )
-
-  app.post(
-    '/api/yunxiao/flow/pipelines/:pipelineId/runs',
-    { preHandler: [app.requirePermission('devops:deploy:trigger')] },
-    async (request, reply) => {
-      const { pipelineId } = request.params as { pipelineId: string }
-      const parsed = triggerPipelineSchema.safeParse(request.body || {})
-      if (!parsed.success) {
-        return reply.code(400).send({ message: parsed.error.issues[0]?.message || '运行参数有误' })
-      }
-      try {
-        const ctx = await resolveUserContext(request.user.id)
-        const result = await createYunxiaoPipelineRun(
-          ctx.apiBaseUrl,
-          ctx.token,
-          ctx.orgId,
-          pipelineId,
-          parsed.data
-        )
-        return reply.code(201).send(result)
-      } catch (err) {
-        return handleYunxiaoError(err, reply)
-      }
-    }
-  )
-
-  app.post(
-    '/api/yunxiao/flow/pipelines/:pipelineId/runs/:runId/stop',
-    { preHandler: [app.requirePermission('devops:deploy:trigger')] },
-    async (request, reply) => {
-      const { pipelineId, runId } = request.params as { pipelineId: string; runId: string }
-      try {
-        const ctx = await resolveUserContext(request.user.id)
-        await stopYunxiaoPipelineRun(ctx.apiBaseUrl, ctx.token, ctx.orgId, pipelineId, runId)
-        return { message: '已发送终止流水线指令' }
-      } catch (err) {
-        return handleYunxiaoError(err, reply)
-      }
-    }
-  )
-
-  app.get(
-    '/api/yunxiao/flow/pipelines/:pipelineId/runs/:runId/jobs/:jobId/log',
-    { preHandler: [app.requirePermission('devops:deploy:view')] },
-    async (request, reply) => {
-      const { pipelineId, runId, jobId } = request.params as {
-        pipelineId: string
-        runId: string
-        jobId: string
-      }
-      const q = request.query as {
-        stepIndex?: string
-        buildId?: string
-        offset?: string
-        limit?: string
-        deployOrderId?: string
-        machineSn?: string
-      }
-      const parseOptionalNum = (val?: string): number | undefined => {
-        if (val === undefined || val === '') return undefined
-        const num = Number(val)
-        return Number.isFinite(num) ? num : undefined
-      }
-      try {
-        const ctx = await resolveUserContext(request.user.id)
-        const log = await getYunxiaoPipelineJobLog(
-          ctx.apiBaseUrl,
-          ctx.token,
-          ctx.orgId,
-          pipelineId,
-          runId,
-          jobId,
-          {
-            stepIndex: parseOptionalNum(q.stepIndex),
-            buildId: parseOptionalNum(q.buildId),
-            offset: parseOptionalNum(q.offset),
-            limit: parseOptionalNum(q.limit),
-            deployOrderId: parseOptionalNum(q.deployOrderId),
-            machineSn: q.machineSn?.trim() || undefined
-          }
-        )
-        return log
-      } catch (err) {
-        return handleYunxiaoError(err, reply)
-      }
-    }
-  )
 }

@@ -1,19 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowDown,
   ArrowUp,
   Bottom,
-  Collection,
   CopyDocument,
   Delete,
   Document,
   DocumentCopy,
   Download,
   Expand,
-  Fold,
   Folder,
   FullScreen,
   Key,
@@ -22,6 +20,8 @@ import {
   Plus,
   Refresh,
   Search,
+  Star,
+  StarFilled,
   VideoPause,
   VideoPlay
 } from '@element-plus/icons-vue'
@@ -30,7 +30,6 @@ import type {
   YunxiaoEnterpriseConfigDTO,
   YunxiaoPipelineSourceDTO,
   YunxiaoPipelineDTO,
-  YunxiaoPipelineGroupDTO,
   YunxiaoPipelineJobDTO,
   YunxiaoPipelineJobLogDTO,
   YunxiaoPipelineRunDetailDTO,
@@ -40,10 +39,14 @@ import { yunxiaoApi } from '@/api'
 import { isRequestCanceled } from '@/api/client'
 import { listPipelineBranches } from '@/api/pipelineBranches'
 import { copyText } from '@/utils/clipboard'
+import { formatRelativeYunxiaoTime } from '@/utils/yunxiao-swr-cache'
 import { useAuthStore } from '@/stores/auth'
+import { useDeployPipelines } from '@/composables/useDeployPipelines'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import YunxiaoUnboundState from '@/components/yunxiao/YunxiaoUnboundState.vue'
 import PipelineEditorDrawer from '@/components/yunxiao/PipelineEditorDrawer.vue'
+import PipelineGroupRail from '@/components/yunxiao/PipelineGroupRail.vue'
+import YunxiaoSyncStatusBar from '@/components/yunxiao/YunxiaoSyncStatusBar.vue'
 import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const auth = useAuthStore()
@@ -51,6 +54,8 @@ const auth = useAuthStore()
 const enterpriseConfig = ref<YunxiaoEnterpriseConfigDTO | null>(null)
 const bindDialogVisible = ref(false)
 const bound = computed(() => Boolean(auth.user?.yunxiaoBinding))
+const currentUserId = computed(() => auth.user?.id ?? null)
+const currentOrgId = computed(() => auth.user?.yunxiaoBinding?.orgId ?? null)
 const canTriggerDeploy = computed(() => auth.can('devops:deploy:trigger'))
 const canManageDeploy = computed(() => auth.can('devops:deploy:manage'))
 
@@ -58,6 +63,57 @@ const canManageDeploy = computed(() => auth.can('devops:deploy:manage'))
 const pipelineEditorVisible = ref(false)
 const pipelineEditorMode = ref<'create' | 'copy'>('create')
 const pipelineCopySource = ref<YunxiaoPipelineDTO | null>(null)
+
+// Pipeline Groups Rail + Recent/Pinned/All Pipelines + SWR Cache
+const groupPanelOpen = ref(true)
+const railRef = ref<InstanceType<typeof PipelineGroupRail> | null>(null)
+const autoPollEnabled = ref(true)
+
+const {
+  pipelineGroups,
+  loadingGroups,
+  groupsError,
+  selectedScope,
+  selectedScopeLabel,
+  recentCount,
+  displayRunningCount,
+  allPipelinesCount,
+  pinnedPipelineIds,
+  pinnedMissingIds,
+  recentWindowDays,
+  recentMineOnly,
+  recentActualWindowDays,
+  recentFallbackApplied,
+  recentTruncated,
+  filters,
+  pipelines,
+  total,
+  loading,
+  loadError,
+  hasRunningPipeline,
+  backgroundSyncing,
+  syncedAt,
+  fromCache,
+  updatedNotice,
+  resolvePipelineGroupName,
+  isPinned,
+  togglePin,
+  cleanupMissingPinnedIds,
+  invalidateFlowFrontendCache,
+  loadPipelines,
+  refreshAll,
+  selectScope,
+  searchInAllPipelines,
+  handleSearchInput,
+  handleFilterChange,
+  handlePageChange,
+  handleSizeChange
+} = useDeployPipelines({
+  bound,
+  userId: currentUserId,
+  orgId: currentOrgId,
+  autoPollEnabled
+})
 
 const actionColWidth = computed(() => {
   if (canTriggerDeploy.value && canManageDeploy.value) return 320
@@ -79,80 +135,15 @@ function openCopyPipelineDrawer(pipeline: YunxiaoPipelineDTO) {
 }
 
 async function handlePipelineCreated(result: YunxiaoCreatePipelineResultDTO) {
-  if (result.groupJoined && result.groupId && selectedGroupId.value !== 'all' && selectedGroupId.value !== result.groupId) {
-    selectedGroupId.value = result.groupId
-  } else if (!result.groupJoined && selectedGroupId.value !== 'all' && selectedGroupId.value !== 0) {
-    selectedGroupId.value = 'all'
+  invalidateFlowFrontendCache()
+  if (result.groupJoined && result.groupId) {
+    selectedScope.value = result.groupId
+  } else {
+    selectedScope.value = 'all'
   }
   filters.page = 1
-  await refreshAll()
+  await refreshAll(true)
 }
-
-// Pipeline Groups Sidebar
-const groupPanelOpen = ref(true)
-const pipelineGroups = ref<YunxiaoPipelineGroupDTO[]>([])
-const loadingGroups = ref(false)
-const groupsError = ref('')
-const groupSearch = ref('')
-const selectedGroupId = ref<'all' | number>('all')
-const allPipelinesCount = ref<number | null>(null)
-
-const GROUP_PALETTES = [
-  { bg: 'var(--status-info-bg)', color: 'var(--status-info-fg)', border: 'var(--status-info-border)' },
-  { bg: 'var(--status-teal-bg)', color: 'var(--status-teal-fg)', border: 'var(--status-teal-border)' },
-  { bg: 'var(--status-purple-bg)', color: 'var(--status-purple-fg)', border: 'var(--status-purple-border)' },
-  { bg: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)', border: 'var(--status-warning-border)' },
-  { bg: 'var(--status-success-bg)', color: 'var(--status-success-fg)', border: 'var(--status-success-border)' },
-  { bg: 'var(--status-pink-bg)', color: 'var(--status-pink-fg)', border: 'var(--status-pink-border)' },
-  { bg: 'var(--status-danger-bg)', color: 'var(--status-danger-fg)', border: 'var(--status-danger-border)' },
-  { bg: 'var(--brand-soft)', color: 'var(--brand-primary)', border: 'var(--surface-sidebar-active-border)' }
-] as const
-
-function getGroupBadgeStyle(name: string) {
-  let hash = 0
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0
-  }
-  return GROUP_PALETTES[hash % GROUP_PALETTES.length]
-}
-
-function getGroupInitial(name: string) {
-  const cleaned = name.trim()
-  return cleaned ? cleaned.slice(0, 1).toUpperCase() : 'P'
-}
-
-const pipelineGroupMap = computed(() => {
-  const map = new Map<number, string>()
-  for (const g of pipelineGroups.value) {
-    map.set(g.id, g.name)
-  }
-  return map
-})
-
-const selectedGroupLabel = computed(() => {
-  if (selectedGroupId.value === 'all') return '全部流水线'
-  if (selectedGroupId.value === 0) return '未分组'
-  return pipelineGroupMap.value.get(selectedGroupId.value) || `分组 #${selectedGroupId.value}`
-})
-
-const filteredPipelineGroups = computed(() => {
-  const kw = groupSearch.value.trim().toLowerCase()
-  if (!kw) return pipelineGroups.value
-  return pipelineGroups.value.filter((g) => g.name.toLowerCase().includes(kw) || String(g.id).includes(kw))
-})
-
-const filters = reactive({
-  pipelineName: '',
-  status: 'ALL' as 'ALL' | 'RUNNING' | 'SUCCESS' | 'FAIL',
-  page: 1,
-  perPage: 20
-})
-
-const pipelines = ref<YunxiaoPipelineDTO[]>([])
-const total = ref(0)
-const loading = ref(false)
-const loadError = ref('')
-const autoPollEnabled = ref(true)
 
 // Trigger Dialog
 const triggerDialogVisible = ref(false)
@@ -240,17 +231,9 @@ const selectedBuildId = ref<number | undefined>(undefined)
 const activeMachineSn = ref<string>('')
 let jobLogReqSeq = 0
 
-let searchTimer: number | null = null
-let listPollTimer: number | null = null
 let drawerPollTimer: number | null = null
 let clockTimer: number | null = null
 let drawerPollBusy = false
-let pendingListRequest: symbol | undefined
-let pendingGroupRequest: symbol | undefined
-
-const hasRunningPipeline = computed(() =>
-  pipelines.value.some((p) => p.latestRun?.status === 'RUNNING' || p.latestRun?.status === 'WAITING')
-)
 
 const isSelectedRunActive = computed(
   () => runDetail.value?.status === 'RUNNING' || runDetail.value?.status === 'WAITING'
@@ -281,18 +264,6 @@ function stageToneClass(status: string | null | undefined) {
 function formatSourceRef(src: YunxiaoPipelineSourceDTO) {
   const raw = src.label || src.branch || ''
   return raw.replace(/^refs\/(heads|tags)\//, '')
-}
-
-function resolvePipelineGroupName(p: YunxiaoPipelineDTO): string | null {
-  if (p.groupName) return p.groupName
-  if (p.groupId === 0) return '未分组'
-  if (p.groupId !== null && p.groupId !== undefined) {
-    return pipelineGroupMap.value.get(p.groupId) || `分组 #${p.groupId}`
-  }
-  if (selectedGroupId.value !== 'all') {
-    return selectedGroupLabel.value
-  }
-  return null
 }
 
 function statusMeta(status: string | null | undefined) {
@@ -346,6 +317,15 @@ function stepStatusDotColor(status: string | null | undefined) {
 function formatTs(ts: number | null | undefined) {
   if (!ts) return '-'
   return dayjs(ts).format('MM-DD HH:mm:ss')
+}
+
+function formatFullTs(ts: number | null | undefined) {
+  if (!ts) return ''
+  return dayjs(ts).format('YYYY-MM-DD HH:mm:ss')
+}
+
+function formatRelativeRunTime(ts: number | null | undefined) {
+  return formatRelativeYunxiaoTime(ts, nowMs.value)
 }
 
 function formatDuration(start: number | null | undefined, end: number | null | undefined) {
@@ -536,97 +516,6 @@ async function loadConfig() {
   }
 }
 
-async function loadPipelineGroups() {
-  if (!bound.value) return
-  const request = Symbol()
-  pendingGroupRequest = request
-  loadingGroups.value = true
-  groupsError.value = ''
-  try {
-    const res = await yunxiaoApi.listPipelineGroups()
-    if (pendingGroupRequest !== request) return
-    pipelineGroups.value = res.items
-  } catch (err: unknown) {
-    if (isRequestCanceled(err) || pendingGroupRequest !== request) return
-    pipelineGroups.value = []
-    const axiosErr = err as { response?: { data?: { message?: string } } }
-    groupsError.value = axiosErr.response?.data?.message || '获取可见流水线分组失败，请重试'
-  } finally {
-    if (pendingGroupRequest === request) {
-      pendingGroupRequest = undefined
-      loadingGroups.value = false
-    }
-  }
-}
-
-async function loadPipelines(silent = false) {
-  if (!bound.value || (silent && pendingListRequest)) return
-  const request = Symbol()
-  pendingListRequest = request
-  if (!silent) loading.value = true
-  loadError.value = ''
-  try {
-    const res = await yunxiaoApi.listPipelines(
-      {
-        groupId: selectedGroupId.value,
-        pipelineName: filters.pipelineName.trim() || undefined,
-        statusList: filters.status === 'ALL' ? undefined : filters.status,
-        page: filters.page,
-        perPage: filters.perPage
-      },
-      { silentError: silent }
-    )
-    if (pendingListRequest !== request) return
-    pipelines.value = res.items
-    total.value = res.total
-    if (selectedGroupId.value === 'all' && !filters.pipelineName.trim() && filters.status === 'ALL') {
-      allPipelinesCount.value = res.total
-    }
-  } catch (err: unknown) {
-    if (isRequestCanceled(err)) return
-    if (pendingListRequest === request && !silent) {
-      pipelines.value = []
-      total.value = 0
-      allPipelinesCount.value = null
-      const axiosErr = err as { response?: { data?: { message?: string } } }
-      loadError.value = axiosErr.response?.data?.message || '加载流水线列表失败，请检查云效 PAT 权限'
-    }
-  } finally {
-    if (pendingListRequest === request) {
-      pendingListRequest = undefined
-      loading.value = false
-    }
-  }
-}
-
-async function refreshAll() {
-  await Promise.all([loadPipelineGroups(), loadPipelines()])
-}
-
-function selectPipelineGroup(groupId: 'all' | number) {
-  selectedGroupId.value = groupId
-  filters.page = 1
-  loadPipelines()
-}
-
-function handleSearchInput() {
-  if (searchTimer) window.clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(() => {
-    filters.page = 1
-    loadPipelines()
-  }, 300)
-}
-
-function handleFilterChange() {
-  filters.page = 1
-  loadPipelines()
-}
-
-function handlePageChange(page: number) {
-  filters.page = page
-  loadPipelines()
-}
-
 async function loadSourceBranches(row: TriggerSource) {
   row.loading = true
   row.error = ''
@@ -725,7 +614,8 @@ async function handleConfirmTrigger() {
         ? `已触发「${target.name}」运行 #${res.pipelineRunId}`
         : `已触发「${target.name}」运行`
     )
-    loadPipelines(true)
+    invalidateFlowFrontendCache()
+    void loadPipelines({ forceRefresh: true, background: true })
     await openRunsDrawer(target, res.pipelineRunId || undefined)
   } finally {
     triggering.value = false
@@ -826,7 +716,8 @@ async function handleStopRun(runId: string) {
   try {
     await yunxiaoApi.stopPipelineRun(activePipeline.value.id, runId)
     ElMessage.success(`已终止运行 #${runId}`)
-    await Promise.all([loadRuns(true), loadPipelines(true)])
+    invalidateFlowFrontendCache()
+    await Promise.all([loadRuns(true), loadPipelines({ forceRefresh: true, background: true })])
   } catch {
     // error toast handled by interceptor
   } finally {
@@ -982,18 +873,6 @@ async function copyLogs() {
   }
 }
 
-function syncListPoller() {
-  if (listPollTimer) {
-    window.clearInterval(listPollTimer)
-    listPollTimer = null
-  }
-  if (autoPollEnabled.value && bound.value && hasRunningPipeline.value) {
-    listPollTimer = window.setInterval(() => {
-      loadPipelines(true)
-    }, 6000)
-  }
-}
-
 function syncDrawerPoller() {
   if (drawerPollTimer) {
     window.clearInterval(drawerPollTimer)
@@ -1033,15 +912,13 @@ function syncClockTicker() {
     window.clearInterval(clockTimer)
     clockTimer = null
   }
-  if (hasRunningPipeline.value || (runsDrawerVisible.value && isSelectedRunActive.value)) {
+  const intervalMs = hasRunningPipeline.value || (runsDrawerVisible.value && isSelectedRunActive.value) ? 1000 : 30_000
+  nowMs.value = Date.now()
+  clockTimer = window.setInterval(() => {
     nowMs.value = Date.now()
-    clockTimer = window.setInterval(() => {
-      nowMs.value = Date.now()
-    }, 1000)
-  }
+  }, intervalMs)
 }
 
-watch([autoPollEnabled, bound, hasRunningPipeline], syncListPoller)
 watch([autoPollEnabled, runsDrawerVisible, isSelectedRunActive], syncDrawerPoller)
 watch([hasRunningPipeline, runsDrawerVisible, isSelectedRunActive], syncClockTicker, {
   immediate: true
@@ -1053,15 +930,17 @@ watch(logFullscreenVisible, (open) => {
 })
 
 async function handleBoundSaved() {
+  invalidateFlowFrontendCache()
   await auth.fetchMe()
   pipelineGroups.value = []
   pipelines.value = []
   total.value = 0
   allPipelinesCount.value = null
-  groupSearch.value = ''
-  selectedGroupId.value = 'all'
+  recentCount.value = null
+  railRef.value?.resetSearch()
+  selectedScope.value = 'recent'
   filters.page = 1
-  await refreshAll()
+  await refreshAll(true)
 }
 
 function handlePipelineRowDblClick(row: YunxiaoPipelineDTO) {
@@ -1075,15 +954,13 @@ function runRowClassName({ row }: { row: YunxiaoPipelineRunSummaryDTO }) {
 onMounted(async () => {
   await loadConfig()
   if (bound.value) {
-    await refreshAll()
+    await refreshAll(false)
   }
 })
 
 onUnmounted(() => {
-  if (listPollTimer) window.clearInterval(listPollTimer)
   if (drawerPollTimer) window.clearInterval(drawerPollTimer)
   if (clockTimer) window.clearInterval(clockTimer)
-  if (searchTimer) window.clearTimeout(searchTimer)
 })
 </script>
 
@@ -1122,7 +999,12 @@ onUnmounted(() => {
         >
           新建流水线
         </el-button>
-        <el-button v-if="bound" :icon="Refresh" :loading="loading || loadingGroups" @click="refreshAll">
+        <el-button
+          v-if="bound"
+          :icon="Refresh"
+          :loading="loading || loadingGroups || backgroundSyncing"
+          @click="refreshAll(true)"
+        >
           刷新
         </el-button>
         <el-button :icon="Key" @click="bindDialogVisible = true">
@@ -1150,123 +1032,22 @@ onUnmounted(() => {
     />
 
     <div v-else class="workspace-split">
-      <!-- Left Docked Pipeline Group Rail -->
-      <aside v-show="groupPanelOpen" class="group-rail">
-        <div class="rail-header">
-          <div class="rail-header-title-wrap">
-            <span class="rail-header-title">流水线分组</span>
-            <span class="rail-header-count font-mono-code">{{ pipelineGroups.length }}</span>
-          </div>
-          <div class="rail-header-actions">
-            <el-tooltip content="刷新流水线组" placement="top" :show-after="260">
-              <button
-                type="button"
-                class="rail-icon-btn"
-                aria-label="刷新流水线组"
-                @click="refreshAll"
-              >
-                <el-icon :size="13" :class="{ 'is-spin': loadingGroups }"><Refresh /></el-icon>
-              </button>
-            </el-tooltip>
-
-            <el-tooltip content="收起流水线分组栏" placement="right" :show-after="220">
-              <button
-                type="button"
-                class="rail-icon-btn"
-                aria-label="收起流水线分组栏"
-                @click="groupPanelOpen = false"
-              >
-                <el-icon :size="15"><Fold /></el-icon>
-              </button>
-            </el-tooltip>
-          </div>
-        </div>
-
-        <div class="rail-search-wrap">
-          <div class="rail-search-box">
-            <el-icon :size="14" class="rail-search-icon"><Search /></el-icon>
-            <input
-              v-model="groupSearch"
-              type="text"
-              class="rail-search-input"
-              placeholder="快速定位流水线组..."
-            />
-            <button
-              v-if="groupSearch"
-              type="button"
-              class="rail-search-clear"
-              title="清除"
-              @click="groupSearch = ''"
-            >
-              ×
-            </button>
-          </div>
-        </div>
-
-        <div class="rail-section-quick">
-          <button
-            type="button"
-            class="rail-row"
-            :class="{ 'is-active': selectedGroupId === 'all' }"
-            @click="selectPipelineGroup('all')"
-          >
-            <span class="rail-overview-icon">
-              <el-icon :size="14"><Collection /></el-icon>
-            </span>
-            <span class="rail-row-title">全部流水线</span>
-            <span v-if="allPipelinesCount !== null" class="rail-badge">{{ allPipelinesCount }}</span>
-          </button>
-
-          <button
-            type="button"
-            class="rail-row"
-            :class="{ 'is-active': selectedGroupId === 0 }"
-            @click="selectPipelineGroup(0)"
-          >
-            <span class="rail-sub-icon">
-              <el-icon :size="14"><Folder /></el-icon>
-            </span>
-            <span class="rail-row-title">未分组</span>
-          </button>
-        </div>
-
-        <div class="rail-section-head">
-          <span class="rail-section-title">分组列表</span>
-        </div>
-
-        <div v-loading="loadingGroups" class="rail-tree-scroll">
-          <div v-if="groupsError" class="group-err-box">
-            <div>{{ groupsError }}</div>
-          </div>
-
-          <div v-else-if="!loadingGroups && filteredPipelineGroups.length === 0" class="rail-empty">
-            {{ groupSearch ? '没有匹配的流水线组' : '暂无可见的流水线组' }}
-          </div>
-
-          <button
-            v-for="g in filteredPipelineGroups"
-            :key="g.id"
-            type="button"
-            class="rail-row"
-            :class="{ 'is-active': selectedGroupId === g.id }"
-            :title="g.derived ? `根据可见流水线名称生成，云效分组 #${g.id}` : `${g.name} · #${g.id}`"
-            @click="selectPipelineGroup(g.id)"
-          >
-            <span
-              class="group-avatar"
-              :style="{
-                background: getGroupBadgeStyle(g.name).bg,
-                color: getGroupBadgeStyle(g.name).color,
-                borderColor: getGroupBadgeStyle(g.name).border
-              }"
-            >
-              {{ getGroupInitial(g.name) }}
-            </span>
-            <span class="rail-row-title">{{ g.name }}</span>
-            <span class="rail-badge">{{ g.pipelineCount }}</span>
-          </button>
-        </div>
-      </aside>
+      <!-- Left Docked Pipeline Group & Quick Views Rail -->
+      <PipelineGroupRail
+        v-show="groupPanelOpen"
+        ref="railRef"
+        :groups="pipelineGroups"
+        :loading="loadingGroups"
+        :error="groupsError"
+        :selected-scope="selectedScope"
+        :recent-count="recentCount"
+        :running-count="displayRunningCount"
+        :pinned-count="pinnedPipelineIds.length"
+        :all-count="allPipelinesCount"
+        @select="selectScope"
+        @refresh="refreshAll(true)"
+        @collapse="groupPanelOpen = false"
+      />
 
       <!-- Right Pipeline Pane -->
       <section class="content-pane">
@@ -1284,35 +1065,87 @@ onUnmounted(() => {
             </el-tooltip>
 
             <el-tag
-              v-if="selectedGroupId !== 'all'"
+              v-if="typeof selectedScope === 'number'"
               type="primary"
               effect="light"
               closable
-              @close="selectPipelineGroup('all')"
+              @close="selectScope('recent')"
             >
-              流水线组：{{ selectedGroupLabel }}
+              流水线组：{{ selectedScopeLabel }}
             </el-tag>
+
+            <template v-if="selectedScope === 'recent'">
+              <el-radio-group
+                v-model="recentWindowDays"
+                size="small"
+                @change="handleFilterChange"
+              >
+                <el-radio-button :value="1">近 24h</el-radio-button>
+                <el-radio-button :value="7">近 7 天</el-radio-button>
+                <el-radio-button :value="30">近 30 天</el-radio-button>
+              </el-radio-group>
+
+              <el-radio-group
+                v-model="recentMineOnly"
+                size="small"
+                @change="handleFilterChange"
+              >
+                <el-radio-button :value="true">仅看我触发</el-radio-button>
+                <el-radio-button :value="false">全部触发</el-radio-button>
+              </el-radio-group>
+            </template>
 
             <el-input
               v-model="filters.pipelineName"
-              placeholder="搜索流水线名称..."
+              size="small"
+              :placeholder="selectedScope === 'recent' ? '搜索近期执行流水线...' : '搜索流水线名称...'"
               clearable
-              style="width: 240px"
+              style="width: 220px"
               :prefix-icon="Search"
               @input="handleSearchInput"
               @clear="handleFilterChange"
             />
-            <el-radio-group v-model="filters.status" @change="handleFilterChange">
+            <el-radio-group v-model="filters.status" size="small" @change="handleFilterChange">
               <el-radio-button value="ALL">全部状态</el-radio-button>
               <el-radio-button value="RUNNING">运行中</el-radio-button>
               <el-radio-button value="SUCCESS">成功</el-radio-button>
               <el-radio-button value="FAIL">失败</el-radio-button>
             </el-radio-group>
           </div>
-          <div class="text-xs text-slate-500">
-            共 {{ total }} 条流水线
-            <span v-if="hasRunningPipeline" class="ml-2 text-blue-600 font-medium">· 有任务运行中</span>
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <YunxiaoSyncStatusBar
+              :syncing="backgroundSyncing"
+              :synced-at="syncedAt"
+              :from-cache="fromCache"
+              :updated-notice="updatedNotice"
+            />
+            <div class="text-xs text-slate-500">
+              共 {{ total }} 条流水线
+              <span v-if="hasRunningPipeline" class="ml-2 text-blue-600 font-medium">· 有任务运行中</span>
+            </div>
           </div>
+        </div>
+
+        <div
+          v-if="selectedScope === 'recent' && (recentFallbackApplied || recentTruncated)"
+          class="recent-hint-strip"
+        >
+          <span v-if="recentFallbackApplied">
+            近 7 天暂无执行记录，已自动放宽展示近 {{ recentActualWindowDays }} 天内执行过的流水线。
+          </span>
+          <span v-if="recentTruncated">
+            当前时间窗内活跃流水线超过 90 条，已按最近扫描上限展示前 90 条，建议缩小时间范围或按名称搜索。
+          </span>
+        </div>
+
+        <div
+          v-if="selectedScope === 'pinned' && pinnedMissingIds.length > 0"
+          class="recent-hint-strip is-warning"
+        >
+          <span>有 {{ pinnedMissingIds.length }} 条已置顶流水线在云效中已删除或当前账号无可见权限。</span>
+          <el-button link type="primary" size="small" @click="cleanupMissingPinnedIds">
+            一键清理失效项
+          </el-button>
         </div>
 
         <el-alert
@@ -1326,7 +1159,7 @@ onUnmounted(() => {
           <template #default>
             <div class="flex items-center gap-2 mt-1">
               <el-button size="small" type="primary" @click="bindDialogVisible = true">更新云效 PAT 令牌</el-button>
-              <el-button size="small" @click="loadPipelines()">重试加载</el-button>
+              <el-button size="small" @click="loadPipelines({ forceRefresh: true })">重试加载</el-button>
             </div>
           </template>
         </el-alert>
@@ -1337,16 +1170,116 @@ onUnmounted(() => {
             :data="pipelines"
             size="small"
             height="100%"
-            empty-text="该分组下暂无匹配的流水线"
             @row-dblclick="handlePipelineRowDblClick"
           >
-            <el-table-column label="流水线名称" min-width="240">
+            <template #empty>
+              <div class="empty-state-box">
+                <template v-if="selectedScope === 'pinned' && pinnedPipelineIds.length === 0">
+                  <div class="empty-state-title">暂无常用置顶流水线</div>
+                  <div class="empty-state-sub">
+                    点击任意流水线名称旁的星标，即可固定到此处，方便随时一键部署
+                  </div>
+                  <el-button
+                    type="primary"
+                    link
+                    size="small"
+                    class="mt-1"
+                    @click="selectScope('recent')"
+                  >
+                    去「最近执行」看看
+                  </el-button>
+                </template>
+                <template
+                  v-else-if="
+                    filters.pipelineName.trim() &&
+                    (selectedScope === 'recent' || selectedScope === 'pinned')
+                  "
+                >
+                  <div class="empty-state-title">
+                    在「{{ selectedScopeLabel }}」中未找到匹配「{{ filters.pipelineName.trim() }}」的流水线
+                  </div>
+                  <el-button
+                    type="primary"
+                    link
+                    size="small"
+                    class="mt-1"
+                    @click="searchInAllPipelines"
+                  >
+                    在全部流水线中搜索「{{ filters.pipelineName.trim() }}」
+                  </el-button>
+                </template>
+                <template v-else-if="selectedScope === 'recent'">
+                  <div class="empty-state-title">
+                    {{
+                      recentMineOnly
+                        ? `${recentActualWindowDays === 1 ? '近 24 小时内' : `近 ${recentActualWindowDays} 天内`}暂无您触发过的流水线`
+                        : `${recentActualWindowDays === 1 ? '近 24 小时内' : `近 ${recentActualWindowDays} 天内`}暂无匹配的流水线执行记录`
+                    }}
+                  </div>
+                  <div class="flex items-center justify-center gap-3 mt-1">
+                    <el-button
+                      v-if="recentMineOnly"
+                      type="primary"
+                      link
+                      size="small"
+                      @click="recentMineOnly = false; handleFilterChange()"
+                    >
+                      查看全部触发人
+                    </el-button>
+                    <el-button
+                      v-if="recentWindowDays === 1"
+                      type="primary"
+                      link
+                      size="small"
+                      @click="recentWindowDays = 7; handleFilterChange()"
+                    >
+                      切换近 7 天
+                    </el-button>
+                    <el-button
+                      v-if="recentWindowDays !== 30"
+                      type="primary"
+                      link
+                      size="small"
+                      @click="recentWindowDays = 30; handleFilterChange()"
+                    >
+                      切换近 30 天
+                    </el-button>
+                    <el-button link size="small" @click="selectScope('all')">查看全部流水线</el-button>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="empty-state-title">该分组下暂无匹配的流水线</div>
+                </template>
+              </div>
+            </template>
+
+            <el-table-column label="流水线名称" min-width="250">
               <template #default="{ row }">
-                <div class="py-1">
-                  <button type="button" class="pipeline-name-btn" @click="openRunsDrawer(row)">
-                    {{ row.name }}
-                  </button>
-                  <div class="font-mono-code text-xs text-slate-400 mt-0.5">ID: {{ row.id }}</div>
+                <div class="py-1 flex items-start gap-2">
+                  <el-tooltip
+                    :content="isPinned(row.id) ? '取消常用置顶' : '加入常用置顶'"
+                    placement="top"
+                    :show-after="260"
+                  >
+                    <button
+                      type="button"
+                      class="pin-star-btn"
+                      :class="{ 'is-pinned': isPinned(row.id) }"
+                      :aria-label="isPinned(row.id) ? '取消常用置顶' : '加入常用置顶'"
+                      @click.stop="togglePin(row)"
+                    >
+                      <el-icon :size="14">
+                        <StarFilled v-if="isPinned(row.id)" />
+                        <Star v-else />
+                      </el-icon>
+                    </button>
+                  </el-tooltip>
+                  <div class="min-w-0 flex-1">
+                    <button type="button" class="pipeline-name-btn" @click="openRunsDrawer(row)">
+                      {{ row.name }}
+                    </button>
+                    <div class="font-mono-code text-xs text-slate-400 mt-0.5">ID: {{ row.id }}</div>
+                  </div>
                 </div>
               </template>
             </el-table-column>
@@ -1358,7 +1291,7 @@ onUnmounted(() => {
                   type="button"
                   class="group-badge-btn"
                   :disabled="row.groupId === null || row.groupId === undefined"
-                  @click="row.groupId !== null && row.groupId !== undefined && selectPipelineGroup(row.groupId)"
+                  @click="row.groupId !== null && row.groupId !== undefined && selectScope(row.groupId)"
                 >
                   <el-icon :size="13"><Folder /></el-icon>
                   <span class="truncate">{{ resolvePipelineGroupName(row) }}</span>
@@ -1387,15 +1320,25 @@ onUnmounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="最近执行信息" min-width="210">
+            <el-table-column label="最近执行信息" min-width="230">
               <template #default="{ row }">
                 <div v-if="row.latestRun" class="text-xs text-slate-600">
-                  <span class="font-mono-code font-medium text-slate-800">#{{ row.latestRun.pipelineRunId }}</span>
-                  <span class="mx-1.5 text-slate-300">|</span>
-                  <span>{{ triggerModeLabel(row.latestRun.triggerMode) }}</span>
-                  <div class="font-mono-code text-slate-400 mt-0.5">
-                    {{ formatTs(row.latestRun.startTime) }} · 耗时
-                    {{ formatDuration(row.latestRun.startTime, row.latestRun.endTime) }}
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-mono-code font-medium text-slate-800">#{{ row.latestRun.pipelineRunId }}</span>
+                    <span class="text-slate-300">|</span>
+                    <span v-if="row.latestRun.creatorName" class="font-medium text-slate-700">
+                      {{ row.latestRun.creatorName }}
+                    </span>
+                    <span v-if="row.latestRun.creatorName" class="text-slate-300">·</span>
+                    <span>{{ triggerModeLabel(row.latestRun.triggerMode) }}</span>
+                  </div>
+                  <div
+                    class="font-mono-code text-slate-400 mt-0.5"
+                    :title="formatFullTs(row.latestRun.startTime)"
+                  >
+                    <span class="text-slate-600 font-sans">{{ formatRelativeRunTime(row.latestRun.startTime) }}</span>
+                    <span class="mx-1.5 text-slate-300">·</span>
+                    <span>耗时 {{ formatDuration(row.latestRun.startTime, row.latestRun.endTime) }}</span>
                   </div>
                 </div>
                 <span v-else class="text-xs text-slate-400">暂无运行记录</span>
@@ -1440,13 +1383,15 @@ onUnmounted(() => {
           </el-table>
         </div>
 
-        <div v-if="total > filters.perPage" class="pagination-row">
+        <div v-if="total > 0" class="pagination-row">
           <el-pagination
             background
-            layout="total, prev, pager, next"
+            layout="total, sizes, prev, pager, next"
             :current-page="filters.page"
             :page-size="filters.perPage"
+            :page-sizes="[10, 15, 20, 30]"
             :total="total"
+            @size-change="handleSizeChange"
             @current-change="handlePageChange"
           />
         </div>
@@ -2147,7 +2092,7 @@ onUnmounted(() => {
       :mode="pipelineEditorMode"
       :source-pipeline="pipelineCopySource"
       :pipeline-groups="pipelineGroups"
-      :default-group-id="typeof selectedGroupId === 'number' && selectedGroupId > 0 ? selectedGroupId : null"
+      :default-group-id="typeof selectedScope === 'number' && selectedScope > 0 ? selectedScope : null"
       @created="handlePipelineCreated"
     />
 
@@ -2198,162 +2143,6 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-.group-rail {
-  width: 264px;
-  flex-shrink: 0;
-  background: var(--surface-card);
-  border-right: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.rail-header {
-  padding: 12px 10px 4px 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.rail-header-title-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.rail-header-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: -0.01em;
-}
-
-.rail-header-count {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 0 6px;
-  line-height: 18px;
-  border-radius: 999px;
-  background: var(--surface-hover);
-  color: var(--text-muted);
-}
-
-.rail-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.rail-search-wrap {
-  padding: 6px 12px 8px;
-}
-
-.rail-search-box {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
-  background: var(--surface-hover);
-  border: 1px solid transparent;
-  transition:
-    background-color 140ms var(--ease-out-expo),
-    border-color 140ms var(--ease-out-expo),
-    box-shadow 140ms var(--ease-out-expo);
-}
-
-.rail-search-box:focus-within {
-  background: var(--surface-card);
-  border-color: oklch(0.7 0.14 258);
-  box-shadow: 0 0 0 3px oklch(0.6 0.2 258 / 0.1);
-}
-
-.rail-search-icon {
-  color: var(--text-muted);
-  flex-shrink: 0;
-  margin-right: 7px;
-}
-
-.rail-search-input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  font-size: 12.5px;
-  color: var(--text-primary);
-  font-family: inherit;
-}
-
-.rail-search-input::placeholder {
-  color: var(--text-muted);
-}
-
-.rail-search-clear {
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 15px;
-  line-height: 1;
-  padding: 0 2px;
-  cursor: pointer;
-}
-
-.rail-search-clear:hover {
-  color: var(--text-primary);
-}
-
-.rail-section-quick {
-  padding: 2px 10px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.rail-section-head {
-  padding: 8px 14px 6px;
-  border-top: 1px solid oklch(0.945 0.006 250);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.rail-section-title {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-}
-
-.rail-section-count {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.rail-icon-btn {
-  width: 26px;
-  height: 26px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: background-color 120ms, color 120ms;
-}
-
-.rail-icon-btn:hover {
-  background: var(--surface-track);
-  color: var(--text-primary);
-}
-
 .rail-expand-btn {
   width: 28px;
   height: 28px;
@@ -2374,155 +2163,70 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 
-.is-spin {
-  animation: spin 0.9s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.rail-tree-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 2px 10px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.rail-row {
-  position: relative;
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 500;
+.recent-hint-strip {
   display: flex;
   align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  text-align: left;
-  transition:
-    background-color 120ms var(--ease-out-expo),
-    color 120ms var(--ease-out-expo);
-}
-
-.rail-row:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.rail-row.is-active {
-  background: var(--brand-soft);
-  color: var(--brand-primary);
-  font-weight: 600;
-}
-
-.rail-row.is-active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 7px;
-  bottom: 7px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--brand-primary);
-}
-
-.rail-overview-icon {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: var(--surface-track);
-  color: var(--text-secondary);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-
-.rail-row.is-active .rail-overview-icon {
-  background: var(--brand-primary);
-  color: #ffffff;
-}
-
-.group-avatar {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  font-size: 11.5px;
-  font-weight: 700;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-
-.rail-sub-icon {
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.rail-row.is-active .rail-sub-icon {
-  color: var(--brand-primary);
-}
-
-.rail-row-title {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.rail-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--surface-track);
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.rail-row.is-active .rail-badge {
-  background: var(--surface-card);
-  color: var(--brand-primary);
-}
-
-.rail-empty {
-  padding: 28px 12px;
-  text-align: center;
-  font-size: 12.5px;
-  color: var(--text-muted);
-}
-
-.group-err-box {
-  margin: 4px;
-  padding: 8px 10px;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  margin-bottom: 10px;
   border-radius: 8px;
-  background: var(--status-warning-bg);
-  border: 1px solid var(--status-warning-border);
-  color: var(--status-warning-fg);
+  border: 1px solid var(--status-info-border);
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
+  flex-wrap: wrap;
+}
+
+.recent-hint-strip.is-warning {
+  border-color: var(--status-warning-border);
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+}
+
+.empty-state-box {
+  padding: 28px 16px;
+  text-align: center;
+}
+
+.empty-state-title {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.empty-state-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.pin-star-btn {
+  margin-top: 1px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.45;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+:deep(.el-table__row:hover) .pin-star-btn,
+.pin-star-btn:hover {
+  opacity: 1;
+  background: var(--surface-hover);
+  color: #d97706;
+}
+
+.pin-star-btn.is-pinned {
+  opacity: 1;
+  color: #f59e0b;
 }
 
 .content-pane {

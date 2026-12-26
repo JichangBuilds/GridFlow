@@ -30,7 +30,6 @@ import type {
   YunxiaoRepoDTO
 } from '@proj-manager/shared'
 import { yunxiaoApi } from '@/api'
-import { isRequestCanceled } from '@/api/client'
 import { copyText as writeClipboardText } from '@/utils/clipboard'
 import {
   CODEUP_PATH_REGEX,
@@ -48,9 +47,11 @@ import {
   type CodeGroupTreeNode
 } from '@/utils/code-group-nav'
 import { useAuthStore } from '@/stores/auth'
+import { useCodeReposSync } from '@/composables/useCodeReposSync'
 import YunxiaoBindDialog from '@/components/yunxiao/YunxiaoBindDialog.vue'
 import YunxiaoUnboundState from '@/components/yunxiao/YunxiaoUnboundState.vue'
 import CodeGroupTree from '@/components/yunxiao/CodeGroupTree.vue'
+import YunxiaoSyncStatusBar from '@/components/yunxiao/YunxiaoSyncStatusBar.vue'
 import AppDrawer from '@/components/common/AppDrawer.vue'
 
 const RAIL_WIDTH_KEY = 'pm_code_group_rail_width'
@@ -77,6 +78,7 @@ const auth = useAuthStore()
 const enterpriseConfig = ref<YunxiaoEnterpriseConfigDTO | null>(null)
 const bindDialogVisible = ref(false)
 const bound = computed(() => Boolean(auth.user?.yunxiaoBinding))
+const currentUserId = computed(() => auth.user?.id ?? null)
 const canManageRepo = computed(() => auth.can('devops:repo:manage'))
 
 // Code Groups Sidebar (resizable)
@@ -141,7 +143,6 @@ function resetRailWidth() {
 }
 
 const codeGroups = ref<YunxiaoCodeGroupDTO[]>([])
-const loadingGroups = ref(false)
 const groupSearch = ref('')
 const selectedGroupKey = ref<'all' | '__root__' | string>('all')
 const includeSubgroups = ref(true)
@@ -316,9 +317,73 @@ const filters = reactive({
 
 const repos = ref<YunxiaoRepoDTO[]>([])
 const total = ref(0)
-const loading = ref(false)
-const loadError = ref('')
 const collapsedRepoGroups = reactive<Record<string, boolean>>({})
+
+const {
+  loadingGroups,
+  loadingRepos: loading,
+  loadError,
+  backgroundSyncing,
+  syncedAt,
+  fromCache,
+  updatedNotice,
+  invalidateCodeupFrontendCache,
+  loadCodeGroups,
+  loadRepos,
+  refreshAll
+} = useCodeReposSync({
+  bound,
+  userId: currentUserId,
+  orgId: currentOrgId,
+  onGroupsLoaded: (items) => {
+    codeGroups.value = items
+    if (drillParentId.value && !fullGroupTree.value.byId.has(drillParentId.value)) {
+      drillParentId.value = null
+      drillDirection.value = 'none'
+    }
+  },
+  onReposLoaded: (payload) => {
+    repos.value = payload.items
+    total.value = payload.total
+    if (selectedGroupKey.value === 'all' && !filters.search.trim() && filters.archivedMode === 'active') {
+      allReposCount.value = payload.total
+      if (payload.items.some((r) => !r.groupPath)) {
+        hasRootRepos.value = true
+      }
+    }
+  },
+  getReposParams: () => {
+    const archived =
+      filters.archivedMode === 'active'
+        ? false
+        : filters.archivedMode === 'archived'
+          ? true
+          : undefined
+
+    let groupId: string | undefined
+    let groupPath: string | undefined
+    if (selectedGroupKey.value === '__root__') {
+      groupId = '__root__'
+    } else if (selectedGroupObj.value) {
+      if (isRealCodeGroup(selectedGroupObj.value)) {
+        groupId = selectedGroupObj.value.id
+      }
+      groupPath = getGroupRelativePath(selectedGroupObj.value)
+    }
+
+    return {
+      groupId,
+      groupPath,
+      includeSubgroups: includeSubgroups.value,
+      search: filters.search.trim() || undefined,
+      archived,
+      orderBy: filters.orderBy,
+      sort: filters.orderBy === 'name' || filters.orderBy === 'path' ? 'asc' : 'desc',
+      page: filters.page,
+      perPage: filters.perPage
+    }
+  }
+})
 
 const groupedRepos = computed(() => {
   const map = new Map<
@@ -440,7 +505,8 @@ async function handleSubmitCreateGroup() {
     })
     createGroupVisible.value = false
     ElMessage.success(`代码组「${created.name}」创建成功`)
-    await loadCodeGroups()
+    invalidateCodeupFrontendCache()
+    await loadCodeGroups({ forceRefresh: true })
     const matched =
       codeGroups.value.find((g) => g.id === created.id) ||
       codeGroups.value.find((g) => g.pathWithNamespace === created.pathWithNamespace)
@@ -449,7 +515,7 @@ async function handleSubmitCreateGroup() {
       setDrillParent(parentId)
       selectedGroupKey.value = matched.id
       filters.page = 1
-      await loadRepos()
+      await loadRepos({ forceRefresh: true })
       scrollGroupIntoView(matched.id)
     } else if (createGroupForm.parentId) {
       setDrillParent(createGroupForm.parentId)
@@ -589,7 +655,8 @@ async function handleSubmitCreateRepo() {
       selectedGroupKey.value = createRepoForm.namespaceId
     }
     filters.page = 1
-    await Promise.all([loadCodeGroups(), loadRepos()])
+    invalidateCodeupFrontendCache()
+    await Promise.all([loadCodeGroups({ forceRefresh: true }), loadRepos({ forceRefresh: true })])
     if (createRepoForm.namespaceId) {
       const parentId = fullGroupTree.value.parentMap.get(createRepoForm.namespaceId) ?? null
       setDrillParent(parentId)
@@ -626,87 +693,6 @@ async function loadConfig() {
   } catch {
     // ignore
   }
-}
-
-async function loadCodeGroups() {
-  if (!bound.value) return
-  loadingGroups.value = true
-  try {
-    const res = await yunxiaoApi.listCodeGroups()
-    codeGroups.value = res.items
-    if (drillParentId.value && !fullGroupTree.value.byId.has(drillParentId.value)) {
-      drillParentId.value = null
-      drillDirection.value = 'none'
-    }
-  } catch {
-    codeGroups.value = []
-    drillParentId.value = null
-    drillDirection.value = 'none'
-  } finally {
-    loadingGroups.value = false
-  }
-}
-
-let repoLoadSeq = 0
-
-async function loadRepos() {
-  if (!bound.value) return
-  const seq = ++repoLoadSeq
-  loading.value = true
-  loadError.value = ''
-  try {
-    const archived =
-      filters.archivedMode === 'active'
-        ? false
-        : filters.archivedMode === 'archived'
-          ? true
-          : undefined
-
-    let groupId: string | undefined
-    let groupPath: string | undefined
-    if (selectedGroupKey.value === '__root__') {
-      groupId = '__root__'
-    } else if (selectedGroupObj.value) {
-      if (isRealCodeGroup(selectedGroupObj.value)) {
-        groupId = selectedGroupObj.value.id
-      }
-      groupPath = getGroupRelativePath(selectedGroupObj.value)
-    }
-
-    const res = await yunxiaoApi.listRepos({
-      groupId,
-      groupPath,
-      includeSubgroups: includeSubgroups.value,
-      search: filters.search.trim() || undefined,
-      archived,
-      orderBy: filters.orderBy,
-      sort: filters.orderBy === 'name' || filters.orderBy === 'path' ? 'asc' : 'desc',
-      page: filters.page,
-      perPage: filters.perPage
-    })
-    if (seq !== repoLoadSeq) return
-    repos.value = res.items
-    total.value = res.total
-
-    if (selectedGroupKey.value === 'all' && !filters.search.trim() && filters.archivedMode === 'active') {
-      allReposCount.value = res.total
-      if (res.items.some((r) => !r.groupPath)) {
-        hasRootRepos.value = true
-      }
-    }
-  } catch (err: unknown) {
-    if (isRequestCanceled(err) || seq !== repoLoadSeq) return
-    const axiosErr = err as { response?: { data?: { message?: string } } }
-    loadError.value = axiosErr.response?.data?.message || '加载代码库列表失败，请检查云效 PAT 权限'
-  } finally {
-    if (seq === repoLoadSeq) {
-      loading.value = false
-    }
-  }
-}
-
-async function refreshAll() {
-  await Promise.all([loadCodeGroups(), loadRepos()])
 }
 
 function scrollGroupIntoView(groupId: string) {
@@ -919,12 +905,13 @@ watch(detailTab, (tab) => {
 })
 
 async function handleBoundSaved() {
+  invalidateCodeupFrontendCache()
   await auth.fetchMe()
   selectedGroupKey.value = 'all'
   drillParentId.value = null
   drillDirection.value = 'none'
   filters.page = 1
-  await refreshAll()
+  await refreshAll(true)
 }
 
 function formatTime(val: string | null | undefined) {
@@ -943,7 +930,7 @@ function mrStateMeta(state: string) {
 onMounted(async () => {
   await loadConfig()
   if (bound.value) {
-    await refreshAll()
+    await refreshAll(false)
   }
 })
 
@@ -999,7 +986,12 @@ onBeforeUnmount(() => {
         >
           新建代码库
         </el-button>
-        <el-button v-if="bound" :icon="Refresh" :loading="loading || loadingGroups" @click="refreshAll">
+        <el-button
+          v-if="bound"
+          :icon="Refresh"
+          :loading="loading || loadingGroups || backgroundSyncing"
+          @click="refreshAll(true)"
+        >
           刷新
         </el-button>
         <el-button :icon="Key" @click="bindDialogVisible = true">
@@ -1040,12 +1032,12 @@ onBeforeUnmount(() => {
             <span class="rail-header-count font-mono-code">{{ codeGroups.length }}</span>
           </div>
           <div class="rail-header-actions">
-            <el-tooltip content="刷新代码组" placement="top" :show-after="260">
+            <el-tooltip content="强制刷新代码组" placement="top" :show-after="260">
               <button
                 type="button"
                 class="rail-icon-btn"
                 aria-label="刷新代码组"
-                @click="loadCodeGroups"
+                @click="loadCodeGroups({ forceRefresh: true })"
               >
                 <el-icon :size="13" :class="{ 'is-spin': loadingGroups }"><Refresh /></el-icon>
               </button>
@@ -1206,7 +1198,7 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Single-level Focus Scroll Body -->
-        <div ref="railScrollRef" v-loading="loadingGroups" class="rail-tree-scroll">
+        <div ref="railScrollRef" v-loading="loadingGroups && codeGroups.length === 0" class="rail-tree-scroll">
           <div
             v-if="!loadingGroups && visibleDrillItems.length === 0 && !drillParentNode"
             class="rail-empty"
@@ -1362,7 +1354,13 @@ onBeforeUnmount(() => {
             </el-radio-group>
           </div>
 
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <YunxiaoSyncStatusBar
+              :syncing="backgroundSyncing"
+              :synced-at="syncedAt"
+              :from-cache="fromCache"
+              :updated-notice="updatedNotice"
+            />
             <el-radio-group v-model="filters.viewMode" size="small">
               <el-radio-button value="grouped">按组分类</el-radio-button>
               <el-radio-button value="flat">平铺列表</el-radio-button>
@@ -1382,7 +1380,7 @@ onBeforeUnmount(() => {
           <template #default>
             <div class="flex items-center gap-2 mt-1">
               <el-button size="small" type="primary" @click="bindDialogVisible = true">更新云效 PAT 令牌</el-button>
-              <el-button size="small" @click="loadRepos">重试加载</el-button>
+              <el-button size="small" @click="loadRepos({ forceRefresh: true })">重试加载</el-button>
             </div>
           </template>
         </el-alert>

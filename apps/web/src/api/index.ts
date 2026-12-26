@@ -40,6 +40,7 @@ import type {
   WorkbenchOverviewDTO,
   YunxiaoBindingSummaryDTO,
   YunxiaoBranchDTO,
+  YunxiaoCacheMetaDTO,
   YunxiaoChangeRequestDTO,
   YunxiaoCodeGroupDTO,
   YunxiaoCommitDTO,
@@ -51,6 +52,7 @@ import type {
   YunxiaoEnterpriseConfigItemDTO,
   YunxiaoEnterpriseConfigUpsertPayload,
   YunxiaoHostGroupDTO,
+  YunxiaoLatestRunsResponseDTO,
   YunxiaoOrganizationDTO,
   YunxiaoPipelineDetailDTO,
   YunxiaoPipelineDTO,
@@ -58,6 +60,9 @@ import type {
   YunxiaoPipelineJobLogDTO,
   YunxiaoPipelineRunDetailDTO,
   YunxiaoPipelineRunSummaryDTO,
+  YunxiaoPipelinesByIdsResponseDTO,
+  YunxiaoRecentPipelinesResponseDTO,
+  YunxiaoRecentWindowDays,
   YunxiaoRepoDTO,
   YunxiaoServiceConnectionDTO,
   YunxiaoUserProfileDTO
@@ -802,11 +807,15 @@ export const yunxiaoApi = {
     const { data } = await apiClient.delete<{ message: string }>(`/yunxiao/users/${userId}/binding`)
     return data
   },
-  async listCodeGroups() {
+  async listCodeGroups(options: { refresh?: boolean; silentError?: boolean } = {}) {
     const { data } = await apiClient.get<{
       items: YunxiaoCodeGroupDTO[]
       source: 'api' | 'derived'
-    }>('/yunxiao/codeup/groups')
+      cache?: YunxiaoCacheMetaDTO
+    }>('/yunxiao/codeup/groups', {
+      params: options.refresh ? { refresh: '1' } : undefined,
+      silentError: options.silentError
+    })
     return data
   },
   async createCodeGroup(payload: YunxiaoCreateCodeGroupPayload) {
@@ -823,23 +832,32 @@ export const yunxiaoApi = {
     )
     return data.repository
   },
-  async listRepos(params: {
-    groupId?: string
-    groupPath?: string
-    includeSubgroups?: boolean
-    search?: string
-    archived?: boolean
-    orderBy?: string
-    sort?: string
-    page?: number
-    perPage?: number
-  } = {}) {
+  async listRepos(
+    params: {
+      groupId?: string
+      groupPath?: string
+      includeSubgroups?: boolean
+      search?: string
+      archived?: boolean
+      orderBy?: string
+      sort?: string
+      page?: number
+      perPage?: number
+      refresh?: boolean
+    } = {},
+    options: { silentError?: boolean } = {}
+  ) {
+    const { refresh, ...rest } = params
     const { data } = await apiClient.get<{
       items: YunxiaoRepoDTO[]
       total: number
       page: number
       perPage: number
-    }>('/yunxiao/codeup/repositories', { params })
+      cache?: YunxiaoCacheMetaDTO
+    }>('/yunxiao/codeup/repositories', {
+      params: { ...rest, ...(refresh ? { refresh: '1' } : {}) },
+      silentError: options.silentError
+    })
     return data
   },
   async listBranches(repoId: string, params: { search?: string; page?: number; perPage?: number } = {}) {
@@ -866,11 +884,76 @@ export const yunxiaoApi = {
     )
     return data.items
   },
-  async listPipelineGroups() {
+  async listPipelineGroups(options: { refresh?: boolean; silentError?: boolean } = {}) {
     const { data } = await apiClient.get<{
       items: YunxiaoPipelineGroupDTO[]
       total: number
-    }>('/yunxiao/flow/pipeline-groups')
+      cache?: YunxiaoCacheMetaDTO
+    }>('/yunxiao/flow/pipeline-groups', {
+      params: options.refresh ? { refresh: '1' } : undefined,
+      silentError: options.silentError
+    })
+    return data
+  },
+  async listRecentPipelines(
+    params: {
+      windowDays?: YunxiaoRecentWindowDays
+      pipelineName?: string
+      statusList?: string
+      mineOnly?: boolean
+      page?: number
+      perPage?: number
+      refresh?: boolean
+    } = {},
+    options: { silentError?: boolean } = {}
+  ) {
+    const { refresh, mineOnly, ...rest } = params
+    const { data } = await apiClient.get<YunxiaoRecentPipelinesResponseDTO>(
+      '/yunxiao/flow/pipelines/recent',
+      {
+        params: {
+          ...rest,
+          ...(mineOnly !== undefined ? { mineOnly: mineOnly ? '1' : '0' } : {}),
+          ...(refresh ? { refresh: '1' } : {})
+        },
+        silentError: options.silentError
+      }
+    )
+    return data
+  },
+  async listPipelinesByIds(
+    params: {
+      ids: string[]
+      pipelineName?: string
+      statusList?: string
+      page?: number
+      perPage?: number
+      refresh?: boolean
+    },
+    options: { silentError?: boolean } = {}
+  ) {
+    const { ids, refresh, ...rest } = params
+    const { data } = await apiClient.get<YunxiaoPipelinesByIdsResponseDTO>(
+      '/yunxiao/flow/pipelines/by-ids',
+      {
+        params: {
+          ids: ids.join(','),
+          ...rest,
+          ...(refresh ? { refresh: '1' } : {})
+        },
+        silentError: options.silentError
+      }
+    )
+    return data
+  },
+  async fetchLatestPipelineRuns(ids: string[], options: { silentError?: boolean } = {}) {
+    const { data } = await apiClient.get<YunxiaoLatestRunsResponseDTO>(
+      '/yunxiao/flow/pipelines/latest-runs',
+      {
+        params: { ids: ids.join(',') },
+        silentError: options.silentError
+      }
+    )
     return data
   },
   async listPipelines(
@@ -880,15 +963,21 @@ export const yunxiaoApi = {
       statusList?: string
       page?: number
       perPage?: number
+      refresh?: boolean
     } = {},
     options: { silentError?: boolean } = {}
   ) {
+    const { refresh, ...rest } = params
     const { data } = await apiClient.get<{
       items: YunxiaoPipelineDTO[]
       total: number
       page: number
       perPage: number
-    }>('/yunxiao/flow/pipelines', { params, silentError: options.silentError })
+      cache?: YunxiaoCacheMetaDTO
+    }>('/yunxiao/flow/pipelines', {
+      params: { ...rest, ...(refresh ? { refresh: '1' } : {}) },
+      silentError: options.silentError
+    })
     return data
   },
   async getPipeline(pipelineId: string, options: { silentError?: boolean } = {}) {
