@@ -430,14 +430,14 @@ async function handleLinkExisting(workItem: WorkItemDTO) {
 .origin-quote {
   padding: 10px 12px;
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   border-left: 3px solid var(--brand-primary);
 }
 .task-card {
   padding: 12px;
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-default);
 }
 .field-lbl {

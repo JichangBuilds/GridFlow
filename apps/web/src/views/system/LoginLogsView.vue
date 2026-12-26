@@ -820,15 +820,15 @@ const detailSummary = computed(() => {
 }
 
 .result-tag.is-ok {
-  color: #0f766e;
-  background: #f0fdfa;
-  border-color: #99f6e4;
+  color: var(--status-teal-fg);
+  background: var(--status-teal-bg);
+  border-color: var(--status-teal-border);
 }
 
 .result-tag.is-fail {
-  color: #b91c1c;
-  background: #fef2f2;
-  border-color: #fecaca;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
 }
 
 .type-tag {
@@ -844,15 +844,15 @@ const detailSummary = computed(() => {
 }
 
 .type-tag.is-password {
-  color: #1d4ed8;
-  background: #eff6ff;
-  border-color: #bfdbfe;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+  border-color: var(--status-info-border);
 }
 
 .type-tag.is-resume {
-  color: #475569;
-  background: #f8fafc;
-  border-color: #cbd5e1;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border-color: var(--border-default);
 }
 
 .module-tag {
@@ -861,7 +861,7 @@ const detailSummary = computed(() => {
   height: 20px;
   padding: 0 7px;
   border-radius: 5px;
-  background: oklch(0.96 0.01 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   font-size: 12px;
   color: var(--text-secondary);
@@ -909,7 +909,7 @@ const detailSummary = computed(() => {
   padding: 12px;
   max-height: 50vh;
   overflow: auto;
-  background: oklch(0.975 0.005 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   font-family: var(--font-mono);

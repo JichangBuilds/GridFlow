@@ -6,6 +6,8 @@ import { GridComponent, LegendComponent, TitleComponent, TooltipComponent } from
 import { CanvasRenderer } from 'echarts/renderers'
 import { analyticsApi, type AnalyticsOverview } from '@/api'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useUiPreferences } from '@/composables/useUiPreferences'
+import { buildChartTooltipBase, getChartTheme } from '@/utils/chart-theme'
 
 echarts.use([
   PieChart,
@@ -19,6 +21,7 @@ echarts.use([
 ])
 
 const workspace = useWorkspaceStore()
+const { isDark } = useUiPreferences()
 const selectedSprint = ref<number | 'all'>('all')
 const loading = ref(false)
 const data = ref<AnalyticsOverview | null>(null)
@@ -38,21 +41,23 @@ function disposeCharts() {
 function renderCharts() {
   disposeCharts()
   if (!data.value) return
+  const ct = getChartTheme(isDark.value)
+  const tooltipBase = buildChartTooltipBase(ct)
 
   // 1. Status Donut
   if (statusChartEl.value) {
     const c = echarts.init(statusChartEl.value)
     c.setOption({
-      textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif' },
-      tooltip: { trigger: 'item', formatter: '{b}: {c} 条 ({d}%)' },
+      textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif', color: ct.textSecondary },
+      tooltip: { ...tooltipBase, trigger: 'item', formatter: '{b}: {c} 条 ({d}%)' },
       title: {
         text: String(data.value.kpi.total),
         subtext: '总需求',
         left: '36%',
         top: '39%',
         textAlign: 'center',
-        textStyle: { fontSize: 28, fontWeight: 700, color: '#151922' },
-        subtextStyle: { fontSize: 11, color: '#94a3b8' }
+        textStyle: { fontSize: 28, fontWeight: 700, color: ct.textPrimary },
+        subtextStyle: { fontSize: 11, color: ct.textMuted }
       },
       legend: {
         orient: 'vertical',
@@ -61,7 +66,7 @@ function renderCharts() {
         itemWidth: 8,
         itemHeight: 8,
         itemGap: 10,
-        textStyle: { fontSize: 11.5, color: '#6b7280' }
+        textStyle: { fontSize: 11.5, color: ct.textSecondary }
       },
       series: [
         {
@@ -69,7 +74,7 @@ function renderCharts() {
           radius: ['46%', '68%'],
           center: ['36%', '50%'],
           avoidLabelOverlap: true,
-          itemStyle: { borderRadius: 5, borderColor: '#fff', borderWidth: 2 },
+          itemStyle: { borderRadius: 5, borderColor: ct.pieBorder, borderWidth: 2 },
           label: { show: false },
           data: data.value.statusDistribution.map((s) => ({
             name: s.label,
@@ -87,19 +92,19 @@ function renderCharts() {
     const c = echarts.init(projectChartEl.value)
     const rows = [...data.value.projectBreakdown].slice(0, 12).reverse()
     c.setOption({
-      textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif' },
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      legend: { top: 0, right: 8, itemWidth: 9, itemHeight: 9, itemGap: 14, textStyle: { fontSize: 11, color: '#6b7280' } },
+      textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif', color: ct.textSecondary },
+      tooltip: { ...tooltipBase, trigger: 'axis', axisPointer: { type: 'shadow' } },
+      legend: { top: 0, right: 8, itemWidth: 9, itemHeight: 9, itemGap: 14, textStyle: { fontSize: 11, color: ct.textSecondary } },
       grid: { left: 90, right: 24, top: 34, bottom: 24 },
-      xAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef0f3' } }, axisLabel: { color: '#94a3b8', fontSize: 10.5 } },
-      yAxis: { type: 'category', data: rows.map((r) => r.projectName), axisLabel: { fontSize: 11.5, color: '#4b5563' }, axisTick: { show: false }, axisLine: { show: false } },
+      xAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: ct.splitLine } }, axisLabel: { color: ct.textMuted, fontSize: 10.5 } },
+      yAxis: { type: 'category', data: rows.map((r) => r.projectName), axisLabel: { fontSize: 11.5, color: ct.textSecondary }, axisTick: { show: false }, axisLine: { show: false } },
       series: [
         {
           name: '已上线',
           type: 'bar',
           stack: 'total',
           barMaxWidth: 18,
-          itemStyle: { color: '#16a34a' },
+          itemStyle: { color: '#22c55e' },
           data: rows.map((r) => r.done)
         },
         {
@@ -107,7 +112,7 @@ function renderCharts() {
           type: 'bar',
           stack: 'total',
           barMaxWidth: 18,
-          itemStyle: { color: '#2563eb' },
+          itemStyle: { color: '#3b82f6' },
           data: rows.map((r) => r.inProgress)
         },
         {
@@ -115,7 +120,7 @@ function renderCharts() {
           type: 'bar',
           stack: 'total',
           barMaxWidth: 18,
-          itemStyle: { color: '#cbd5e1', borderRadius: [0, 4, 4, 0] },
+          itemStyle: { color: ct.neutralBar, borderRadius: [0, 4, 4, 0] },
           data: rows.map((r) => r.pending)
         }
       ]
@@ -128,23 +133,23 @@ function renderCharts() {
     const c = echarts.init(memberChartEl.value)
     const rows = data.value.memberWorkload
     c.setOption({
-      textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif' },
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      legend: { top: 0, left: 'center', itemWidth: 9, itemHeight: 9, itemGap: 12, textStyle: { fontSize: 11, color: '#6b7280' } },
+      textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif', color: ct.textSecondary },
+      tooltip: { ...tooltipBase, trigger: 'axis', axisPointer: { type: 'shadow' } },
+      legend: { top: 0, left: 'center', itemWidth: 9, itemHeight: 9, itemGap: 12, textStyle: { fontSize: 11, color: ct.textSecondary } },
       grid: { left: 38, right: 16, top: 38, bottom: 30 },
       xAxis: {
         type: 'category',
         data: rows.map((r) => r.ownerName),
-        axisLabel: { fontSize: 11.5, interval: 0, margin: 10, color: '#4b5563' },
+        axisLabel: { fontSize: 11.5, interval: 0, margin: 10, color: ct.textSecondary },
         axisTick: { show: false },
-        axisLine: { lineStyle: { color: '#e5e7eb' } }
+        axisLine: { lineStyle: { color: ct.axisLine } }
       },
-      yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef0f3' } }, axisLabel: { color: '#94a3b8', fontSize: 10.5 } },
+      yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: ct.splitLine } }, axisLabel: { color: ct.textMuted, fontSize: 10.5 } },
       series: [
-        { name: '已上线', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#16a34a' }, data: rows.map((r) => r.released) },
-        { name: '待上线', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#d97706' }, data: rows.map((r) => r.pendingRelease) },
-        { name: '开发/联调', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#2563eb' }, data: rows.map((r) => r.inProgress) },
-        { name: '未开始', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#cbd5e1' }, data: rows.map((r) => r.notStarted) }
+        { name: '已上线', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#22c55e' }, data: rows.map((r) => r.released) },
+        { name: '待上线', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#f59e0b' }, data: rows.map((r) => r.pendingRelease) },
+        { name: '开发/联调', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: '#3b82f6' }, data: rows.map((r) => r.inProgress) },
+        { name: '未开始', type: 'bar', stack: 'm', barMaxWidth: 28, itemStyle: { color: ct.neutralBar }, data: rows.map((r) => r.notStarted) }
       ]
     })
     charts.push(c)
@@ -155,22 +160,22 @@ function renderCharts() {
     const c = echarts.init(trendChartEl.value)
     const rows = data.value.sprintTrend
     c.setOption({
-      textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif' },
-      tooltip: { trigger: 'axis' },
-      legend: { top: 0, right: 8, itemWidth: 9, itemHeight: 9, itemGap: 14, textStyle: { fontSize: 11, color: '#6b7280' } },
+      textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif', color: ct.textSecondary },
+      tooltip: { ...tooltipBase, trigger: 'axis' },
+      legend: { top: 0, right: 8, itemWidth: 9, itemHeight: 9, itemGap: 14, textStyle: { fontSize: 11, color: ct.textSecondary } },
       grid: { left: 40, right: 20, top: 36, bottom: 28 },
       xAxis: {
         type: 'category',
         data: rows.map((r) => r.sprintName),
-        axisLabel: { fontSize: 11, margin: 10, color: '#4b5563' },
+        axisLabel: { fontSize: 11, margin: 10, color: ct.textSecondary },
         axisTick: { show: false },
-        axisLine: { lineStyle: { color: '#e5e7eb' } }
+        axisLine: { lineStyle: { color: ct.axisLine } }
       },
-      yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#eef0f3' } }, axisLabel: { color: '#94a3b8', fontSize: 10.5 } },
+      yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: ct.splitLine } }, axisLabel: { color: ct.textMuted, fontSize: 10.5 } },
       series: [
-        { name: '规划总量', type: 'bar', barMaxWidth: 26, itemStyle: { color: '#94a3b8', borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.planned) },
-        { name: '已上线', type: 'bar', barMaxWidth: 26, itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.done) },
-        { name: '延期结转出', type: 'line', smooth: true, itemStyle: { color: '#d97706' }, data: rows.map((r) => r.carriedOut) }
+        { name: '规划总量', type: 'bar', barMaxWidth: 26, itemStyle: { color: ct.neutralBarAlt, borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.planned) },
+        { name: '已上线', type: 'bar', barMaxWidth: 26, itemStyle: { color: '#3b82f6', borderRadius: [4, 4, 0, 0] }, data: rows.map((r) => r.done) },
+        { name: '延期结转出', type: 'line', smooth: true, itemStyle: { color: '#f59e0b' }, data: rows.map((r) => r.carriedOut) }
       ]
     })
     charts.push(c)
@@ -207,6 +212,9 @@ function handleResize() {
 }
 
 watch(selectedSprint, loadData)
+watch(isDark, () => {
+  if (data.value) renderCharts()
+})
 
 onMounted(async () => {
   window.addEventListener('resize', handleResize)

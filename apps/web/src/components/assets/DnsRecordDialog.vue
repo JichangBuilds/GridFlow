@@ -394,7 +394,7 @@ async function handleSave() {
 
 .rr-chip {
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   border-radius: 4px;
   padding: 1px 6px;

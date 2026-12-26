@@ -885,11 +885,11 @@ onMounted(() => {
 }
 
 .table-card :deep(.is-primary-row > td) {
-  background: oklch(0.985 0.012 255);
+  background: var(--surface-subtle);
 }
 
 .table-card :deep(.is-primary-row:hover > td) {
-  background: oklch(0.972 0.018 255) !important;
+  background: var(--brand-soft) !important;
 }
 
 .is-dimmed {
@@ -919,9 +919,9 @@ onMounted(() => {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
-  color: #1d4ed8;
-  background: #dbeafe;
-  border: 1px solid #93c5fd;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
   line-height: 16px;
 }
 
@@ -992,7 +992,7 @@ onMounted(() => {
 .active-primary-text {
   font-size: 12px;
   font-weight: 600;
-  color: #15803d;
+  color: var(--status-success-fg);
 }
 
 /* Dialog controls */
@@ -1008,7 +1008,7 @@ onMounted(() => {
   padding: 2px 8px;
   border-radius: 6px;
   border: 1px solid var(--border-default);
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-subtle);
   font-size: 11px;
   color: var(--text-secondary);
   cursor: pointer;
@@ -1033,7 +1033,7 @@ onMounted(() => {
   gap: 16px;
   padding: 12px 14px;
   border-radius: 10px;
-  background: oklch(0.978 0.008 255);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1047,7 +1047,7 @@ onMounted(() => {
 .coverage-box {
   padding: 14px;
   border-radius: 10px;
-  background: oklch(0.978 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1071,8 +1071,8 @@ onMounted(() => {
   justify-content: space-between;
   padding: 8px 12px;
   border-radius: 8px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
 }
 
 .member-tabs {
@@ -1080,7 +1080,7 @@ onMounted(() => {
   gap: 4px;
   padding: 3px;
   border-radius: 8px;
-  background: oklch(0.965 0.006 250);
+  background: var(--surface-hover);
 }
 
 .m-tab {

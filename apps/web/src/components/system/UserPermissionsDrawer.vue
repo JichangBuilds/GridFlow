@@ -192,7 +192,7 @@ watch(
 .drawer-title {
   font-size: 15px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--text-primary);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -200,12 +200,12 @@ watch(
 .drawer-sub {
   font-size: 12px;
   font-weight: 400;
-  color: #64748b;
+  color: var(--text-muted);
 }
 .drawer-desc {
   margin-top: 3px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--text-muted);
 }
 .perm-drawer-body {
   display: flex;
@@ -215,13 +215,13 @@ watch(
 .role-summary-card {
   padding: 10px 12px;
   border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
 }
 .summary-label {
   font-size: 11px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--text-muted);
   margin-bottom: 8px;
 }
 .summary-roles {
@@ -265,9 +265,9 @@ watch(
   display: block;
 }
 .domain-block {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface-card);
   margin-bottom: 14px;
 }
 .domain-block:last-child {
@@ -277,14 +277,14 @@ watch(
   padding: 8px 12px;
   font-size: 12.5px;
   font-weight: 600;
-  color: #1e293b;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
+  color: var(--text-primary);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border-subtle);
   border-radius: 8px 8px 0 0;
 }
 .mod-block {
   padding: 8px 12px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .mod-block:last-child {
   border-bottom: none;
@@ -292,7 +292,7 @@ watch(
 .mod-title {
   font-size: 11px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--text-muted);
   margin-bottom: 6px;
 }
 .item-list {
@@ -307,11 +307,11 @@ watch(
   gap: 10px;
   padding: 6px 8px;
   border-radius: 6px;
-  background: #fafcff;
-  border: 1px solid #eef2f7;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
 }
 .perm-row.is-missing {
-  background: #f8fafc;
+  background: var(--surface-subtle);
   opacity: 0.65;
 }
 .perm-row-main {
@@ -324,7 +324,7 @@ watch(
   gap: 6px;
   font-size: 12.5px;
   font-weight: 500;
-  color: #0f172a;
+  color: var(--text-primary);
 }
 .status-dot {
   width: 6px;
@@ -342,7 +342,7 @@ watch(
   margin-top: 2px;
   padding-left: 12px;
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--text-muted);
   line-height: 1.45;
 }
 .risk-pill {
@@ -353,14 +353,14 @@ watch(
   font-weight: 600;
 }
 .risk-pill.is-high {
-  color: #b91c1c;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
 }
 .risk-pill.is-medium {
-  color: #b45309;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
 }
 .perm-sources {
   display: flex;

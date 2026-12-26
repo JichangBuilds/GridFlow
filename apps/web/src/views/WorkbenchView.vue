@@ -1379,7 +1379,7 @@ onMounted(async () => {
 
 .wb-dev-strip.has-divider {
   border-bottom: 1px solid var(--border-subtle);
-  background: oklch(0.992 0.003 250);
+  background: var(--surface-subtle);
 }
 
 .wb-dev-strip-head {
@@ -1423,7 +1423,7 @@ onMounted(async () => {
   padding: 6px 11px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.992 0.003 250);
+  background: var(--surface-subtle);
   text-align: left;
   font-family: inherit;
   cursor: pointer;
@@ -1445,13 +1445,13 @@ onMounted(async () => {
 }
 
 .wb-devops-ico.is-repo {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
 }
 
 .wb-devops-ico.is-deploy {
-  background: #f0fdf4;
-  color: #15803d;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 
 .wb-devops-copy {
@@ -1559,7 +1559,7 @@ onMounted(async () => {
   padding: 7px 10px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.992 0.003 250);
+  background: var(--surface-subtle);
   text-align: left;
   font-family: inherit;
   cursor: pointer;

@@ -278,16 +278,16 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 14px;
   padding: 11px 14px;
-  background: #ffffff;
+  background: var(--surface-card);
   transition: background-color 120ms ease;
 }
 .share-list-row:hover {
-  background: #f8fafc;
+  background: var(--surface-subtle);
 }
 .share-list-row.is-enabled {
-  background: #fcfffd;
+  background: var(--surface-subtle);
 }
 .share-list-row.is-enabled:hover {
-  background: #f0fdf4;
+  background: var(--status-success-bg);
 }
 </style>

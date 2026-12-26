@@ -467,7 +467,7 @@ async function handleSubmit() {
 
 <style scoped>
 .drawer-section {
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   padding: 14px 16px;
@@ -606,7 +606,7 @@ async function handleSubmit() {
   width: 28px;
   height: 28px;
   border-radius: 7px;
-  background: oklch(0.92 0.02 255);
+  background: var(--brand-soft);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 700;
@@ -721,13 +721,13 @@ async function handleSubmit() {
 }
 
 .weight-seg.is-self {
-  background: #e0f2fe;
-  color: #0369a1;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
 }
 
 .weight-seg.is-mgr {
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
 }
 
 .inline-alert {

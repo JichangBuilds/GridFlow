@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { prefetchRoute } from '@/router'
-import { useUiPreferences, type SidebarTheme } from '@/composables/useUiPreferences'
+import { useUiPreferences, type ThemeMode } from '@/composables/useUiPreferences'
 import { getAvatarInitial, getAvatarTone } from '@/utils/avatar'
 import { copyText } from '@/utils/clipboard'
 import NavIcon from './NavIcon.vue'
@@ -21,7 +21,7 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const auth = useAuthStore()
-const { sidebarTheme, setSidebarTheme, toggleSidebarCollapsed } = useUiPreferences()
+const { themeMode, setThemeMode, toggleSidebarCollapsed } = useUiPreferences()
 
 const open = ref(false)
 
@@ -60,8 +60,8 @@ function handleToggleSidebar() {
   toggleSidebarCollapsed()
 }
 
-function handleSwitchTheme(theme: SidebarTheme) {
-  setSidebarTheme(theme)
+function handleSwitchTheme(theme: ThemeMode) {
+  setThemeMode(theme)
 }
 
 async function handleCopyAccountUsername() {
@@ -97,7 +97,7 @@ async function handleLogout() {
     :key="collapsed ? 'collapsed' : 'expanded'"
     v-model:visible="open"
     :placement="collapsed ? 'right-end' : 'top-start'"
-    :width="collapsed ? 248 : 228"
+    :width="collapsed ? 264 : 252"
     :offset="8"
     :show-arrow="false"
     popper-class="pm-account-popover"
@@ -223,27 +223,39 @@ async function handleLogout() {
         </span>
       </button>
 
-      <!-- 侧栏外观切换（云雾 / 玄曜） -->
+      <!-- 全站外观切换（浅色 / 深色 / 跟随系统） -->
       <div class="theme-switch-row">
-        <span class="theme-switch-label">侧栏外观</span>
-        <div class="theme-seg" role="radiogroup" aria-label="侧栏外观主题">
+        <span class="theme-switch-label">界面外观</span>
+        <div class="theme-seg" role="radiogroup" aria-label="界面外观主题">
           <button
             type="button"
             class="theme-seg-btn"
-            :class="{ 'is-active': sidebarTheme === 'light' }"
+            :class="{ 'is-active': themeMode === 'light' }"
+            title="浅色模式"
             @click="handleSwitchTheme('light')"
           >
             <NavIcon name="sun" :size="11" />
-            <span>云雾</span>
+            <span>浅色</span>
           </button>
           <button
             type="button"
             class="theme-seg-btn"
-            :class="{ 'is-active': sidebarTheme === 'dark' }"
+            :class="{ 'is-active': themeMode === 'dark' }"
+            title="深色模式"
             @click="handleSwitchTheme('dark')"
           >
             <NavIcon name="moon" :size="11" />
-            <span>玄曜</span>
+            <span>深色</span>
+          </button>
+          <button
+            type="button"
+            class="theme-seg-btn"
+            :class="{ 'is-active': themeMode === 'system' }"
+            title="跟随操作系统深浅模式"
+            @click="handleSwitchTheme('system')"
+          >
+            <NavIcon name="monitor" :size="11" />
+            <span>系统</span>
           </button>
         </div>
       </div>
@@ -525,7 +537,7 @@ async function handleLogout() {
   padding: 6px 8px;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.982 0.005 250);
+  background: var(--surface-subtle);
   font-size: 11.5px;
   font-family: inherit;
   cursor: pointer;
@@ -557,7 +569,7 @@ async function handleLogout() {
 
 .account-status-dot.is-ok {
   background: #16a34a;
-  box-shadow: 0 0 0 2px #dcfce7;
+  box-shadow: 0 0 0 2px var(--status-success-bg);
 }
 
 .account-status-dot.is-warn {
@@ -598,7 +610,7 @@ async function handleLogout() {
   display: inline-flex;
   padding: 2px;
   border-radius: 7px;
-  background: oklch(0.95 0.008 250);
+  background: var(--surface-track);
   border: 1px solid var(--border-subtle);
   gap: 2px;
 }
@@ -606,9 +618,9 @@ async function handleLogout() {
 .theme-seg-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 6px;
   border: none;
   border-radius: 5px;
   background: transparent;
@@ -617,6 +629,7 @@ async function handleLogout() {
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 120ms var(--ease-out-expo);
 }
 
@@ -625,10 +638,10 @@ async function handleLogout() {
 }
 
 .theme-seg-btn.is-active {
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-primary);
   font-weight: 600;
-  box-shadow: 0 1px 2px oklch(0.2 0.02 255 / 0.08);
+  box-shadow: var(--shadow-card);
 }
 
 .account-menu-divider {

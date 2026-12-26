@@ -710,13 +710,13 @@ async function save() {
 .switch-card {
   padding: 12px 14px;
   border-radius: 10px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 .share-link-box {
   padding: 12px 14px;
   border-radius: 10px;
-  background: #f0f9ff;
-  border: 1px solid #bae6fd;
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
 }
 </style>

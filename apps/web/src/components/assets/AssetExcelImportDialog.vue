@@ -248,7 +248,7 @@ async function commit() {
   padding: 36px 24px;
   border-radius: 10px;
   border-color: var(--border-default);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   transition:
     border-color 140ms var(--ease-out-expo),
     background-color 140ms var(--ease-out-expo);
@@ -289,7 +289,7 @@ async function commit() {
   font-weight: 500;
   padding: 3px 10px;
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
 }
@@ -303,7 +303,7 @@ async function commit() {
 .preview-banner {
   padding: 10px 14px;
   border-radius: 8px;
-  background: oklch(0.98 0.006 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 
@@ -335,7 +335,7 @@ async function commit() {
   padding: 10px 14px;
   border-radius: 8px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   text-align: left;
   cursor: pointer;
   transition:
@@ -378,8 +378,8 @@ async function commit() {
   gap: 12px;
   padding: 12px 16px;
   border-radius: 10px;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
 }
 
 .result-title {
@@ -390,7 +390,7 @@ async function commit() {
 
 .result-sub {
   font-size: 12px;
-  color: #166534;
+  color: var(--status-success-fg);
   margin-top: 2px;
 }
 
@@ -404,7 +404,7 @@ async function commit() {
   padding: 14px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 10px;

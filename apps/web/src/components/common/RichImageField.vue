@@ -623,8 +623,8 @@ defineExpose({
 
 <style scoped>
 .rich-readonly {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 10px 12px;
 }
@@ -632,7 +632,7 @@ defineExpose({
 .rich-readonly-text {
   font-size: 13.5px;
   line-height: 1.6;
-  color: #1e293b;
+  color: var(--text-primary);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -671,7 +671,7 @@ defineExpose({
   border-radius: 8px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   flex-shrink: 0;
 }
 
@@ -720,7 +720,7 @@ defineExpose({
   height: 68px;
   border-radius: 8px;
   border: 1px dashed var(--border-strong);
-  background: oklch(0.985 0.005 250);
+  background: var(--surface-subtle);
   color: var(--text-secondary);
   display: flex;
   flex-direction: column;
@@ -759,14 +759,14 @@ defineExpose({
   padding: 7px 10px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   cursor: pointer;
   transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }
 
 .file-card:hover {
   border-color: var(--brand-primary);
-  background: oklch(0.988 0.008 255);
+  background: var(--surface-subtle);
 }
 
 .file-ext-badge {
@@ -832,7 +832,7 @@ defineExpose({
 }
 
 .file-act-btn.is-danger:hover {
-  background: #fef2f2;
+  background: var(--status-danger-bg);
   color: #dc2626;
 }
 
@@ -848,8 +848,8 @@ defineExpose({
   gap: 8px;
   padding: 6px 10px;
   border-radius: 7px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
 }
 
 .failed-upload-icon {
@@ -865,7 +865,7 @@ defineExpose({
 .failed-upload-name {
   font-size: 12px;
   font-weight: 500;
-  color: #991b1b;
+  color: var(--status-danger-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -873,7 +873,7 @@ defineExpose({
 
 .failed-upload-reason {
   font-size: 11px;
-  color: #b91c1c;
+  color: var(--status-danger-fg);
   margin-top: 1px;
 }
 
@@ -891,17 +891,17 @@ defineExpose({
   height: 24px;
   padding: 0 7px;
   border-radius: 5px;
-  border: 1px solid #fecaca;
-  background: #ffffff;
-  color: #991b1b;
+  border: 1px solid var(--status-danger-border);
+  background: var(--surface-card);
+  color: var(--status-danger-fg);
   font-size: 11px;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .failed-act-btn:hover:not(:disabled) {
-  background: #fee2e2;
-  border-color: #fca5a5;
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
 }
 
 .failed-act-btn:disabled {
@@ -922,7 +922,7 @@ defineExpose({
   font-size: 10px;
   padding: 0 4px;
   border-radius: 4px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-default);
   color: var(--text-secondary);
 }

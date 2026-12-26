@@ -2258,7 +2258,7 @@ onUnmounted(() => {
   height: 32px;
   padding: 0 10px;
   border-radius: 8px;
-  background: oklch(0.962 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid transparent;
   transition:
     background-color 140ms var(--ease-out-expo),
@@ -2267,7 +2267,7 @@ onUnmounted(() => {
 }
 
 .rail-search-box:focus-within {
-  background: #ffffff;
+  background: var(--surface-card);
   border-color: oklch(0.7 0.14 258);
   box-shadow: 0 0 0 3px oklch(0.6 0.2 258 / 0.1);
 }
@@ -2350,7 +2350,7 @@ onUnmounted(() => {
 }
 
 .rail-icon-btn:hover {
-  background: oklch(0.92 0.01 250);
+  background: var(--surface-track);
   color: var(--text-primary);
 }
 
@@ -2416,12 +2416,12 @@ onUnmounted(() => {
 }
 
 .rail-row:hover {
-  background: oklch(0.965 0.008 250);
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
 
 .rail-row.is-active {
-  background: oklch(0.955 0.025 256);
+  background: var(--brand-soft);
   color: var(--brand-primary);
   font-weight: 600;
 }
@@ -2441,7 +2441,7 @@ onUnmounted(() => {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: oklch(0.945 0.012 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   display: grid;
   place-items: center;
@@ -2494,7 +2494,7 @@ onUnmounted(() => {
   height: 18px;
   padding: 0 6px;
   border-radius: 999px;
-  background: oklch(0.95 0.008 250);
+  background: var(--surface-track);
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
@@ -2503,7 +2503,7 @@ onUnmounted(() => {
 }
 
 .rail-row.is-active .rail-badge {
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--brand-primary);
 }
 
@@ -2518,9 +2518,9 @@ onUnmounted(() => {
   margin: 4px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning-fg);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -2551,7 +2551,7 @@ onUnmounted(() => {
   padding: 2px 8px;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-subtle);
   color: var(--text-secondary);
   font-size: 12px;
   cursor: pointer;
@@ -2631,7 +2631,7 @@ onUnmounted(() => {
 .source-box {
   padding: 10px 12px;
   border-radius: 8px;
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   margin-bottom: 10px;
 }
@@ -2643,7 +2643,7 @@ onUnmounted(() => {
   gap: 12px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   flex-wrap: wrap;
 }
@@ -2695,7 +2695,7 @@ onUnmounted(() => {
   gap: 6px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: oklch(0.975 0.008 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   font-size: 11.5px;
   color: var(--text-secondary);
@@ -2725,7 +2725,7 @@ onUnmounted(() => {
 .stage-col {
   width: 212px;
   flex-shrink: 0;
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   border-top-width: 2.5px;
   border-radius: 10px;
@@ -2817,7 +2817,7 @@ onUnmounted(() => {
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
   border-left-width: 3px;
-  background: #ffffff;
+  background: var(--surface-card);
   cursor: pointer;
   transition:
     border-color 120ms var(--ease-out-expo),
@@ -2835,7 +2835,7 @@ onUnmounted(() => {
 
 .job-card.is-fail {
   border-left-color: #ef4444;
-  background: #fff9f9;
+  background: var(--status-danger-bg);
 }
 
 .job-card:hover {
@@ -2845,7 +2845,7 @@ onUnmounted(() => {
 .job-card.is-selected {
   border-color: var(--brand-primary);
   box-shadow: 0 0 0 2px oklch(0.6 0.2 250 / 0.16);
-  background: #f8fbff;
+  background: var(--surface-subtle);
 }
 
 .log-panel {
@@ -2885,7 +2885,7 @@ onUnmounted(() => {
 }
 
 .log-search-icon {
-  color: #64748b;
+  color: var(--text-muted);
   flex-shrink: 0;
 }
 
@@ -2900,7 +2900,7 @@ onUnmounted(() => {
 }
 
 .log-search-input::placeholder {
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .log-search-count {
@@ -2999,12 +2999,12 @@ onUnmounted(() => {
 .prod-confirm-box {
   padding: 10px 12px;
   border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
 }
 
 .prod-confirm-box :deep(.el-checkbox__label) {
-  color: #991b1b;
+  color: var(--status-danger-fg);
   font-size: 12.5px;
   font-weight: 500;
   white-space: normal;
@@ -3103,7 +3103,7 @@ onUnmounted(() => {
 
 .log-console :deep(.log-match) {
   background: #eab308;
-  color: #0f172a;
+  color: var(--text-primary);
   border-radius: 2px;
   padding: 0 1px;
 }
@@ -3125,7 +3125,7 @@ onUnmounted(() => {
 }
 
 :deep(.is-active-run-row td) {
-  background: #eff6ff !important;
+  background: var(--status-info-bg) !important;
 }
 </style>
 

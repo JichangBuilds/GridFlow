@@ -1046,7 +1046,7 @@ function goBack() {
 }
 
 .md-tb-btn.is-accent:hover:not(:disabled) {
-  background: oklch(0.92 0.04 258);
+  background: var(--brand-soft);
 }
 
 .md-tb-btn:disabled {
@@ -1089,7 +1089,7 @@ function goBack() {
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   position: relative;
 }
 
@@ -1099,7 +1099,7 @@ function goBack() {
   inset: 10px;
   border-radius: 10px;
   border: 2px dashed var(--brand-primary);
-  background: oklch(0.96 0.03 258 / 0.92);
+  background: var(--brand-soft);
   color: var(--brand-primary);
   font-size: 14px;
   font-weight: 600;
@@ -1128,7 +1128,7 @@ function goBack() {
   height: 100%;
   min-height: 0;
   overflow-y: auto;
-  background: #ffffff;
+  background: var(--surface-card);
   padding: 24px 32px 80px;
 }
 

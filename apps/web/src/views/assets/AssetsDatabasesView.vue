@@ -693,7 +693,7 @@ async function handleRefresh() {
 .ledger-footer {
   padding: 8px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -752,11 +752,11 @@ async function handleRefresh() {
 }
 
 .ro-mini.is-ro {
-  color: #1d4ed8;
+  color: var(--status-info-fg);
 }
 
 .ro-mini.is-rw {
-  color: #b45309;
+  color: var(--status-warning-fg);
 }
 
 .schema-chip {
@@ -766,7 +766,7 @@ async function handleRefresh() {
   padding: 0 5px;
   height: 18px;
   border-radius: 4px;
-  background: oklch(0.965 0.008 250);
+  background: var(--surface-hover);
   color: var(--text-secondary);
   font-size: 11px;
   overflow: hidden;
@@ -780,9 +780,9 @@ async function handleRefresh() {
   padding: 0 5px;
   height: 18px;
   border-radius: 4px;
-  background: #f5f3ff;
-  border: 1px solid #ddd6fe;
-  color: #6d28d9;
+  background: var(--status-purple-bg);
+  border: 1px solid var(--status-purple-border);
+  color: var(--status-purple-fg);
   font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
@@ -804,7 +804,7 @@ async function handleRefresh() {
   padding: 0 6px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   font-size: 11px;
   cursor: pointer;
@@ -816,15 +816,15 @@ async function handleRefresh() {
 }
 
 .svc-chip.is-mismatch {
-  border-color: #fcd34d;
-  background: #fffbeb;
-  color: #92400e;
+  border-color: var(--status-warning-border);
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .svc-role-mini {
   padding: 0 3px;
   border-radius: 3px;
-  background: oklch(0.94 0.01 250);
+  background: var(--surface-track);
   font-size: 10px;
   font-weight: 700;
   flex-shrink: 0;
@@ -865,21 +865,21 @@ async function handleRefresh() {
 }
 
 .health-badge.is-ok {
-  background: #f0fdf4;
-  color: #15803d;
-  border: 1px solid #bbf7d0;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
+  border: 1px solid var(--status-success-border);
 }
 
 .health-badge.is-err {
-  background: #fef2f2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
+  border: 1px solid var(--status-danger-border);
 }
 
 .health-badge.is-idle {
-  background: #f8fafc;
-  color: #64748b;
-  border: 1px solid #e2e8f0;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
 }
 
 .mini-test-btn {

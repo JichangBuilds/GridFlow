@@ -701,8 +701,8 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
   width: 18px;
   height: 18px;
   border-radius: 4px;
-  background: #fffbeb;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .inline-act-btn {
@@ -713,7 +713,7 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
   padding: 0 6px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--brand-primary);
   font-size: 11px;
   font-weight: 500;
@@ -737,7 +737,7 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
   height: 21px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.978 0.004 250);
+  background: var(--surface-hover);
   color: var(--text-primary);
   font-size: 11.5px;
   font-weight: 600;
@@ -820,7 +820,7 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
   gap: 7px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   border: 1px solid oklch(0.945 0.005 250);
 }
 

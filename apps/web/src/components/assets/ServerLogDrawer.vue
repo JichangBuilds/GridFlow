@@ -807,21 +807,21 @@ onBeforeUnmount(() => {
 }
 
 .cred-pill.is-personal {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+  border: 1px solid var(--status-info-border);
 }
 
 .cred-pill.is-server {
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid #e2e8f0;
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral-fg);
+  border: 1px solid var(--border-subtle);
 }
 
 .cred-pill.is-internal {
-  background: #ecfdf5;
-  color: #047857;
-  border: 1px solid #a7f3d0;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
+  border: 1px solid var(--status-success-border);
 }
 
 .log-drawer-body {
@@ -834,9 +834,9 @@ onBeforeUnmount(() => {
 .cred-card {
   padding: 18px 20px;
   margin-bottom: 12px;
-  border: 1px solid #dbeafe;
+  border: 1px solid var(--status-info-border);
   border-radius: 10px;
-  background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
+  background: var(--status-info-bg);
 }
 
 .cred-card-head {
@@ -905,9 +905,9 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 10px 12px;
   margin-bottom: 10px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
 }
 
 .source-group {
@@ -940,10 +940,10 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   padding: 3px 9px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--border-default);
   border-radius: 6px;
-  background: #ffffff;
-  color: #334155;
+  background: var(--surface-card);
+  color: var(--text-secondary);
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -955,9 +955,9 @@ onBeforeUnmount(() => {
 }
 
 .source-chip.is-active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border-color: var(--brand-primary);
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
   font-weight: 600;
 }
 
@@ -1114,16 +1114,16 @@ onBeforeUnmount(() => {
   gap: 5px;
   padding: 2px 8px;
   border-radius: 9999px;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral-fg);
   font-size: 11px;
   font-weight: 500;
   flex-shrink: 0;
 }
 
 .stream-badge.is-live {
-  background: #ecfdf5;
-  color: #047857;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 
 .stream-pulse {

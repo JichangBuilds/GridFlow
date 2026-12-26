@@ -525,7 +525,7 @@ function clearFilters() {
 
 .backlog-header {
   padding: 8px 20px;
-  background: oklch(0.992 0.003 250);
+  background: var(--surface-subtle);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;

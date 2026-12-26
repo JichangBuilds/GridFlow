@@ -281,7 +281,7 @@ async function handleSave() {
 
 <style scoped>
 .bind-guide {
-  background: oklch(0.975 0.008 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   padding: 12px 14px;
@@ -323,9 +323,9 @@ async function handleSave() {
   padding: 1px 6px;
   margin-right: 4px;
   border-radius: 4px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
+  color: var(--status-info-fg);
   font-size: 11.5px;
 }
 
@@ -333,7 +333,7 @@ async function handleSave() {
   margin-top: 12px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 
@@ -343,8 +343,8 @@ async function handleSave() {
   gap: 8px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: #ecfdf5;
-  border: 1px solid #a7f3d0;
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
   margin-bottom: 8px;
 }
 </style>

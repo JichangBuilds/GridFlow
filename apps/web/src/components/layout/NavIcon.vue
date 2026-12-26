@@ -38,6 +38,8 @@ export type NavIconName =
   | 'bell'
   | 'sun'
   | 'moon'
+  | 'monitor'
+  | 'check'
   | 'chevron-down'
   | 'chevron-right'
   | 'external'
@@ -315,6 +317,16 @@ withDefaults(
 
     <template v-else-if="name === 'moon'">
       <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+    </template>
+
+    <template v-else-if="name === 'monitor'">
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8" />
+      <path d="M12 17v4" />
+    </template>
+
+    <template v-else-if="name === 'check'">
+      <path d="M20 6 9 17l-5-5" />
     </template>
 
     <template v-else-if="name === 'chevron-down'">

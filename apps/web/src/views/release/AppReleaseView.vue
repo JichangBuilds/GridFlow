@@ -1653,7 +1653,7 @@ function formatTime(iso: string | null) {
 
 .app-card.is-active {
   border-color: var(--brand-primary);
-  background: oklch(0.97 0.015 255);
+  background: var(--surface-hover);
   box-shadow: 0 1px 4px rgba(37, 99, 235, 0.08);
 }
 
@@ -1729,7 +1729,7 @@ function formatTime(iso: string | null) {
 }
 
 .icon-mini.is-danger:hover {
-  background: #fee2e2;
+  background: var(--status-danger-bg);
   color: #dc2626;
 }
 
@@ -1751,8 +1751,8 @@ function formatTime(iso: string | null) {
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 5px;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
 }
 
 .latest-pill.is-empty {
@@ -1875,7 +1875,7 @@ function formatTime(iso: string | null) {
 }
 
 .kpi-value.is-green {
-  color: #15803d;
+  color: var(--status-success-fg);
 }
 
 .kpi-sub {
@@ -1943,7 +1943,7 @@ function formatTime(iso: string | null) {
 
 .native-req {
   font-size: 11px;
-  color: #b45309;
+  color: var(--status-warning-fg);
 }
 
 .tag-pair {
@@ -1987,8 +1987,8 @@ function formatTime(iso: string | null) {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: #f5f3ff;
-  color: #6d28d9;
+  background: var(--status-purple-bg);
+  color: var(--status-purple-fg);
 }
 
 .rollout-bar {
@@ -2116,7 +2116,7 @@ function formatTime(iso: string | null) {
   padding: 14px 16px;
   border-radius: 10px;
   border: 1px dashed var(--brand-primary);
-  background: oklch(0.98 0.01 255);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2127,7 +2127,7 @@ function formatTime(iso: string | null) {
 }
 
 .upload-zone:hover:not(.is-uploading) {
-  background: oklch(0.96 0.018 255);
+  background: var(--brand-soft);
   box-shadow: 0 2px 8px oklch(0.55 0.16 255 / 0.1);
 }
 
@@ -2239,7 +2239,7 @@ function formatTime(iso: string | null) {
 
 .highlight-item:hover {
   border-color: var(--brand-primary);
-  background: #eff6ff;
+  background: var(--status-info-bg);
 }
 
 .highlight-title {

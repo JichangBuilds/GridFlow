@@ -102,21 +102,21 @@ const tooltipText = computed(() => {
 }
 
 .pm-carry-badge.is-level-1 {
-  background: #fffbeb;
-  color: #b45309;
-  border-color: #fde68a;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border-color: var(--status-warning-border);
 }
 
 .pm-carry-badge.is-level-2 {
-  background: #fff7ed;
-  color: #c2410c;
-  border-color: #fdba74;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border-color: var(--status-warning-border);
 }
 
 .pm-carry-badge.is-level-3 {
-  background: #fef2f2;
-  color: #b91c1c;
-  border-color: #fca5a5;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
+  border-color: var(--status-danger-border);
 }
 
 .pm-carry-badge.is-clickable {

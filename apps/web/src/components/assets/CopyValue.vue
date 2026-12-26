@@ -141,7 +141,7 @@ async function copy() {
 }
 
 .copy-btn.is-copied {
-  background: #f0fdf4;
+  background: var(--status-success-bg);
   color: #16a34a;
 }
 </style>

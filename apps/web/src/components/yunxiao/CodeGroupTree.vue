@@ -386,7 +386,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
   padding: 7px 9px;
   border-radius: 9px;
   border: 1px dashed oklch(0.855 0.018 252);
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   color: var(--text-secondary);
   cursor: pointer;
   user-select: none;
@@ -397,7 +397,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 }
 
 .cg-parent-banner:hover {
-  background: oklch(0.968 0.012 254);
+  background: var(--surface-hover);
   border-color: oklch(0.76 0.08 256);
   color: var(--text-primary);
 }
@@ -405,7 +405,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 .cg-parent-banner.is-active {
   border-style: solid;
   border-color: oklch(0.82 0.075 256);
-  background: oklch(0.955 0.028 256);
+  background: var(--brand-soft);
   color: var(--brand-primary);
 }
 
@@ -413,7 +413,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: oklch(0.945 0.012 252);
+  background: var(--surface-track);
   color: var(--text-secondary);
   display: inline-grid;
   place-items: center;
@@ -421,7 +421,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 }
 
 .cg-parent-banner.is-active .cg-parent-banner-icon {
-  background: oklch(0.91 0.05 256);
+  background: var(--brand-soft);
   color: var(--brand-primary);
 }
 
@@ -455,7 +455,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 }
 
 .cg-banner-add-btn:hover {
-  background: oklch(0.9 0.04 256);
+  background: var(--brand-soft);
   color: var(--brand-primary);
 }
 
@@ -608,7 +608,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 }
 
 .cg-micro-btn:hover {
-  background: oklch(0.905 0.012 250);
+  background: var(--surface-track);
   color: var(--text-primary);
 }
 
@@ -622,7 +622,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 }
 
 .cg-card.is-active .cg-micro-btn.is-pinned:hover {
-  color: #b45309;
+  color: var(--status-warning-fg);
 }
 
 .cg-count-pill {
@@ -633,7 +633,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
   height: 19px;
   padding: 0 6px;
   border-radius: 6px;
-  background: oklch(0.955 0.008 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
@@ -647,7 +647,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 
 .cg-card.is-active .cg-count-pill,
 .cg-parent-banner.is-active .cg-count-pill {
-  background: oklch(0.905 0.055 256);
+  background: var(--brand-soft);
   color: var(--brand-primary);
 }
 
@@ -674,7 +674,7 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
   padding: 0 5px 0 6px;
   border-radius: 5px;
   border: 1px solid oklch(0.91 0.008 250);
-  background: oklch(0.975 0.005 250);
+  background: var(--surface-hover);
   color: var(--text-secondary);
   font-size: 10.5px;
   font-weight: 500;
@@ -691,13 +691,13 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 }
 
 .cg-drill-chip:hover {
-  background: #ffffff;
+  background: var(--surface-card);
   border-color: oklch(0.74 0.12 256);
   color: var(--brand-primary);
 }
 
 .cg-card.is-active .cg-drill-chip {
-  background: #ffffff;
+  background: var(--surface-card);
   border-color: oklch(0.84 0.06 256);
   color: var(--brand-primary);
 }
@@ -711,8 +711,8 @@ function handleDropdownVisibleChange(groupId: string, visible: boolean) {
 }
 
 .cg-hit-mark {
-  background: #fef08a;
-  color: var(--text-primary);
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
   border-radius: 2px;
   padding: 0 1px;
 }

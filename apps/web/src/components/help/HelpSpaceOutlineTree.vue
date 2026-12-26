@@ -319,7 +319,7 @@ function isInheritedDoc(doc: HelpDocListItemDTO): boolean {
 }
 
 .outline-cat-row:hover {
-  background: oklch(0.945 0.008 250);
+  background: var(--surface-track);
 }
 
 .outline-cat-row.is-disabled {
@@ -414,7 +414,7 @@ function isInheritedDoc(doc: HelpDocListItemDTO): boolean {
 }
 
 .outline-doc-row:hover {
-  background: oklch(0.945 0.008 250);
+  background: var(--surface-track);
   color: var(--text-primary);
 }
 
@@ -469,7 +469,7 @@ function isInheritedDoc(doc: HelpDocListItemDTO): boolean {
   line-height: 15px;
   border-radius: 3px;
   color: var(--text-muted);
-  background: oklch(0.94 0.006 250);
+  background: var(--surface-track);
   flex-shrink: 0;
 }
 </style>

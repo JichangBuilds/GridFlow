@@ -683,7 +683,7 @@ async function handleSave() {
   color: var(--text-muted);
   padding: 10px 12px;
   border-radius: 8px;
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   border: 1px dashed var(--border-subtle);
 }
 

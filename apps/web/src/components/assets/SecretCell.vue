@@ -270,7 +270,7 @@ async function reveal(action: 'VIEW' | 'COPY') {
   border-radius: 5px;
   font-size: 11.5px;
   color: var(--text-muted);
-  background: oklch(0.965 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
 }
 
@@ -286,7 +286,7 @@ async function reveal(action: 'VIEW' | 'COPY') {
   height: 21px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.978 0.005 250);
+  background: var(--surface-hover);
   overflow: hidden;
   vertical-align: middle;
   transition:
@@ -299,8 +299,8 @@ async function reveal(action: 'VIEW' | 'COPY') {
 }
 
 .secret-compact-chip.is-revealed {
-  background: #fffbeb;
-  border-color: #fcd34d;
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
 }
 
 .secret-compact-copy {
@@ -326,7 +326,7 @@ async function reveal(action: 'VIEW' | 'COPY') {
 }
 
 .secret-compact-copy.is-copied {
-  background: #f0fdf4;
+  background: var(--status-success-bg);
   color: #16a34a;
 }
 
@@ -350,8 +350,8 @@ async function reveal(action: 'VIEW' | 'COPY') {
 }
 
 .secret-compact-eye.is-active {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .secret-compact-copy:disabled,
@@ -367,7 +367,7 @@ async function reveal(action: 'VIEW' | 'COPY') {
   max-width: 100%;
   padding: 1px 4px 1px 7px;
   border-radius: 6px;
-  background: oklch(0.97 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   transition:
     background-color 140ms var(--ease-out-expo),
@@ -375,8 +375,8 @@ async function reveal(action: 'VIEW' | 'COPY') {
 }
 
 .secret-chip.is-revealed {
-  background: #fffbeb;
-  border-color: #fcd34d;
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
 }
 
 .secret-text {
@@ -391,10 +391,10 @@ async function reveal(action: 'VIEW' | 'COPY') {
 .secret-timer {
   font-size: 10.5px;
   font-weight: 600;
-  color: #b45309;
+  color: var(--status-warning-fg);
   padding: 0 5px;
   border-radius: 4px;
-  background: #fef3c7;
+  background: var(--status-warning-bg);
   flex-shrink: 0;
 }
 
@@ -430,8 +430,8 @@ async function reveal(action: 'VIEW' | 'COPY') {
 }
 
 .secret-icon-btn.is-active {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .secret-icon-btn:hover:not(:disabled) {
@@ -441,7 +441,7 @@ async function reveal(action: 'VIEW' | 'COPY') {
 
 .secret-icon-btn.is-copied {
   color: #16a34a;
-  background: #f0fdf4;
+  background: var(--status-success-bg);
 }
 
 .secret-icon-btn:disabled {
@@ -465,14 +465,14 @@ async function reveal(action: 'VIEW' | 'COPY') {
 .secret-popover-title {
   font-size: 11.5px;
   font-weight: 600;
-  color: #92400e;
+  color: var(--status-warning-fg);
 }
 
 .secret-plain-box {
   padding: 8px 10px;
   border-radius: 7px;
-  background: #fffbeb;
-  border: 1px solid #fcd34d;
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
   color: #78350f;
   font-size: 12.5px;
   font-weight: 600;
@@ -486,7 +486,7 @@ async function reveal(action: 'VIEW' | 'COPY') {
 .secret-progress {
   height: 3px;
   border-radius: 999px;
-  background: #fef3c7;
+  background: var(--status-warning-bg);
   overflow: hidden;
 }
 

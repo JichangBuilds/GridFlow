@@ -183,7 +183,7 @@ const effectiveItemForDue = computed<WorkItemDTO>(() =>
   position: relative;
   min-width: 0;
   max-width: 100%;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   padding: 9px 11px;
@@ -235,15 +235,15 @@ const effectiveItemForDue = computed<WorkItemDTO>(() =>
 @keyframes kanban-card-flash {
   0% {
     box-shadow: 0 0 0 3px oklch(0.6 0.2 255 / 0.35);
-    background-color: oklch(0.96 0.028 255);
+    background-color: var(--brand-soft);
   }
   45% {
     box-shadow: 0 0 0 2px oklch(0.6 0.2 255 / 0.22);
-    background-color: oklch(0.978 0.014 255);
+    background-color: var(--surface-hover);
   }
   100% {
     box-shadow: none;
-    background-color: #ffffff;
+    background-color: var(--surface-card);
   }
 }
 
@@ -261,7 +261,7 @@ const effectiveItemForDue = computed<WorkItemDTO>(() =>
   max-width: 100%;
   padding: 1px 6px;
   border-radius: 5px;
-  background: oklch(0.965 0.007 250);
+  background: var(--surface-hover);
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 500;

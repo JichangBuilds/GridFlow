@@ -209,9 +209,9 @@ function goToTab(tab: 'pending' | 'unlinked_confirmed') {
 }
 
 .wb-fb-stat-pill.is-public {
-  background: #fdf2f8;
-  border-color: #fbcfe8;
-  color: #be185d;
+  background: var(--status-pink-bg);
+  border-color: var(--status-pink-border);
+  color: var(--status-pink-fg);
   cursor: default;
 }
 
@@ -263,7 +263,7 @@ function goToTab(tab: 'pending' | 'unlinked_confirmed') {
   flex-shrink: 0;
   padding: 7px 18px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.99 0.003 250);
+  background: var(--surface-subtle);
   font-size: 11px;
   color: var(--text-muted);
 }
@@ -331,9 +331,9 @@ function goToTab(tab: 'pending' | 'unlinked_confirmed') {
   padding: 0 5px;
   border-radius: 4px;
   line-height: 16px;
-  background: #fdf2f8;
-  color: #be185d;
-  border: 1px solid #fbcfe8;
+  background: var(--status-pink-bg);
+  color: var(--status-pink-fg);
+  border: 1px solid var(--status-pink-border);
 }
 
 .wb-fb-content {

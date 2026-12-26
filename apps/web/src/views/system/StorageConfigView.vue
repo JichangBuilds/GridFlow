@@ -1134,11 +1134,11 @@ onMounted(() => {
 }
 
 .table-card :deep(.is-primary-row > td) {
-  background: oklch(0.985 0.012 255);
+  background: var(--surface-subtle);
 }
 
 .table-card :deep(.is-primary-row:hover > td) {
-  background: oklch(0.972 0.018 255) !important;
+  background: var(--brand-soft) !important;
 }
 
 .table-card :deep(.is-disabled-row) {
@@ -1172,9 +1172,9 @@ onMounted(() => {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
-  color: #1d4ed8;
-  background: #dbeafe;
-  border: 1px solid #93c5fd;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
   line-height: 16px;
 }
 
@@ -1186,7 +1186,7 @@ onMounted(() => {
 .prefix-tag {
   font-size: 10.5px;
   color: var(--text-secondary);
-  background: oklch(0.96 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   padding: 0 5px;
@@ -1217,7 +1217,7 @@ onMounted(() => {
   gap: 4px;
   font-size: 11.5px;
   font-weight: 600;
-  color: #15803d;
+  color: var(--status-success-fg);
 }
 
 .action-group {
@@ -1239,7 +1239,7 @@ onMounted(() => {
 .active-primary-text {
   font-size: 12px;
   font-weight: 600;
-  color: #15803d;
+  color: var(--status-success-fg);
 }
 
 /* Dialog layout */
@@ -1303,16 +1303,16 @@ onMounted(() => {
   font-weight: 600;
   padding: 0 6px;
   border-radius: 4px;
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+  border: 1px solid var(--status-info-border);
   line-height: 17px;
 }
 
 .mode-tag.is-sec {
-  background: #f0fdf4;
-  color: #15803d;
-  border-color: #bbf7d0;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
+  border-color: var(--status-success-border);
 }
 
 .mode-desc {
@@ -1326,7 +1326,7 @@ onMounted(() => {
   gap: 10px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: oklch(0.978 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1342,7 +1342,7 @@ onMounted(() => {
   gap: 16px;
   padding: 12px 14px;
   border-radius: 10px;
-  background: oklch(0.978 0.008 255);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1358,15 +1358,15 @@ onMounted(() => {
 }
 
 .diag-banner.is-ok {
-  background: #f0fdf4;
-  border-color: #bbf7d0;
-  color: #166534;
+  background: var(--status-success-bg);
+  border-color: var(--status-success-border);
+  color: var(--status-success-fg);
 }
 
 .diag-banner.is-fail {
-  background: #fef2f2;
-  border-color: #fecaca;
-  color: #991b1b;
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
+  color: var(--status-danger-fg);
 }
 
 .diag-check {
@@ -1378,11 +1378,11 @@ onMounted(() => {
 }
 
 .diag-check.is-pass {
-  color: #15803d;
+  color: var(--status-success-fg);
 }
 
 .diag-check.is-err {
-  color: #b91c1c;
+  color: var(--status-danger-fg);
 }
 
 .dialog-foot {

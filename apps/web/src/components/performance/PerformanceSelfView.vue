@@ -34,12 +34,15 @@ import {
 import { performanceApi } from '@/api/performance'
 import { useAuthStore } from '@/stores/auth'
 import { useDragSelect } from '@/composables/useDragSelect'
+import { useUiPreferences } from '@/composables/useUiPreferences'
 import { copyText } from '@/utils/clipboard'
+import { buildChartTooltipBase, getChartTheme } from '@/utils/chart-theme'
 
 echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
 const router = useRouter()
 const auth = useAuthStore()
+const { isDark } = useUiPreferences()
 
 const loading = ref(false)
 const submittingSelf = ref(false)
@@ -307,6 +310,7 @@ function disposeChart() {
 function renderTrendChart() {
   disposeChart()
   if (!trendChartEl.value || !payload.value || payload.value.trend.length < 2) return
+  const ct = getChartTheme(isDark.value)
   chart = echarts.init(trendChartEl.value)
   const hasDualSeries = payload.value.trend.some(
     (t) => t.selfAvgScore !== null || t.managerAvgScore !== null
@@ -317,9 +321,9 @@ function renderTrendChart() {
       type: 'line',
       smooth: true,
       symbolSize: 8,
-      areaStyle: { color: 'rgba(37, 99, 235, 0.08)' },
-      lineStyle: { width: 2.5, color: '#2563eb' },
-      itemStyle: { color: '#2563eb' },
+      areaStyle: { color: ct.areaBlue },
+      lineStyle: { width: 2.5, color: '#3b82f6' },
+      itemStyle: { color: '#3b82f6' },
       data: payload.value.trend.map((t) => t.avgScore)
     }
   ]
@@ -331,8 +335,8 @@ function renderTrendChart() {
         smooth: true,
         connectNulls: true,
         symbolSize: 6,
-        lineStyle: { width: 1.8, type: 'dashed', color: '#0284c7' },
-        itemStyle: { color: '#0284c7' },
+        lineStyle: { width: 1.8, type: 'dashed', color: '#38bdf8' },
+        itemStyle: { color: '#38bdf8' },
         data: payload.value.trend.map((t) => t.selfAvgScore)
       },
       {
@@ -341,42 +345,47 @@ function renderTrendChart() {
         smooth: true,
         connectNulls: true,
         symbolSize: 6,
-        lineStyle: { width: 1.8, type: 'dashed', color: '#d97706' },
-        itemStyle: { color: '#d97706' },
+        lineStyle: { width: 1.8, type: 'dashed', color: '#f59e0b' },
+        itemStyle: { color: '#f59e0b' },
         data: payload.value.trend.map((t) => t.managerAvgScore)
       }
     )
   }
 
   chart.setOption({
-    textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif' },
+    textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif', color: ct.textSecondary },
     tooltip: {
+      ...buildChartTooltipBase(ct),
       trigger: 'axis',
       valueFormatter: (val: unknown) =>
         typeof val === 'number' ? `${val.toFixed(2)} / ${PERFORMANCE_SCORE_MAX}` : '—'
     },
     legend: hasDualSeries
-      ? { top: 0, itemWidth: 12, itemHeight: 8, textStyle: { fontSize: 11.5, color: '#475569' } }
+      ? { top: 0, itemWidth: 12, itemHeight: 8, textStyle: { fontSize: 11.5, color: ct.textSecondary } }
       : undefined,
     grid: { left: 40, right: 20, top: hasDualSeries ? 34 : 20, bottom: 26 },
     xAxis: {
       type: 'category',
       data: payload.value.trend.map((t) => t.month),
       axisTick: { show: false },
-      axisLine: { lineStyle: { color: '#e2e8f0' } },
-      axisLabel: { color: '#475569', fontSize: 11.5 }
+      axisLine: { lineStyle: { color: ct.axisLine } },
+      axisLabel: { color: ct.textSecondary, fontSize: 11.5 }
     },
     yAxis: {
       type: 'value',
       min: 0,
       max: PERFORMANCE_SCORE_MAX,
       interval: 2,
-      splitLine: { lineStyle: { color: '#eef2f6' } },
-      axisLabel: { color: '#94a3b8', fontSize: 11 }
+      splitLine: { lineStyle: { color: ct.splitLine } },
+      axisLabel: { color: ct.textMuted, fontSize: 11 }
     },
     series
   })
 }
+
+watch(isDark, () => {
+  renderTrendChart()
+})
 
 async function loadData() {
   loading.value = true
@@ -1526,7 +1535,7 @@ onBeforeUnmount(() => {
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
-  background: oklch(0.95 0.01 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
 }
@@ -1595,15 +1604,15 @@ onBeforeUnmount(() => {
 }
 
 .self-stage-pill.is-pending {
-  color: #1d4ed8;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
 }
 
 .self-stage-pill.is-submitted {
-  color: #15803d;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  color: var(--status-success-fg);
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
 }
 
 .self-stage-pill.is-skipped {
@@ -1615,9 +1624,9 @@ onBeforeUnmount(() => {
 .formula-badge {
   font-size: 11px;
   font-weight: 600;
-  color: #0369a1;
-  background: #f0f9ff;
-  border: 1px solid #bae6fd;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
   padding: 1px 8px;
   border-radius: 999px;
 }
@@ -1633,9 +1642,9 @@ onBeforeUnmount(() => {
 }
 
 .deadline-badge.is-overdue {
-  color: #b91c1c;
-  background: #fef2f2;
-  border-color: #fecaca;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
 }
 
 .stage-notice {
@@ -1649,15 +1658,15 @@ onBeforeUnmount(() => {
 }
 
 .stage-notice.is-info {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
   color: #1e40af;
 }
 
 .stage-notice.is-success {
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  color: #166534;
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
+  color: var(--status-success-fg);
 }
 
 .stage-notice.is-muted {
@@ -1676,7 +1685,7 @@ onBeforeUnmount(() => {
   padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.008 255);
+  background: var(--surface-subtle);
 }
 
 .submit-self-btn {
@@ -1790,16 +1799,16 @@ onBeforeUnmount(() => {
 .self-summary-box {
   padding: 7px 10px;
   border-radius: 8px;
-  background: #f0f9ff;
+  background: var(--status-info-bg);
   border: 1px solid #e0f2fe;
   font-size: 12.5px;
-  color: #0c4a6e;
+  color: var(--status-info-fg);
   line-height: 1.5;
 }
 
 .self-summary-label {
   font-weight: 700;
-  color: #0369a1;
+  color: var(--status-info-fg);
 }
 
 .behavior-box {
@@ -1834,7 +1843,7 @@ onBeforeUnmount(() => {
 }
 
 .metric-item.is-primary {
-  background: #ffffff;
+  background: var(--surface-card);
   border-color: oklch(0.84 0.06 255);
 }
 
@@ -1900,7 +1909,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   padding: 9px 16px;
   border-bottom: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
 }
 
 .filter-tabs {
@@ -1934,9 +1943,9 @@ onBeforeUnmount(() => {
 }
 
 .filter-pill.has-alert:not(.is-active) {
-  border-color: #fdba74;
-  color: #c2410c;
-  background: #fff7ed;
+  border-color: var(--status-warning-border);
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
 }
 
 .scale-legend {
@@ -1988,11 +1997,11 @@ onBeforeUnmount(() => {
 }
 
 .self-grid-table tbody tr.is-unscored {
-  background: oklch(0.992 0.012 75);
+  background: var(--surface-subtle);
 }
 
 .self-grid-table tbody tr.is-carried-out {
-  background: oklch(0.99 0.014 25);
+  background: var(--surface-subtle);
 }
 
 .self-grid-table tbody tr.is-excluded {
@@ -2053,9 +2062,9 @@ onBeforeUnmount(() => {
 .carry-badge {
   font-size: 10.5px;
   font-weight: 700;
-  color: #b91c1c;
-  background: #fee2e2;
-  border: 1px solid #fca5a5;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
   padding: 0 5px;
   border-radius: 4px;
   line-height: 18px;
@@ -2104,7 +2113,7 @@ onBeforeUnmount(() => {
   padding: 0 6px;
   border-radius: 6px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   font-size: 12.5px;
   font-weight: 700;
   color: var(--text-primary);
@@ -2113,7 +2122,7 @@ onBeforeUnmount(() => {
 
 .score-input.is-empty {
   border-color: #f59e0b;
-  background: #fffbeb;
+  background: var(--status-warning-bg);
 }
 
 .score-input:focus {
@@ -2136,13 +2145,13 @@ onBeforeUnmount(() => {
 
 .comment-input:hover {
   border-color: var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .comment-input:focus {
   outline: none;
   border-color: var(--brand-primary);
-  background: #ffffff;
+  background: var(--surface-card);
   box-shadow: var(--focus-ring);
 }
 

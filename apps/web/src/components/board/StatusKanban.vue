@@ -639,7 +639,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: oklch(0.968 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
   overflow: hidden;
@@ -673,7 +673,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
   font-size: 12px;
   padding: 1px 8px;
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
   flex-shrink: 0;
@@ -695,7 +695,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
   flex-direction: column;
   border: 1px solid oklch(0.925 0.007 250);
   border-radius: 10px;
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   padding: 6px;
   gap: 6px;
   transition: border-color 140ms var(--ease-out-expo);
@@ -718,7 +718,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
   padding: 3px 4px;
   border: 0;
   border-radius: 6px;
-  background: oklch(0.985 0.004 250 / 0.96);
+  background: var(--surface-subtle);
   backdrop-filter: blur(4px);
   cursor: pointer;
   text-align: left;
@@ -727,7 +727,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
 }
 
 .kanban-project-head:hover {
-  background: oklch(0.955 0.009 250);
+  background: var(--surface-track);
 }
 
 .kanban-project-head-left {
@@ -766,7 +766,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
   padding: 0 6px;
   line-height: 18px;
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
 }
@@ -842,7 +842,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  background: oklch(0.968 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
 }
@@ -876,7 +876,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
   padding: 9px 12px;
   border: 0;
   border-bottom: 1px solid var(--border-subtle);
-  background: oklch(0.982 0.005 250);
+  background: var(--surface-subtle);
   cursor: pointer;
   text-align: left;
   font-family: inherit;
@@ -888,7 +888,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
 }
 
 .swimlane-head:hover {
-  background: oklch(0.965 0.009 250);
+  background: var(--surface-hover);
 }
 
 .swimlane-head-left {
@@ -930,7 +930,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
   height: 6px;
   border-radius: 999px;
   overflow: hidden;
-  background: oklch(0.93 0.008 250);
+  background: var(--surface-track);
   flex-shrink: 0;
 }
 
@@ -964,7 +964,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
   padding: 10px;
-  background: oklch(0.976 0.005 250);
+  background: var(--surface-hover);
 }
 
 .swimlane-cell {
@@ -975,7 +975,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
   padding: 6px;
   border-radius: 9px;
   border: 1px solid transparent;
-  background: oklch(0.958 0.006 250 / 0.55);
+  background: var(--surface-track);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -987,7 +987,7 @@ function isSwimlaneCellDragOver(projectId: number, status: WorkItemStatus) {
 .swimlane-cell.is-drop-ready {
   border-color: oklch(0.84 0.05 255);
   border-style: dashed;
-  background: oklch(0.975 0.015 255 / 0.65);
+  background: var(--surface-hover);
 }
 
 .swimlane-cell.is-drag-over {

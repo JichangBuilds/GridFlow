@@ -2463,7 +2463,7 @@ onBeforeUnmount(() => {
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: oklch(0.95 0.008 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
@@ -2489,7 +2489,7 @@ onBeforeUnmount(() => {
 }
 
 .rail-icon-btn:hover {
-  background: oklch(0.945 0.008 250);
+  background: var(--surface-track);
   color: var(--text-primary);
 }
 
@@ -2537,7 +2537,7 @@ onBeforeUnmount(() => {
   height: 32px;
   padding: 0 10px;
   border-radius: 8px;
-  background: oklch(0.962 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid transparent;
   transition:
     background-color 140ms var(--ease-out-expo),
@@ -2546,7 +2546,7 @@ onBeforeUnmount(() => {
 }
 
 .rail-search-box:focus-within {
-  background: #ffffff;
+  background: var(--surface-card);
   border-color: oklch(0.7 0.14 258);
   box-shadow: 0 0 0 3px oklch(0.6 0.2 258 / 0.1);
 }
@@ -2605,7 +2605,7 @@ onBeforeUnmount(() => {
   padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 500;
@@ -2622,7 +2622,7 @@ onBeforeUnmount(() => {
 }
 
 .rail-chip:hover {
-  background: oklch(0.97 0.006 250);
+  background: var(--surface-hover);
   border-color: var(--border-default);
   color: var(--text-primary);
 }
@@ -2694,7 +2694,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   display: inline-grid;
   place-items: center;
@@ -2736,7 +2736,7 @@ onBeforeUnmount(() => {
 }
 
 .rail-crumb-btn:hover {
-  background: oklch(0.955 0.015 256);
+  background: var(--surface-track);
 }
 
 .rail-crumb-btn.is-current {
@@ -2783,7 +2783,7 @@ onBeforeUnmount(() => {
   height: 32px;
   padding: 0 12px;
   border-top: 1px solid oklch(0.945 0.006 250);
-  background: oklch(0.992 0.003 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2860,7 +2860,7 @@ onBeforeUnmount(() => {
   height: 18px;
   padding: 0 6px;
   border-radius: 999px;
-  background: oklch(0.94 0.012 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
@@ -2912,7 +2912,7 @@ onBeforeUnmount(() => {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: oklch(0.945 0.014 252);
+  background: var(--surface-track);
   color: oklch(0.46 0.08 256);
   display: inline-grid;
   place-items: center;
@@ -2937,7 +2937,7 @@ onBeforeUnmount(() => {
   padding: 2px 8px;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   color: var(--text-secondary);
   font-size: 12px;
   cursor: pointer;
@@ -2976,7 +2976,7 @@ onBeforeUnmount(() => {
   margin-top: 6px;
   padding: 6px 10px;
   border-radius: 7px;
-  background: oklch(0.972 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   font-size: 11.5px;
   color: var(--text-secondary);
@@ -2987,7 +2987,7 @@ onBeforeUnmount(() => {
 .import-section-box {
   padding: 12px;
   border-radius: 9px;
-  background: oklch(0.98 0.006 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   margin-bottom: 16px;
 }
@@ -2999,7 +2999,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding: 12px 14px;
   border-radius: 10px;
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 
@@ -3027,7 +3027,7 @@ onBeforeUnmount(() => {
   height: 20px;
   padding: 0 6px;
   border-radius: 5px;
-  background: oklch(0.96 0.008 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-size: 11px;
@@ -3057,7 +3057,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   padding: 2px;
   border-radius: 6px;
-  background: oklch(0.955 0.008 250);
+  background: var(--surface-track);
   border: 1px solid var(--border-subtle);
 }
 
@@ -3087,7 +3087,7 @@ onBeforeUnmount(() => {
 .clone-url-box {
   padding: 7px 10px;
   border-radius: 7px;
-  background: oklch(0.972 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   font-size: 11.5px;
   color: var(--text-primary);
@@ -3123,7 +3123,7 @@ onBeforeUnmount(() => {
 }
 
 .branch-copy-btn.is-copied {
-  background: #f0fdf4;
+  background: var(--status-success-bg);
   color: #16a34a;
 }
 
@@ -3140,7 +3140,7 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 1px 6px;
   border-radius: 4px;
-  background: oklch(0.965 0.008 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-size: 11px;
@@ -3157,7 +3157,7 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 1px 6px;
   border-radius: 999px;
-  background: oklch(0.975 0.005 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   font-size: 10.5px;
 }

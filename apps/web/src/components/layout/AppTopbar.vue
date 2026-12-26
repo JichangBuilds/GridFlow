@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiPreferences } from '@/composables/useUiPreferences'
 import NavIcon from './NavIcon.vue'
 import GlobalAlertPopover from './GlobalAlertPopover.vue'
+import ThemeModeMenu from '@/components/common/ThemeModeMenu.vue'
 import { resolveBreadcrumbMeta } from './nav-config'
 
 const route = useRoute()
@@ -12,9 +13,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const {
   sidebarCollapsed: collapsed,
-  toggleSidebarCollapsed,
-  sidebarTheme,
-  toggleSidebarTheme
+  toggleSidebarCollapsed
 } = useUiPreferences()
 
 const crumb = computed(() =>
@@ -97,20 +96,7 @@ function openYunxiaoSettings() {
         </button>
       </el-tooltip>
 
-      <el-tooltip
-        :content="sidebarTheme === 'light' ? '切换为玄曜深色侧栏' : '切换为云雾白侧栏'"
-        placement="bottom"
-        :show-after="240"
-      >
-        <button
-          type="button"
-          class="pm-topbar-ghost-btn"
-          :aria-label="sidebarTheme === 'light' ? '切换深色侧栏' : '切换浅色侧栏'"
-          @click="toggleSidebarTheme"
-        >
-          <NavIcon :name="sidebarTheme === 'light' ? 'moon' : 'sun'" :size="15" />
-        </button>
-      </el-tooltip>
+      <ThemeModeMenu />
 
       <GlobalAlertPopover />
 
@@ -126,13 +112,15 @@ function openYunxiaoSettings() {
   flex-shrink: 0;
   padding: 0 16px 0 12px;
   border-bottom: 1px solid var(--surface-shell-border);
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--surface-topbar);
+  backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   position: relative;
   z-index: 20;
+  transition: background-color 180ms var(--ease-out-expo), border-color 180ms var(--ease-out-expo);
 }
 
 .topbar-left {

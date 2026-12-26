@@ -1,5 +1,5 @@
 <template>
-  <div class="demo-portal-root">
+  <div class="demo-portal-root" :class="{ 'is-dark': isDark }">
     <!-- Top Bar -->
     <header class="topbar">
       <div class="wrap topbar-inner">
@@ -39,6 +39,8 @@
           <button v-else type="button" class="top-action-btn" @click="openUnlockModal">
             解锁查看账号
           </button>
+
+          <ThemeModeMenu />
         </div>
       </div>
     </header>
@@ -445,8 +447,12 @@ import { RouterLink } from 'vue-router'
 import type { DemoCompanyProfileDTO, PublicDemoProductDTO } from '@proj-manager/shared'
 import { publicDemoPortalApi } from '@/api/demo-portal'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
+import ThemeModeMenu from '@/components/common/ThemeModeMenu.vue'
+import { useUiPreferences } from '@/composables/useUiPreferences'
 import { buildDemoPrefillUrl } from '@/utils/demo-prefill'
 import QrPlaceholder from './QrPlaceholder.vue'
+
+const { isDark } = useUiPreferences()
 
 const loading = ref(true)
 const refreshingCredentials = ref(false)
@@ -760,7 +766,7 @@ onUnmounted(() => {
   top: 0;
   z-index: 50;
   height: 60px;
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--surface-topbar);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--hairline);
@@ -832,7 +838,7 @@ onUnmounted(() => {
 
 .top-action-btn:hover {
   border-color: var(--cobalt) !important;
-  background: #f2f6fc;
+  background: var(--paper-muted);
 }
 
 .privacy-switch {
@@ -1136,7 +1142,7 @@ onUnmounted(() => {
 }
 
 .panel-tint .url-copy-btn:hover {
-  background: #e9eef7;
+  background: var(--paper-muted);
 }
 
 .cta-primary {
@@ -1294,7 +1300,7 @@ onUnmounted(() => {
 
 .unlock-inline-btn:hover {
   border-color: var(--cobalt) !important;
-  background: #f2f6fc !important;
+  background: var(--paper-muted) !important;
 }
 
 .projection-placeholder {
@@ -1589,6 +1595,7 @@ onUnmounted(() => {
   height: 210px;
   margin: 18px auto 14px;
   padding: 10px;
+  background: #ffffff;
   border: 1px solid var(--hairline);
   border-radius: 8px;
   display: flex;
@@ -1730,19 +1737,20 @@ onUnmounted(() => {
   margin-top: 8px;
   padding: 10px 12px;
   border-radius: 6px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
 }
 
 .credential-error-title {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--danger);
+  color: var(--status-danger-fg);
 }
 
 .credential-error-sub {
   font-size: 11.5px;
-  color: #991b1b;
+  color: var(--status-danger-fg);
+  opacity: 0.9;
   margin-top: 2px;
 }
 
@@ -1750,11 +1758,11 @@ onUnmounted(() => {
   flex-shrink: 0;
   font-size: 12px;
   font-weight: 600;
-  color: var(--danger) !important;
+  color: var(--status-danger-fg) !important;
   padding: 5px 10px !important;
-  border: 1px solid #fca5a5 !important;
+  border: 1px solid var(--status-danger-border) !important;
   border-radius: 5px;
-  background: #ffffff !important;
+  background: var(--paper) !important;
 }
 
 .sync-refresh-btn:disabled {
@@ -1834,5 +1842,55 @@ onUnmounted(() => {
     padding-left: 0;
     border-left: none;
   }
+}
+
+/* Dark Mode for Public Demo Portal (Cohesive Slate-Obsidian Architectural Grid) */
+.demo-portal-root.is-dark {
+  --cobalt: #60a5fa;
+  --cobalt-hover: #93c5fd;
+  --cobalt-deep: #2563eb;
+  --cobalt-deep-hover: #3b82f6;
+
+  --paper: #0b1120;
+  --paper-tint: #0f172a;
+  --paper-muted: #131c2e;
+  --ink: #f1f5f9;
+  --ink-secondary: #cbd5e1;
+  --ink-tertiary: #94a3b8;
+  --hairline: rgba(148, 163, 184, 0.16);
+  --hairline-strong: rgba(148, 163, 184, 0.28);
+
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --danger: #f87171;
+}
+
+.demo-portal-root.is-dark .panel-light .cta-primary {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.demo-portal-root.is-dark .panel-light .cta-primary:hover {
+  background: #3b82f6;
+}
+
+.demo-portal-root.is-dark .switch-track {
+  background: #334155;
+}
+
+.demo-portal-root.is-dark .privacy-switch.active .switch-track {
+  background: #3b82f6;
+}
+
+.demo-portal-root.is-dark .modal-panel {
+  background: #131c2e;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 28px 72px rgba(2, 6, 23, 0.68);
+}
+
+.demo-portal-root.is-dark .portal-toast {
+  background: #1e293b;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: #f8fafc;
 }
 </style>

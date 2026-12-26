@@ -273,7 +273,7 @@ async function copyInspector() {
 .result-bar {
   padding: 6px 12px;
   border-bottom: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -309,18 +309,18 @@ async function copyInspector() {
   gap: 4px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning-fg);
   font-size: 11px;
   font-weight: 600;
 }
 
 .warn-strip {
   padding: 5px 12px;
-  background: #fffbeb;
-  border-bottom: 1px solid #fde68a;
-  color: #92400e;
+  background: var(--status-warning-bg);
+  border-bottom: 1px solid var(--status-warning-border);
+  color: var(--status-warning-fg);
   font-size: 11.5px;
 }
 
@@ -340,7 +340,7 @@ async function copyInspector() {
 .ok-title {
   font-size: 14px;
   font-weight: 700;
-  color: #15803d;
+  color: var(--status-success-fg);
 }
 
 .ok-sub {
@@ -365,7 +365,7 @@ async function copyInspector() {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: oklch(0.975 0.005 250);
+  background: var(--surface-hover);
   border-bottom: 1px solid var(--border-default);
   border-right: 1px solid var(--border-subtle);
   padding: 6px 10px;
@@ -378,7 +378,7 @@ async function copyInspector() {
 }
 
 .sql-table thead th.is-sortable:hover {
-  background: oklch(0.955 0.01 250);
+  background: var(--surface-track);
 }
 
 .th-inner {
@@ -412,14 +412,14 @@ async function copyInspector() {
 }
 
 .sql-table tbody tr:hover td {
-  background: oklch(0.985 0.008 255);
+  background: var(--surface-subtle);
 }
 
 .col-idx {
   width: 44px;
   text-align: center !important;
   color: var(--text-muted);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
 }
 
 .col-act {
@@ -448,7 +448,7 @@ async function copyInspector() {
   font-style: italic;
   font-size: 11px;
   color: var(--text-muted);
-  background: oklch(0.955 0.005 250);
+  background: var(--surface-track);
   padding: 0 5px;
   border-radius: 3px;
 }
@@ -458,7 +458,7 @@ async function copyInspector() {
   height: 20px;
   border-radius: 4px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--brand-primary);
   display: inline-grid;
   place-items: center;
@@ -476,7 +476,7 @@ async function copyInspector() {
   padding: 1px 5px;
   border-radius: 4px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   font-size: 10.5px;
   font-weight: 600;

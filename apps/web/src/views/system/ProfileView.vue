@@ -26,7 +26,7 @@ import {
 import { authApi, yunxiaoApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { useUiPreferences, type SidebarTheme } from '@/composables/useUiPreferences'
+import { useUiPreferences, type ThemeMode } from '@/composables/useUiPreferences'
 import { getAvatarInitial, getAvatarTone } from '@/utils/avatar'
 import { copyText } from '@/utils/clipboard'
 import AppDrawer from '@/components/common/AppDrawer.vue'
@@ -38,7 +38,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const workspace = useWorkspaceStore()
-const { sidebarCollapsed, setSidebarCollapsed, sidebarTheme, setSidebarTheme } = useUiPreferences()
+const { sidebarCollapsed, setSidebarCollapsed, themeMode, resolvedTheme, setThemeMode } = useUiPreferences()
 
 const myPermsOpen = ref(false)
 const refreshing = ref(false)
@@ -242,9 +242,9 @@ function handleSidebarModeChange(collapsedVal: boolean) {
   setSidebarCollapsed(collapsedVal)
 }
 
-function handleSidebarThemeChange(theme: SidebarTheme) {
-  if (sidebarTheme.value === theme) return
-  setSidebarTheme(theme)
+function handleThemeModeChange(mode: ThemeMode) {
+  if (themeMode.value === mode) return
+  setThemeMode(mode)
 }
 
 function viewMyOperationLogs() {
@@ -849,45 +849,58 @@ onMounted(() => {
 
             <div class="setting-row">
               <div class="setting-label-col">
-                <div class="setting-label">左侧导航栏外观</div>
+                <div class="setting-label">界面外观主题</div>
                 <div class="setting-hint">
-                  随时可在顶栏右上角或账号菜单中一键切换云雾白与玄曜深色皮肤
+                  随时可在顶栏右上角或账号菜单中切换浅色、深色或跟随系统，同步作用于全站与公开页面
                 </div>
               </div>
 
               <div class="setting-value-col">
                 <span class="text-xs text-slate-600">
                   {{
-                    sidebarTheme === 'dark'
-                      ? '当前为玄曜深色侧栏，强化导航与白纸画布的层次对比'
-                      : '当前为云雾白侧栏，与内容区自然融合，清澈通透'
+                    themeMode === 'dark'
+                      ? '当前为全站深色模式，采用同源冷灰蓝色阶，夜间使用更护眼'
+                      : themeMode === 'system'
+                        ? `当前跟随操作系统外观自动切换（系统当前为${resolvedTheme === 'dark' ? '深色' : '浅色'}）`
+                        : '当前为浅色模式，云雾白侧栏与内容区清澈融合'
                   }}
                 </span>
               </div>
 
               <div class="setting-action-col">
-                <div class="pref-switch" role="tablist" aria-label="左侧导航栏外观">
+                <div class="pref-switch" role="tablist" aria-label="界面外观主题">
                   <button
                     type="button"
                     role="tab"
                     class="pref-switch-btn"
-                    :class="{ 'is-active': sidebarTheme === 'light' }"
-                    :aria-selected="sidebarTheme === 'light'"
-                    @click="handleSidebarThemeChange('light')"
+                    :class="{ 'is-active': themeMode === 'light' }"
+                    :aria-selected="themeMode === 'light'"
+                    @click="handleThemeModeChange('light')"
                   >
                     <NavIcon name="sun" :size="13" />
-                    <span>云雾白</span>
+                    <span>浅色</span>
                   </button>
                   <button
                     type="button"
                     role="tab"
                     class="pref-switch-btn"
-                    :class="{ 'is-active': sidebarTheme === 'dark' }"
-                    :aria-selected="sidebarTheme === 'dark'"
-                    @click="handleSidebarThemeChange('dark')"
+                    :class="{ 'is-active': themeMode === 'dark' }"
+                    :aria-selected="themeMode === 'dark'"
+                    @click="handleThemeModeChange('dark')"
                   >
                     <NavIcon name="moon" :size="13" />
-                    <span>玄曜深色</span>
+                    <span>深色</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    class="pref-switch-btn"
+                    :class="{ 'is-active': themeMode === 'system' }"
+                    :aria-selected="themeMode === 'system'"
+                    @click="handleThemeModeChange('system')"
+                  >
+                    <NavIcon name="monitor" :size="13" />
+                    <span>跟随系统</span>
                   </button>
                 </div>
               </div>
@@ -1147,7 +1160,7 @@ onMounted(() => {
 
 .panel-head {
   padding: 10px 16px;
-  background: oklch(0.975 0.006 250);
+  background: var(--surface-hover);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -1212,7 +1225,7 @@ onMounted(() => {
 }
 
 .setting-row:hover {
-  background: oklch(0.99 0.003 250);
+  background: var(--surface-subtle);
 }
 
 @media (max-width: 860px) {
@@ -1307,7 +1320,7 @@ onMounted(() => {
   display: inline-block;
   padding: 2px 8px;
   border-radius: 6px;
-  background: oklch(0.972 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   font-size: 12.5px;
   font-weight: 600;
@@ -1346,7 +1359,7 @@ onMounted(() => {
 .kv-cell {
   padding: 11px 13px;
   border-radius: 8px;
-  background: oklch(0.984 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   min-width: 0;
 }
@@ -1422,7 +1435,7 @@ onMounted(() => {
 .guide-card {
   padding: 12px 14px;
   border-radius: 8px;
-  background: oklch(0.984 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1482,7 +1495,7 @@ onMounted(() => {
   margin-top: 10px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: oklch(0.978 0.008 255);
+  background: var(--surface-subtle);
   border: 1px dashed var(--border-default);
   display: flex;
   align-items: center;
@@ -1552,7 +1565,7 @@ onMounted(() => {
   gap: 10px;
   padding: 10px 12px;
   border-radius: 9px;
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1563,7 +1576,7 @@ onMounted(() => {
   flex-wrap: wrap;
   padding: 8px 10px;
   border-radius: 8px;
-  background: oklch(0.982 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 

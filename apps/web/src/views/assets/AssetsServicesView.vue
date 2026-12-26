@@ -592,7 +592,7 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
   align-items: center;
   padding: 2px 7px;
   border-radius: 6px;
-  background: oklch(0.972 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
 }
 
@@ -603,7 +603,7 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
   padding: 0 7px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.975 0.005 250);
+  background: var(--surface-hover);
   color: var(--text-primary);
   font-size: 11.5px;
   font-weight: 600;
@@ -618,9 +618,9 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
 }
 
 .redis-db-btn.is-shared {
-  border-color: #fde68a;
-  background: #fffbeb;
-  color: #b45309;
+  border-color: var(--status-warning-border);
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .shared-tag {
@@ -629,8 +629,8 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
   height: 18px;
   padding: 0 5px;
   border-radius: 4px;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
   font-size: 10.5px;
   font-weight: 600;
 }
@@ -663,7 +663,7 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
   padding: 0 7px;
   border-radius: 5px;
   border: 1px dashed var(--border-subtle);
-  background: oklch(0.97 0.004 250);
+  background: var(--surface-hover);
   color: var(--text-muted);
   font-size: 11.5px;
   cursor: not-allowed;
@@ -683,13 +683,13 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
   height: 22px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   overflow: hidden;
 }
 
 .linked-db-chip.is-mismatch {
-  border-color: #fcd34d;
-  background: #fffbeb;
+  border-color: var(--status-warning-border);
+  background: var(--status-warning-bg);
 }
 
 .linked-db-link {
@@ -713,8 +713,8 @@ function buildCreatePreset(filters: Record<string, string | number | boolean>): 
 .linked-db-eng {
   padding: 0 4px;
   border-radius: 3px;
-  background: #f0f9ff;
-  color: #0369a1;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
   font-size: 10px;
   font-weight: 700;
   flex-shrink: 0;

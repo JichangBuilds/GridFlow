@@ -245,7 +245,7 @@ function splitHighlight(text: string): Array<{ text: string; hit: boolean }> {
   width: 100%;
   max-width: 640px;
   max-height: 76vh;
-  background: #ffffff;
+  background: var(--surface-card);
   border-radius: 14px;
   border: 1px solid var(--border-subtle);
   box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24);
@@ -368,8 +368,8 @@ function splitHighlight(text: string): Array<{ text: string; hit: boolean }> {
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 4px;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
 }
 
 .pub-hit-crumb {
@@ -389,8 +389,8 @@ function splitHighlight(text: string): Array<{ text: string; hit: boolean }> {
 }
 
 .pub-hit-mark {
-  background: #fef08a;
-  color: #0f172a;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
   padding: 0 2px;
   border-radius: 3px;
 }
@@ -401,7 +401,7 @@ function splitHighlight(text: string): Array<{ text: string; hit: boolean }> {
   gap: 16px;
   padding: 9px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   font-size: 11.5px;
   color: var(--text-muted);
 }
@@ -412,7 +412,7 @@ function splitHighlight(text: string): Array<{ text: string; hit: boolean }> {
   padding: 1px 5px;
   border-radius: 4px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
 }
 </style>

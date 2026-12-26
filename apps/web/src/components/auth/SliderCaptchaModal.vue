@@ -3,6 +3,9 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, Close, RefreshRight, WarningFilled } from '@element-plus/icons-vue'
 import type { SliderCaptchaChallengeDTO, SliderCaptchaTrailPoint } from '@proj-manager/shared'
 import { authApi } from '@/api'
+import { useUiPreferences } from '@/composables/useUiPreferences'
+
+const { isDark } = useUiPreferences()
 
 const props = defineProps<{
   visible: boolean
@@ -349,6 +352,7 @@ onBeforeUnmount(() => {
       <div
         v-if="visible"
         class="captcha-overlay"
+        :class="{ 'is-dark': isDark }"
         role="dialog"
         aria-modal="true"
         aria-labelledby="slider-captcha-title"
@@ -929,5 +933,14 @@ onBeforeUnmount(() => {
   100% {
     background-position: -200% 0;
   }
+}
+
+.captcha-overlay.is-dark .slider-thumb {
+  background: #2563eb;
+  box-shadow: 0 3px 12px rgba(37, 99, 235, 0.36);
+}
+
+.captcha-overlay.is-dark .slider-thumb:hover:not(:disabled) {
+  background: #3b82f6;
 }
 </style>

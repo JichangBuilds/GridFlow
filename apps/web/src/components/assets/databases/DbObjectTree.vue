@@ -194,7 +194,7 @@ function formatBytes(bytes: number | null): string {
   height: 26px;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   display: inline-grid;
   place-items: center;
@@ -260,7 +260,7 @@ function formatBytes(bytes: number | null): string {
 }
 
 .tbl-row:hover {
-  background: oklch(0.968 0.006 250);
+  background: var(--surface-hover);
 }
 
 .tbl-row.is-active {
@@ -317,7 +317,7 @@ function formatBytes(bytes: number | null): string {
   height: 22px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--brand-primary);
   display: inline-grid;
   place-items: center;

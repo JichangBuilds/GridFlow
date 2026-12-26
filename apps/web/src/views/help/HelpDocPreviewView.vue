@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import HelpMarkdownRenderer from '@/components/help/HelpMarkdownRenderer.vue'
+import ThemeModeMenu from '@/components/common/ThemeModeMenu.vue'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
 import {
   HELP_PREVIEW_STORAGE_KEY,
@@ -36,8 +37,11 @@ function scrollToAnchor(anchor: string) {
         <span class="preview-sep">/</span>
         <span class="preview-customer-pill">{{ payload?.customerName || '客户视角' }}</span>
       </div>
-      <div class="preview-banner">
-        客户视角实时预览 · 当前内容来自编辑器草稿（未发布）
+      <div class="preview-right">
+        <div class="preview-banner">
+          客户视角实时预览 · 当前内容来自编辑器草稿（未发布）
+        </div>
+        <ThemeModeMenu />
       </div>
     </header>
 
@@ -81,7 +85,7 @@ function scrollToAnchor(anchor: string) {
 <style scoped>
 .preview-page {
   min-height: 100vh;
-  background: #ffffff;
+  background: var(--surface-canvas);
   color: var(--text-primary);
 }
 
@@ -91,13 +95,19 @@ function scrollToAnchor(anchor: string) {
   z-index: 20;
   height: 52px;
   padding: 0 24px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--surface-topbar);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+}
+
+.preview-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .preview-brand {

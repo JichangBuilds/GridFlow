@@ -2549,7 +2549,7 @@ onBeforeUnmount(() => {
 }
 
 .rail-icon-btn:hover {
-  background: oklch(0.92 0.01 250);
+  background: var(--surface-track);
   color: var(--text-primary);
 }
 
@@ -2574,7 +2574,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   padding: 2px;
   border-radius: 6px;
-  background: oklch(0.945 0.006 250);
+  background: var(--surface-track);
   gap: 1px;
 }
 
@@ -2657,7 +2657,7 @@ onBeforeUnmount(() => {
 }
 
 .kb-outline-text-btn:hover {
-  background: oklch(0.93 0.008 250);
+  background: var(--surface-track);
   color: var(--text-primary);
 }
 
@@ -3185,7 +3185,7 @@ onBeforeUnmount(() => {
   inset: 12px;
   border-radius: 8px;
   border: 2px dashed var(--brand-primary);
-  background: oklch(0.96 0.03 258 / 0.92);
+  background: var(--brand-soft);
   color: var(--brand-primary);
   font-weight: 600;
   display: grid;

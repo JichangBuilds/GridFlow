@@ -19,12 +19,11 @@ const assets = useAssetsStore()
 const feedbackStore = useFeedbackStore()
 const route = useRoute()
 
-const { toggleSidebarCollapsed, sidebarTheme } = useUiPreferences()
+const { toggleSidebarCollapsed } = useUiPreferences()
 const myPermsDrawerOpen = ref(false)
 const commandPaletteOpen = ref(false)
 
 const isNavigating = computed(() => Boolean(navigatingTo.value && navigatingTo.value !== route.name))
-const isDarkSidebar = computed(() => sidebarTheme.value === 'dark')
 
 function handleSidebarShortcut(event: KeyboardEvent) {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
@@ -66,7 +65,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'is-dark-shell': isDarkSidebar }">
+  <div class="app-shell">
     <AppSidebar
       @open-permissions="myPermsDrawerOpen = true"
       @open-command-palette="commandPaletteOpen = true"
@@ -99,11 +98,7 @@ onBeforeUnmount(() => {
   height: 100vh;
   overflow: hidden;
   background: var(--surface-shell);
-  transition: background 200ms var(--ease-out-expo);
-}
-
-.app-shell.is-dark-shell {
-  background: var(--sb-dark-bg);
+  transition: background-color 180ms var(--ease-out-expo);
 }
 
 .app-canvas-wrap {
@@ -112,11 +107,6 @@ onBeforeUnmount(() => {
   height: 100vh;
   padding: 0;
   display: flex;
-  transition: padding 180ms var(--ease-out-expo);
-}
-
-.app-shell.is-dark-shell .app-canvas-wrap {
-  padding: var(--shell-inset) var(--shell-inset) var(--shell-inset) 0;
 }
 
 .app-main {
@@ -124,24 +114,11 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   height: 100%;
-  background: var(--surface-card);
-  border-radius: 0;
-  border: none;
-  box-shadow: none;
+  background: var(--surface-canvas);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transition:
-    border-radius 180ms var(--ease-out-expo),
-    box-shadow 180ms var(--ease-out-expo);
-}
-
-.app-shell.is-dark-shell .app-main {
-  border-radius: var(--shell-canvas-radius);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow:
-    -6px 0 28px rgba(2, 6, 23, 0.34),
-    0 1px 3px rgba(2, 6, 23, 0.2);
+  transition: background-color 180ms var(--ease-out-expo);
 }
 
 .app-view-host {

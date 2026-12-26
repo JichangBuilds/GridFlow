@@ -739,7 +739,7 @@ onBeforeUnmount(() => {
   padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
@@ -748,9 +748,9 @@ onBeforeUnmount(() => {
 
 .warn-filter-toggle:hover,
 .warn-filter-toggle.is-active {
-  background: #fffbeb;
+  background: var(--status-warning-bg);
   border-color: #f59e0b;
-  color: #b45309;
+  color: var(--status-warning-fg);
   font-weight: 600;
 }
 
@@ -787,7 +787,7 @@ onBeforeUnmount(() => {
 .ledger-footer {
   padding: 8px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -847,13 +847,13 @@ onBeforeUnmount(() => {
 }
 
 .micro-icon.is-lock {
-  background: #fffbeb;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .micro-icon.is-warn {
-  background: #fff7ed;
-  color: #c2410c;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .domain-sub-line {
@@ -875,18 +875,18 @@ onBeforeUnmount(() => {
 }
 
 .micro-badge.is-ok {
-  background: #f0fdf4;
-  color: #15803d;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 
 .micro-badge.is-warn {
-  background: #fff7ed;
-  color: #c2410c;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .micro-badge.is-muted {
-  background: #f1f5f9;
-  color: #64748b;
+  background: var(--surface-track);
+  color: var(--text-muted);
 }
 
 .subject-clean {
@@ -920,7 +920,7 @@ onBeforeUnmount(() => {
   max-width: 100%;
   padding: 1px 6px;
   border-radius: 5px;
-  background: oklch(0.968 0.005 250);
+  background: var(--surface-hover);
   font-size: 11.5px;
   font-weight: 500;
   color: var(--text-secondary);
@@ -944,7 +944,7 @@ onBeforeUnmount(() => {
   padding: 1px 6px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
@@ -958,7 +958,7 @@ onBeforeUnmount(() => {
   padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.975 0.004 250);
+  background: var(--surface-hover);
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;

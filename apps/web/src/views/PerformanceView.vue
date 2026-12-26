@@ -1301,7 +1301,7 @@ onMounted(() => {
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
-  background: oklch(0.95 0.01 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
 }
@@ -1398,15 +1398,15 @@ onMounted(() => {
 }
 
 .self-sum-pill.is-all-done {
-  color: #15803d;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  color: var(--status-success-fg);
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
 }
 
 .self-sum-pill.is-waiting {
-  color: #0369a1;
-  background: #f0f9ff;
-  border: 1px solid #bae6fd;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
 }
 
 .dist-chip {
@@ -1418,21 +1418,21 @@ onMounted(() => {
 }
 
 .dist-chip.is-a {
-  color: #15803d;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  color: var(--status-success-fg);
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
 }
 
 .dist-chip.is-b {
-  color: #1d4ed8;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
 }
 
 .dist-chip.is-c {
-  color: #b91c1c;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
 }
 
 .sum-progress {
@@ -1491,13 +1491,13 @@ onMounted(() => {
 }
 
 .opt-status.is-finalized {
-  background: #f0fdf4;
-  color: #15803d;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 
 .opt-status.is-draft {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
 }
 
 .empty-hero {
@@ -1588,9 +1588,9 @@ onMounted(() => {
 .formula-pill {
   font-size: 11px;
   font-weight: 600;
-  color: #0369a1;
-  background: #f0f9ff;
-  border: 1px solid #bae6fd;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
   padding: 1px 8px;
   border-radius: 999px;
 }
@@ -1626,15 +1626,15 @@ onMounted(() => {
 }
 
 .rank-badge.rank-1 {
-  background: #fef9c3;
-  color: #a16207;
-  border: 1px solid #fde047;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border: 1px solid var(--status-warning-border);
 }
 
 .rank-badge.rank-last {
-  background: #fee2e2;
-  color: #b91c1c;
-  border: 1px solid #fca5a5;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
+  border: 1px solid var(--status-danger-border);
 }
 
 .member-cell {
@@ -1648,7 +1648,7 @@ onMounted(() => {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: oklch(0.92 0.02 255);
+  background: var(--brand-soft);
   color: var(--text-primary);
   font-size: 11px;
   font-weight: 700;
@@ -1673,21 +1673,21 @@ onMounted(() => {
 }
 
 .self-status-chip.is-submitted {
-  color: #15803d;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  color: var(--status-success-fg);
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
 }
 
 .self-status-chip.is-progress {
-  color: #0369a1;
-  background: #f0f9ff;
-  border: 1px solid #bae6fd;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
 }
 
 .self-status-chip.is-pending {
-  color: #b45309;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
 }
 
 .self-status-chip.is-skipped,
@@ -1711,8 +1711,8 @@ onMounted(() => {
 
 .mgr-progress-mini {
   font-size: 10.5px;
-  color: #b45309;
-  background: #fffbeb;
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
   padding: 0 4px;
   border-radius: 4px;
 }
@@ -1744,13 +1744,13 @@ onMounted(() => {
 }
 
 .progress-chip.is-done {
-  color: #15803d;
-  background: #f0fdf4;
+  color: var(--status-success-fg);
+  background: var(--status-success-bg);
 }
 
 .progress-chip.is-pending {
-  color: #b45309;
-  background: #fffbeb;
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
 }
 
 .avg-score-num {
@@ -1760,11 +1760,11 @@ onMounted(() => {
 }
 
 .ranking-row.is-highest .avg-score-num {
-  color: #15803d;
+  color: var(--status-success-fg);
 }
 
 .ranking-row.is-lowest .avg-score-num {
-  color: #b91c1c;
+  color: var(--status-danger-fg);
 }
 
 .rule-badge {
@@ -1779,16 +1779,16 @@ onMounted(() => {
 }
 
 .rule-badge.is-highest {
-  color: #15803d;
-  background: #f0fdf4;
-  border-color: #bbf7d0;
+  color: var(--status-success-fg);
+  background: var(--status-success-bg);
+  border-color: var(--status-success-border);
   font-weight: 600;
 }
 
 .rule-badge.is-lowest {
-  color: #b91c1c;
-  background: #fef2f2;
-  border-color: #fecaca;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
   font-weight: 600;
 }
 
@@ -1849,13 +1849,13 @@ onMounted(() => {
 
 .behavior-input:hover {
   border-color: var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .behavior-input:focus {
   outline: none;
   border-color: var(--brand-primary);
-  background: #ffffff;
+  background: var(--surface-card);
   box-shadow: var(--focus-ring);
 }
 

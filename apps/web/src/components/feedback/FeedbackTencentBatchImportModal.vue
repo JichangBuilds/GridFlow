@@ -603,13 +603,13 @@ async function handleCommit() {
 .doc-card {
   padding: 12px 14px;
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   transition: opacity 150ms ease, border-color 150ms ease;
 }
 .doc-card.is-error {
-  background: #fef2f2;
-  border-color: #fecaca;
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
 }
 .doc-card.is-unchecked {
   opacity: 0.6;

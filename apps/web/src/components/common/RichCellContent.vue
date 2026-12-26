@@ -168,7 +168,7 @@ function buildFileTitle(att: EmbeddedAttachment): string {
   border-radius: 5px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  background: #f8fafc;
+  background: var(--surface-subtle);
   flex-shrink: 0;
   transition: border-color 120ms ease, transform 120ms ease;
 }
@@ -206,7 +206,7 @@ function buildFileTitle(att: EmbeddedAttachment): string {
   padding: 0 7px 0 3px;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-primary);
   font-family: inherit;
   font-size: 11.5px;

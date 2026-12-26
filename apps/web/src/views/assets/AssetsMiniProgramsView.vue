@@ -465,7 +465,7 @@ function buildGroups(rows: AssetMiniProgramDTO[]) {
   padding: 12px 14px;
   border-radius: 9px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.005 250);
+  background: var(--surface-subtle);
 }
 
 .review-target-name {

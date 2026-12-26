@@ -337,7 +337,7 @@ function openInSqlEditor() {
 .sub-tabs-bar {
   padding: 0 12px;
   border-bottom: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -410,7 +410,7 @@ function openInSqlEditor() {
 .meta-table th {
   text-align: left;
   padding: 7px 10px;
-  background: oklch(0.975 0.005 250);
+  background: var(--surface-hover);
   border-bottom: 1px solid var(--border-default);
   color: var(--text-secondary);
   font-weight: 700;
@@ -430,21 +430,21 @@ function openInSqlEditor() {
 }
 
 .yn-tag.is-yes {
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--surface-track);
+  color: var(--text-secondary);
 }
 
 .yn-tag.is-no {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
 }
 
 .key-tag {
   padding: 1px 6px;
   border-radius: 4px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning-fg);
   font-size: 10.5px;
   font-weight: 700;
 }

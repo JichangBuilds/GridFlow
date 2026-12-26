@@ -2192,7 +2192,7 @@ defineExpose({
 }
 
 .pm-grid-row.is-readonly-row {
-  background: oklch(0.99 0.002 250);
+  background: var(--surface-subtle);
 }
 
 .pm-grid-row.is-readonly-row > td:first-child {
@@ -2250,10 +2250,10 @@ defineExpose({
 
 @keyframes pm-row-flash {
   0% {
-    background-color: oklch(0.93 0.06 150);
+    background-color: var(--status-success-bg);
   }
   65% {
-    background-color: oklch(0.96 0.035 150);
+    background-color: var(--status-success-bg);
   }
   100% {
     background-color: var(--surface-card);
@@ -2273,7 +2273,7 @@ defineExpose({
 }
 
 .project-tag.is-clickable:hover {
-  background: oklch(0.94 0.01 250);
+  background: var(--surface-track);
   cursor: pointer;
 }
 
@@ -2283,7 +2283,7 @@ defineExpose({
 }
 
 .cell-editable:hover:not(.is-active) {
-  background: oklch(0.96 0.014 255 / 0.65);
+  background: var(--surface-hover);
 }
 
 .cell-text {
@@ -2373,7 +2373,7 @@ defineExpose({
   gap: 5px;
   padding: 2px 7px 2px 4px;
   border-radius: 999px;
-  background: oklch(0.96 0.008 250);
+  background: var(--surface-hover);
   color: var(--text-primary);
   font-size: 12px;
   max-width: 100%;
@@ -2387,7 +2387,7 @@ defineExpose({
 }
 
 .owner-pill.is-clickable:hover {
-  background: oklch(0.925 0.015 250);
+  background: var(--surface-track);
   cursor: pointer;
 }
 
@@ -2409,7 +2409,7 @@ defineExpose({
   font-size: 12px;
   padding: 2px 7px;
   border-radius: 6px;
-  background: oklch(0.955 0.02 255);
+  background: var(--brand-soft);
   color: oklch(0.42 0.14 258);
   white-space: nowrap;
   max-width: 100%;
@@ -2454,17 +2454,17 @@ defineExpose({
 }
 
 .icon-action:hover {
-  background: oklch(0.92 0.015 250);
+  background: var(--surface-track);
   color: var(--text-primary);
 }
 
 .icon-action.is-return:hover {
-  background: #eff6ff;
+  background: var(--status-info-bg);
   color: #2563eb;
 }
 
 .icon-action.is-danger:hover {
-  background: #fee2e2;
+  background: var(--status-danger-bg);
   color: #dc2626;
 }
 
@@ -2502,7 +2502,7 @@ defineExpose({
   font-weight: 500;
   padding: 1px 7px;
   border-radius: 999px;
-  background: oklch(0.92 0.01 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   font-family: var(--font-mono);
 }
@@ -2529,7 +2529,7 @@ defineExpose({
 }
 
 .quick-add-footer td {
-  background: oklch(0.99 0.003 250);
+  background: var(--surface-subtle);
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -2560,7 +2560,7 @@ defineExpose({
 }
 
 .quick-paste-trigger:hover {
-  background: oklch(0.94 0.01 250);
+  background: var(--surface-track);
   color: var(--text-primary);
 }
 
@@ -2715,7 +2715,7 @@ defineExpose({
   border-radius: 4px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .inline-thumb-img {
@@ -2766,7 +2766,7 @@ defineExpose({
 
 .inline-cancel-btn {
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
 }
 
@@ -2798,7 +2798,7 @@ defineExpose({
   padding: 2px 7px;
   border-radius: 5px;
   border: 1px dashed var(--border-strong);
-  background: #f8fafc;
+  background: var(--surface-subtle);
   color: var(--text-secondary);
   font-size: 11px;
   cursor: pointer;
@@ -2821,7 +2821,7 @@ defineExpose({
   z-index: 3000;
   min-width: 152px;
   max-width: 240px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid oklch(0.88 0.012 250);
   border-radius: 10px;
   box-shadow:
@@ -2875,17 +2875,17 @@ defineExpose({
 
 .picker-opt:hover,
 .picker-opt.is-highlighted {
-  background: oklch(0.955 0.015 255);
+  background: var(--surface-track);
 }
 
 .picker-opt.is-active {
-  background: oklch(0.94 0.03 255);
+  background: var(--brand-soft);
   color: var(--brand-primary);
   font-weight: 600;
 }
 
 .picker-opt.is-active.is-highlighted {
-  background: oklch(0.92 0.045 255);
+  background: var(--brand-soft);
 }
 
 .pm-picker-pop-enter-active,
@@ -2960,9 +2960,9 @@ defineExpose({
   align-items: center;
   padding: 0 5px;
   border-radius: 4px;
-  border: 1px solid #bfdbfe;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border: 1px solid var(--status-info-border);
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
   font-size: 10px;
   line-height: 15px;
   font-weight: 600;
@@ -2970,7 +2970,7 @@ defineExpose({
   white-space: nowrap;
 }
 .fb-origin-badge:hover {
-  background: #dbeafe;
+  background: var(--status-info-bg);
 }
 
 .inline-rich-editor.is-drag-over {
@@ -2994,7 +2994,7 @@ defineExpose({
   padding: 0 3px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   font-size: 11px;
   color: var(--text-primary);
   cursor: pointer;
@@ -3038,7 +3038,7 @@ defineExpose({
 }
 
 .inline-file-del:hover {
-  background: #fee2e2;
+  background: var(--status-danger-bg);
   color: #dc2626;
 }
 

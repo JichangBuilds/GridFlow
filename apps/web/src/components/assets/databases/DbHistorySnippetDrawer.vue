@@ -346,7 +346,7 @@ function useSql(sql: string) {
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.99 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -369,7 +369,7 @@ function useSql(sql: string) {
 .stmt-mini {
   padding: 1px 5px;
   border-radius: 4px;
-  background: oklch(0.94 0.01 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   font-size: 10.5px;
   font-weight: 600;
@@ -383,20 +383,20 @@ function useSql(sql: string) {
 }
 
 .scope-tag.is-team {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
 }
 
 .scope-tag.is-personal {
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--surface-track);
+  color: var(--text-secondary);
 }
 
 .hs-sql {
   margin: 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
   font-size: 11.5px;
@@ -410,8 +410,8 @@ function useSql(sql: string) {
 .hs-err {
   padding: 5px 8px;
   border-radius: 5px;
-  background: #fef2f2;
-  color: #b91c1c;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
   font-size: 11.5px;
 }
 

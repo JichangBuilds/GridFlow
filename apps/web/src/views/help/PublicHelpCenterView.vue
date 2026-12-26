@@ -31,6 +31,7 @@ import HelpMarkdownRenderer from '@/components/help/HelpMarkdownRenderer.vue'
 import PublicDocTreeNav from '@/components/help/PublicDocTreeNav.vue'
 import PublicHelpSearchModal from '@/components/help/PublicHelpSearchModal.vue'
 import AppDrawer from '@/components/common/AppDrawer.vue'
+import ThemeModeMenu from '@/components/common/ThemeModeMenu.vue'
 import { copyText } from '@/utils/clipboard'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
 
@@ -530,11 +531,16 @@ onBeforeUnmount(() => {
             </template>
           </el-dropdown>
 
+          <ThemeModeMenu button-class="pub-theme-btn" />
+
           <el-tooltip content="复制当前页面链接" placement="bottom">
             <button type="button" class="pub-icon-btn" aria-label="复制链接" @click="copyCurrentUrl">
               <el-icon :size="15"><CopyDocument /></el-icon>
             </button>
           </el-tooltip>
+        </div>
+        <div v-else class="pub-header-right">
+          <ThemeModeMenu button-class="pub-theme-btn" />
         </div>
       </div>
     </header>
@@ -941,7 +947,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .pub-root {
   min-height: 100vh;
-  background: #ffffff;
+  background: var(--surface-canvas);
   color: var(--text-primary);
 }
 
@@ -950,7 +956,7 @@ onBeforeUnmount(() => {
   top: 0;
   z-index: 40;
   height: 52px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--surface-topbar);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -980,7 +986,7 @@ onBeforeUnmount(() => {
   height: 34px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   place-items: center;
   cursor: pointer;
@@ -1163,6 +1169,20 @@ onBeforeUnmount(() => {
   color: var(--text-primary);
 }
 
+.pub-header-right :deep(.pub-theme-btn) {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+}
+
+.pub-header-right :deep(.pub-theme-btn:hover) {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
 .pub-state-page {
   min-height: calc(100vh - 56px);
   display: grid;
@@ -1261,7 +1281,7 @@ onBeforeUnmount(() => {
 .pub-foot-link {
   width: 100%;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 12.5px;
@@ -1350,8 +1370,8 @@ onBeforeUnmount(() => {
   border-radius: 5px;
   font-size: 11px;
   font-weight: 600;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral-fg);
 }
 
 .pub-pager {
@@ -1365,7 +1385,7 @@ onBeforeUnmount(() => {
 
 .pub-pager-card {
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   border-radius: 10px;
   padding: 14px 16px;
   display: flex;
@@ -1438,7 +1458,7 @@ onBeforeUnmount(() => {
 
 .pub-type-pill {
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   padding: 4px 11px;
   border-radius: 999px;
@@ -1529,7 +1549,7 @@ onBeforeUnmount(() => {
   font-weight: 700;
   padding: 2px 9px;
   border-radius: 6px;
-  background: oklch(0.955 0.01 250);
+  background: var(--surface-track);
   color: var(--text-primary);
 }
 
@@ -1576,7 +1596,7 @@ onBeforeUnmount(() => {
   padding: 28px 20px;
   border-radius: 10px;
   border: 1px dashed var(--border-default);
-  background: oklch(0.99 0.003 250);
+  background: var(--surface-subtle);
   color: var(--text-muted);
   font-size: 13.5px;
   text-align: center;
@@ -1592,7 +1612,7 @@ onBeforeUnmount(() => {
   padding: 14px 16px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1643,8 +1663,8 @@ onBeforeUnmount(() => {
 }
 
 .pub-job-status.is-expired {
-  background: #f1f5f9;
-  color: #64748b;
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral-fg);
 }
 
 /* 右侧 TOC */

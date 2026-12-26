@@ -536,7 +536,7 @@ function jumpToServicesLedger(hostIp: string) {
   padding: 12px 14px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -619,8 +619,8 @@ function jumpToServicesLedger(hostIp: string) {
   border-radius: 5px;
   font-size: 11.5px;
   font-weight: 600;
-  color: #1d4ed8;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
 }
 </style>

@@ -255,7 +255,7 @@ function getRowMediaSummary(item: WorkItemDTO) {
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: oklch(0.92 0.04 255);
+  background: var(--brand-soft);
   color: var(--brand-primary);
   font-weight: 700;
   font-size: 14px;
@@ -266,7 +266,7 @@ function getRowMediaSummary(item: WorkItemDTO) {
 .member-progress {
   display: flex;
   height: 4px;
-  background: oklch(0.94 0.008 250);
+  background: var(--surface-track);
   overflow: hidden;
 }
 

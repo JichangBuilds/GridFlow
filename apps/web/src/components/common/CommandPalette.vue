@@ -44,7 +44,7 @@ import {
 import { workItemApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { useUiPreferences } from '@/composables/useUiPreferences'
+import { getThemeModeLabel, useUiPreferences } from '@/composables/useUiPreferences'
 
 const props = defineProps<{
   modelValue: boolean
@@ -58,7 +58,7 @@ const emit = defineEmits<{
 const router = useRouter()
 const auth = useAuthStore()
 const workspace = useWorkspaceStore()
-const { sidebarTheme, toggleSidebarTheme } = useUiPreferences()
+const { themeMode, setThemeMode, cycleThemeMode } = useUiPreferences()
 
 const query = ref('')
 const activeIdx = ref(0)
@@ -271,13 +271,40 @@ const quickActionEntries = computed<CommandEntry[]>(() => [
     action: () => emit('toggle-sidebar')
   },
   {
-    id: 'act-toggle-sidebar-theme',
+    id: 'act-cycle-theme',
     group: '快捷动作',
-    label: sidebarTheme.value === 'light' ? '切换为玄曜深色侧边栏' : '切换为云雾白侧边栏',
-    sub: '切换左侧导航栏深浅外观皮肤',
+    label: `切换界面外观（当前：${getThemeModeLabel(themeMode.value)}）`,
+    sub: '在浅色模式 / 深色模式 / 跟随系统之间循环切换',
     icon: Setting,
-    keywords: 'theme dark light skin 主题 皮肤 外观 深色 浅色 玄曜 侧栏',
-    action: () => toggleSidebarTheme()
+    keywords: 'theme dark light system skin 主题 皮肤 外观 深色 浅色 夜间 跟随系统',
+    action: () => cycleThemeMode()
+  },
+  {
+    id: 'act-theme-light',
+    group: '快捷动作',
+    label: '外观：切换为浅色模式',
+    sub: '全站切换为云雾白浅色外观',
+    icon: Setting,
+    keywords: 'theme light 浅色 日间 白天 外观',
+    action: () => setThemeMode('light')
+  },
+  {
+    id: 'act-theme-dark',
+    group: '快捷动作',
+    label: '外观：切换为深色模式',
+    sub: '全站切换为同源冷灰蓝深色外观',
+    icon: Setting,
+    keywords: 'theme dark 深色 夜间 暗黑 外观',
+    action: () => setThemeMode('dark')
+  },
+  {
+    id: 'act-theme-system',
+    group: '快捷动作',
+    label: '外观：切换为跟随系统',
+    sub: '自动跟随操作系统的深色与浅色设置',
+    icon: Setting,
+    keywords: 'theme system auto 跟随系统 自动 外观',
+    action: () => setThemeMode('system')
   },
   {
     id: 'act-refresh-ws',
@@ -680,7 +707,7 @@ onBeforeUnmount(() => {
   gap: 14px;
   padding: 8px 14px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.005 250);
+  background: var(--surface-subtle);
   font-size: 11px;
   color: var(--text-muted);
 }
@@ -691,7 +718,7 @@ onBeforeUnmount(() => {
   padding: 0 5px;
   border-radius: 4px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-secondary);

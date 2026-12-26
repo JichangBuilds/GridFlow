@@ -720,9 +720,9 @@ function adjustZoom(delta: number) {
   font-size: 11px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #b45309;
-  border: 1px solid #fcd34d;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border: 1px solid var(--status-warning-border);
   white-space: nowrap;
 }
 
@@ -733,7 +733,7 @@ function adjustZoom(delta: number) {
   padding: 2px;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
-  background: #f8fafc;
+  background: var(--surface-subtle);
 }
 
 .zoom-label {
@@ -750,7 +750,7 @@ function adjustZoom(delta: number) {
   height: 26px;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   display: inline-grid;
   place-items: center;
@@ -766,7 +766,7 @@ function adjustZoom(delta: number) {
 
 .preview-stage {
   height: 76vh;
-  background: #f1f5f9;
+  background: var(--surface-track);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   overflow: hidden;
@@ -785,7 +785,7 @@ function adjustZoom(delta: number) {
   align-items: center;
   justify-content: center;
   padding: 32px 24px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
 }
 
 .fallback-badge {
@@ -815,7 +815,7 @@ function adjustZoom(delta: number) {
 .md-paper {
   max-width: 860px;
   margin: 0 auto;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   padding: 24px 32px;
@@ -828,8 +828,8 @@ function adjustZoom(delta: number) {
   padding: 18px 22px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
-  color: #1e293b;
+  background: var(--surface-card);
+  color: var(--text-primary);
   font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.65;
@@ -838,7 +838,7 @@ function adjustZoom(delta: number) {
 }
 
 .csv-wrap {
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   overflow: auto;
@@ -853,16 +853,16 @@ function adjustZoom(delta: number) {
 .csv-table th,
 .csv-table td {
   padding: 7px 10px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--border-subtle);
   text-align: left;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .csv-table th {
-  background: #f8fafc;
+  background: var(--surface-subtle);
   font-weight: 600;
-  color: #334155;
+  color: var(--text-secondary);
   position: sticky;
   top: 0;
 }
@@ -871,7 +871,7 @@ function adjustZoom(delta: number) {
   flex: 1;
   overflow: auto;
   padding: 16px;
-  background: #e2e8f0;
+  background: var(--surface-track);
 }
 
 .docx-zoom-stage {
@@ -894,7 +894,7 @@ function adjustZoom(delta: number) {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .sheet-tabs-bar {
@@ -903,8 +903,8 @@ function adjustZoom(delta: number) {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 10px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
 
@@ -924,7 +924,7 @@ function adjustZoom(delta: number) {
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
-  color: #475569;
+  color: var(--text-secondary);
   font-size: 12px;
   font-family: inherit;
   white-space: nowrap;
@@ -933,14 +933,14 @@ function adjustZoom(delta: number) {
 }
 
 .sheet-tab-btn:hover {
-  background: #eef2f6;
-  color: #0f172a;
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .sheet-tab-btn.is-active {
-  background: #ffffff;
-  border-color: #cbd5e1;
-  color: #15803d;
+  background: var(--surface-card);
+  border-color: var(--border-default);
+  color: var(--status-success-fg);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 }
@@ -949,13 +949,13 @@ function adjustZoom(delta: number) {
   font-size: 10.5px;
   padding: 0 5px;
   border-radius: 999px;
-  background: #f1f5f9;
-  color: #64748b;
+  background: var(--surface-track);
+  color: var(--text-muted);
 }
 
 .sheet-tab-btn.is-active .sheet-tab-count {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 
 .sheet-tip-hint {
@@ -967,9 +967,9 @@ function adjustZoom(delta: number) {
 
 .sheet-truncate-banner {
   padding: 6px 12px;
-  background: #fffbeb;
-  border-bottom: 1px solid #fde68a;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  border-bottom: 1px solid var(--status-warning-border);
+  color: var(--status-warning-fg);
   font-size: 11.5px;
   flex-shrink: 0;
 }
@@ -978,7 +978,7 @@ function adjustZoom(delta: number) {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .xlsx-table {
@@ -988,7 +988,7 @@ function adjustZoom(delta: number) {
   min-width: 100%;
   font-size: 12.5px;
   line-height: 1.45;
-  color: #1e293b;
+  color: var(--text-primary);
 }
 
 .xlsx-corner-th {
@@ -996,10 +996,10 @@ function adjustZoom(delta: number) {
   top: 0;
   left: 0;
   z-index: 4;
-  background: #f1f5f9;
-  border-right: 1px solid #cbd5e1;
-  border-bottom: 1px solid #cbd5e1;
-  color: #64748b;
+  background: var(--surface-track);
+  border-right: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
   text-align: center;
@@ -1010,10 +1010,10 @@ function adjustZoom(delta: number) {
   position: sticky;
   top: 0;
   z-index: 3;
-  background: #f8fafc;
-  border-right: 1px solid #e2e8f0;
-  border-bottom: 1px solid #cbd5e1;
-  color: #64748b;
+  background: var(--surface-subtle);
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
   text-align: center;
@@ -1025,10 +1025,10 @@ function adjustZoom(delta: number) {
   position: sticky;
   left: 0;
   z-index: 2;
-  background: #f8fafc;
-  border-right: 1px solid #cbd5e1;
-  border-bottom: 1px solid #e2e8f0;
-  color: #64748b;
+  background: var(--surface-subtle);
+  border-right: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-muted);
   font-size: 11px;
   font-weight: 500;
   text-align: center;
@@ -1037,18 +1037,18 @@ function adjustZoom(delta: number) {
 }
 
 .xlsx-td {
-  border-right: 1px solid #e2e8f0;
-  border-bottom: 1px solid #e2e8f0;
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
   padding: 5px 9px;
   vertical-align: middle;
   white-space: pre-wrap;
   word-break: break-word;
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .xlsx-td.is-match {
-  background-color: #fef08a !important;
-  color: #854d0e !important;
+  background-color: var(--status-warning-bg) !important;
+  color: var(--status-warning-fg) !important;
   outline: 1.5px solid #eab308;
   outline-offset: -1.5px;
 }

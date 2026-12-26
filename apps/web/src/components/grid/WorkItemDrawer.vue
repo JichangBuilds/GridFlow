@@ -851,7 +851,7 @@ function formatTime(iso: string) {
   gap: 10px 12px;
   padding: 12px 14px;
   border-radius: 10px;
-  background: oklch(0.982 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 
@@ -957,8 +957,8 @@ function formatTime(iso: string) {
   gap: 8px;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid #bfdbfe;
-  background: #eff6ff;
+  border: 1px solid var(--status-info-border);
+  background: var(--status-info-bg);
   text-align: left;
   font-family: inherit;
   cursor: pointer;
@@ -967,6 +967,6 @@ function formatTime(iso: string) {
 
 .fb-ref-card:hover {
   border-color: var(--brand-primary);
-  background: #dbeafe;
+  background: var(--status-info-bg);
 }
 </style>

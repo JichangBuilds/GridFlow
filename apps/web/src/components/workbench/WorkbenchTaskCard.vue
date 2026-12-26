@@ -652,7 +652,7 @@ function goToViewAll() {
 }
 
 .wb-tab-count.is-primary {
-  background: oklch(0.92 0.04 255);
+  background: var(--brand-soft);
   color: var(--brand-primary);
 }
 
@@ -676,7 +676,7 @@ function goToViewAll() {
   align-items: center;
   gap: 6px;
   padding: 8px 16px;
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   border-bottom: 1px solid var(--border-subtle);
   flex-wrap: wrap;
   flex-shrink: 0;
@@ -729,7 +729,7 @@ function goToViewAll() {
   flex-shrink: 0;
   padding: 7px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.99 0.003 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;

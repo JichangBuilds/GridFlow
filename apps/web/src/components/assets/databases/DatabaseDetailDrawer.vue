@@ -388,15 +388,15 @@ async function handleCopyConn() {
 }
 
 .lock-pill.is-ro {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+  border: 1px solid var(--status-info-border);
 }
 
 .lock-pill.is-rw {
-  background: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fde68a;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border: 1px solid var(--status-warning-border);
 }
 
 .detail-body {
@@ -415,7 +415,7 @@ async function handleCopyConn() {
   padding: 12px 14px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -494,8 +494,8 @@ async function handleCopyConn() {
   width: 100%;
   padding: 6px 9px;
   border-radius: 6px;
-  background: #fef2f2;
-  color: #b91c1c;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
   font-size: 11.5px;
   line-height: 1.45;
   word-break: break-word;
@@ -527,9 +527,9 @@ async function handleCopyConn() {
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning-fg);
   font-size: 11px;
   font-weight: 600;
 }
@@ -547,13 +547,13 @@ async function handleCopyConn() {
   flex-wrap: wrap;
   padding: 7px 10px;
   border-radius: 7px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
 }
 
 .svc-row.is-mismatch {
-  border-color: #fcd34d;
-  background: #fffbeb;
+  border-color: var(--status-warning-border);
+  background: var(--status-warning-bg);
 }
 
 .svc-jump {
@@ -575,7 +575,7 @@ async function handleCopyConn() {
 .role-tag {
   padding: 1px 6px;
   border-radius: 4px;
-  background: oklch(0.96 0.01 250);
+  background: var(--surface-hover);
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
@@ -590,8 +590,8 @@ async function handleCopyConn() {
   margin-left: auto;
   padding: 1px 6px;
   border-radius: 4px;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
   font-size: 10.5px;
   font-weight: 700;
 }

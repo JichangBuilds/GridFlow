@@ -3,9 +3,10 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, highlightActiveLine, placeholder } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { autocompletion } from '@codemirror/autocomplete'
 import { sql, MySQL } from '@codemirror/lang-sql'
+import { useUiPreferences } from '@/composables/useUiPreferences'
 import {
   CaretRight,
   Clock,
@@ -49,9 +50,11 @@ const emit = defineEmits<{
   openHistory: []
 }>()
 
+const { isDark } = useUiPreferences()
 const editorHost = ref<HTMLElement | null>(null)
 let view: EditorView | null = null
 const sqlLangCompartment = new Compartment()
+const themeCompartment = new Compartment()
 let syncingExternal = false
 
 function currentTab() {
@@ -92,12 +95,13 @@ function handleFormat() {
   })
 }
 
-const editorTheme = EditorView.theme({
+const lightEditorTheme = EditorView.theme({
   '&': {
     height: '100%',
     fontSize: '13px',
     fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
-    backgroundColor: '#ffffff'
+    backgroundColor: '#ffffff',
+    color: '#0f172a'
   },
   '.cm-scroller': {
     overflow: 'auto',
@@ -119,6 +123,87 @@ const editorTheme = EditorView.theme({
   }
 })
 
+const darkEditorTheme = EditorView.theme(
+  {
+    '&': {
+      height: '100%',
+      fontSize: '13px',
+      fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+      backgroundColor: '#0f172a',
+      color: '#e2e8f0'
+    },
+    '.cm-scroller': {
+      overflow: 'auto',
+      lineHeight: '1.6'
+    },
+    '.cm-content': {
+      padding: '10px 8px',
+      caretColor: '#60a5fa'
+    },
+    '.cm-cursor, .cm-dropCursor': {
+      borderLeftColor: '#60a5fa'
+    },
+    '.cm-gutters': {
+      backgroundColor: '#131c2e',
+      color: '#64748b',
+      borderRight: '1px solid rgba(148, 163, 184, 0.16)'
+    },
+    '.cm-activeLineGutter': {
+      backgroundColor: '#1c2840',
+      color: '#cbd5e1'
+    },
+    '.cm-activeLine': {
+      backgroundColor: 'rgba(59, 130, 246, 0.09)'
+    },
+    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+      backgroundColor: 'rgba(59, 130, 246, 0.32)'
+    },
+    '.cm-tooltip': {
+      backgroundColor: '#182338',
+      border: '1px solid rgba(148, 163, 184, 0.24)',
+      color: '#e2e8f0'
+    },
+    '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+      backgroundColor: 'rgba(59, 130, 246, 0.25)',
+      color: '#f8fafc'
+    },
+    '&.cm-focused': {
+      outline: 'none'
+    }
+  },
+  { dark: true }
+)
+
+const DARK_SYNTAX_COLOR_MAP: Record<string, string> = {
+  '#404740': '#94a3b8',
+  '#708': '#60a5fa',
+  '#219': '#c084fc',
+  '#164': '#fbbf24',
+  '#a11': '#4ade80',
+  '#e40': '#fb923c',
+  '#00f': '#93c5fd',
+  '#30a': '#a78bfa',
+  '#085': '#38bdf8',
+  '#167': '#2dd4bf',
+  '#256': '#cbd5e1',
+  '#00c': '#7dd3fc',
+  '#940': '#64748b',
+  '#f00': '#f87171'
+}
+
+const darkHighlightStyle = HighlightStyle.define(
+  defaultHighlightStyle.specs.map((spec) => {
+    const color = typeof spec.color === 'string' ? DARK_SYNTAX_COLOR_MAP[spec.color] : undefined
+    return color ? { ...spec, color } : spec
+  })
+)
+
+function buildThemeExtension(dark: boolean) {
+  return dark
+    ? [darkEditorTheme, syntaxHighlighting(darkHighlightStyle)]
+    : [lightEditorTheme, syntaxHighlighting(defaultHighlightStyle, { fallback: true })]
+}
+
 onMounted(() => {
   if (!editorHost.value) return
   const runBinding = keymap.of([
@@ -137,7 +222,6 @@ onMounted(() => {
       lineNumbers(),
       highlightActiveLine(),
       history(),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       sqlLangCompartment.of(
         sql({
           dialect: MySQL,
@@ -149,7 +233,7 @@ onMounted(() => {
       placeholder('-- 输入 SQL 语句，支持 ⌘/Ctrl + Enter 运行（选中片段时仅执行选中部分）\nSELECT * FROM ... LIMIT 50;'),
       runBinding,
       keymap.of([...defaultKeymap, ...historyKeymap]),
-      editorTheme,
+      themeCompartment.of(buildThemeExtension(isDark.value)),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged || syncingExternal) return
         emit('update:tabSql', props.activeTabId, update.state.doc.toString())
@@ -158,6 +242,13 @@ onMounted(() => {
   })
 
   view = new EditorView({ state, parent: editorHost.value })
+})
+
+watch(isDark, (dark) => {
+  if (!view) return
+  view.dispatch({
+    effects: themeCompartment.reconfigure(buildThemeExtension(dark))
+  })
 })
 
 watch(
@@ -318,7 +409,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .tabs-bar {
@@ -327,7 +418,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   padding: 5px 10px 0;
-  background: oklch(0.975 0.005 250);
+  background: var(--surface-table-header);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
@@ -361,7 +452,7 @@ onBeforeUnmount(() => {
 }
 
 .sql-tab.is-active {
-  background: #ffffff;
+  background: var(--surface-card);
   border-color: var(--border-subtle);
   color: var(--brand-primary);
   font-weight: 600;
@@ -382,7 +473,7 @@ onBeforeUnmount(() => {
 }
 
 .tab-close:hover {
-  background: oklch(0.92 0.01 250);
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
 
@@ -419,15 +510,15 @@ onBeforeUnmount(() => {
 }
 
 .mode-badge.is-ro {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+  border: 1px solid var(--status-info-border);
 }
 
 .mode-badge.is-rw {
-  background: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fde68a;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border: 1px solid var(--status-warning-border);
 }
 
 .editor-toolbar {

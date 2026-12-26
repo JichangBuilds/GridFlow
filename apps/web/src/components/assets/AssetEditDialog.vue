@@ -402,7 +402,7 @@ async function save() {
   color: var(--text-muted);
   padding: 8px 10px;
   border-radius: 7px;
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   border: 1px dashed var(--border-subtle);
 }
 

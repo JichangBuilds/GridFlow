@@ -883,7 +883,7 @@ async function handleBatchAction(action: 'activate' | 'disable' | 'delete') {
 .ledger-footer {
   padding: 8px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -935,7 +935,7 @@ async function handleBatchAction(action: 'activate' | 'disable' | 'delete') {
   display: inline-block;
   font-size: 11.5px;
   color: var(--text-secondary);
-  background: oklch(0.965 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 5px;
   padding: 1px 7px;
@@ -944,7 +944,7 @@ async function handleBatchAction(action: 'activate' | 'disable' | 'delete') {
 .token-code {
   font-size: 11.5px;
   color: var(--text-primary);
-  background: oklch(0.965 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 5px;
   padding: 1px 6px;

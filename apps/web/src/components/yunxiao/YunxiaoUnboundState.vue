@@ -105,7 +105,7 @@ const emit = defineEmits<{
   display: inline-block;
   padding: 4px 12px;
   border-radius: 999px;
-  background: #f1f5f9;
+  background: var(--surface-track);
   font-size: 12px;
   color: var(--text-secondary);
 }
@@ -114,7 +114,7 @@ const emit = defineEmits<{
   margin: 20px 0 24px;
   padding: 14px 16px;
   border-radius: 10px;
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   text-align: left;
   display: flex;

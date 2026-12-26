@@ -716,7 +716,7 @@ defineExpose({
 
 <style scoped>
 .draft-row {
-  background: oklch(0.965 0.022 255);
+  background: var(--brand-soft);
 }
 
 .draft-row td {
@@ -743,7 +743,7 @@ defineExpose({
   margin-top: 4px;
   font-size: 11px;
   color: oklch(0.5 0.08 255);
-  background: oklch(0.93 0.03 255);
+  background: var(--brand-soft);
   padding: 2px 7px;
   border-radius: 5px;
 }
@@ -772,7 +772,7 @@ defineExpose({
   padding: 3px 6px;
   border: 1px solid oklch(0.84 0.03 255);
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--surface-card);
   font-size: 12.5px;
   font-family: inherit;
   color: var(--text-primary);
@@ -829,7 +829,7 @@ defineExpose({
   border-radius: 5px;
   overflow: hidden;
   border: 1px solid oklch(0.84 0.04 255);
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .draft-thumb-img {
@@ -873,7 +873,7 @@ defineExpose({
   padding: 0 3px 0 3px;
   border-radius: 5px;
   border: 1px solid oklch(0.84 0.04 255);
-  background: #ffffff;
+  background: var(--surface-card);
   font-size: 11px;
   color: var(--text-primary);
   cursor: pointer;
@@ -917,7 +917,7 @@ defineExpose({
 }
 
 .draft-file-del:hover {
-  background: #fee2e2;
+  background: var(--status-danger-bg);
   color: #dc2626;
 }
 
@@ -938,7 +938,7 @@ defineExpose({
 }
 
 .draft-action-row td {
-  background: oklch(0.98 0.012 255);
+  background: var(--surface-subtle);
   border-bottom: 2px solid oklch(0.84 0.05 255);
   padding: 6px 14px;
 }
@@ -966,7 +966,7 @@ defineExpose({
   font-size: 10.5px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-default);
   color: var(--text-primary);
   box-shadow: 0 1px 0 var(--border-subtle);

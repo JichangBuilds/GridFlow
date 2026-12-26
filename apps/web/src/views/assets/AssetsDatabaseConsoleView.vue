@@ -680,15 +680,15 @@ async function handleTestCurrent() {
 }
 
 .ro-chip.is-ro {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+  border: 1px solid var(--status-info-border);
 }
 
 .ro-chip.is-rw {
-  background: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fde68a;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border: 1px solid var(--status-warning-border);
 }
 
 .console-workspace {
@@ -745,16 +745,16 @@ async function handleTestCurrent() {
   gap: 6px;
   font-size: 13px;
   font-weight: 700;
-  color: #b91c1c;
+  color: var(--status-danger-fg);
 }
 
 .sql-error-msg {
   margin: 0;
   padding: 12px;
   border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+  color: var(--status-danger-fg);
   font-size: 12px;
   line-height: 1.55;
   white-space: pre-wrap;

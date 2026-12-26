@@ -349,7 +349,7 @@ async function handleClick(event: MouseEvent) {
   padding: 10px;
   border-radius: 12px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.98 0.004 250);
+  background: var(--surface-subtle);
 }
 
 .help-md-prose :deep(.help-md-video video) {
@@ -387,12 +387,12 @@ async function handleClick(event: MouseEvent) {
 
 /* 光标对应预览块柔光指示（左边缘品牌蓝细线 + 极轻底色） */
 .help-md-prose :deep(.help-md-active-line) {
-  background: oklch(0.968 0.018 258 / 0.58);
+  background: var(--brand-soft);
   border-radius: 5px;
   box-shadow:
     -3px 0 0 0 var(--brand-primary),
-    -7px 0 0 0 oklch(0.968 0.018 258 / 0.58),
-    6px 0 0 0 oklch(0.968 0.018 258 / 0.58);
+    -7px 0 0 0 var(--brand-soft),
+    6px 0 0 0 var(--brand-soft);
   transition: background-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -401,7 +401,7 @@ async function handleClick(event: MouseEvent) {
 }
 
 .help-md-prose :deep(tr.help-md-active-line td) {
-  background: oklch(0.968 0.018 258 / 0.65);
+  background: var(--brand-soft);
 }
 
 .help-lightbox-overlay {

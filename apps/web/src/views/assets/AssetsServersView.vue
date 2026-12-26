@@ -619,13 +619,13 @@ function panelTooltip(row: AssetServerDTO): string {
   height: 15px;
   line-height: 15px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .seg-warn-cnt.is-danger {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
 }
 
 .server-data-row.is-env-boundary > td.pm-grid-cell {
@@ -661,8 +661,8 @@ function panelTooltip(row: AssetServerDTO): string {
   height: 17px;
   line-height: 17px;
   border-radius: 4px;
-  background: #f1f5f9;
-  color: #64748b;
+  background: var(--surface-track);
+  color: var(--text-muted);
   flex-shrink: 0;
 }
 

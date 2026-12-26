@@ -21,6 +21,7 @@ import {
 import { publicFeedbackApi } from '@/api/feedback'
 import RichCellContent from '@/components/common/RichCellContent.vue'
 import RichImageField from '@/components/common/RichImageField.vue'
+import ThemeModeMenu from '@/components/common/ThemeModeMenu.vue'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
 import AppDrawer from '@/components/common/AppDrawer.vue'
 
@@ -313,9 +314,12 @@ onMounted(() => {
     <!-- Passcode Gate -->
     <div v-else-if="requiresPasscode" class="pub-center">
       <div class="pub-card max-w-sm w-full p-7 space-y-4">
-        <div class="flex items-center gap-2.5">
-          <span class="w-3 h-3 rounded-full" :style="{ background: lockedBoardColor }" />
-          <h1 class="text-base font-bold text-slate-900 m-0">{{ lockedBoardName }}</h1>
+        <div class="flex items-center justify-between gap-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-3 h-3 rounded-full shrink-0" :style="{ background: lockedBoardColor }" />
+            <h1 class="text-base font-bold text-slate-900 m-0 truncate">{{ lockedBoardName }}</h1>
+          </div>
+          <ThemeModeMenu />
         </div>
         <p class="text-xs text-slate-500 m-0">
           该需求反馈与版本进度页已开启访问码保护，请输入项目对接人提供的访问码继续查看。
@@ -356,6 +360,7 @@ onMounted(() => {
             </div>
 
             <div class="flex items-center gap-2">
+              <ThemeModeMenu />
               <el-button size="small" :icon="Refresh" :loading="loading" @click="loadPortal(activePasscode || undefined)">
                 刷新
               </el-button>
@@ -644,13 +649,13 @@ onMounted(() => {
           >
             {{ getFeedbackStatusMeta(detailItem.status).label }}
           </span>
-          <span class="pm-pill" style="background: #f8fafc">
+          <span class="pm-pill pub-meta-pill">
             {{ getFeedbackTypeMeta(detailItem.type).label }}
           </span>
-          <span class="pm-pill" style="background: #f8fafc">
+          <span class="pm-pill pub-meta-pill">
             优先级：{{ getFeedbackPriorityMeta(detailItem.priority).shortLabel }}
           </span>
-          <span v-if="detailItem.releaseVersion" class="pm-pill font-mono-code" style="background: #f0fdf4; color: #15803d; border-color: #bbf7d0">
+          <span v-if="detailItem.releaseVersion" class="pm-pill font-mono-code pub-release-pill">
             上线版本：{{ detailItem.releaseVersion }}
           </span>
         </div>
@@ -806,9 +811,21 @@ onMounted(() => {
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 6px;
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid #e2e8f0;
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral-fg);
+  border: 1px solid var(--border-subtle);
+}
+
+.pub-meta-pill {
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+}
+
+.pub-release-pill {
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
+  border-color: var(--status-success-border);
 }
 
 .pub-kpi-strip {
@@ -827,7 +844,7 @@ onMounted(() => {
   padding: 4px 10px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: #f8fafc;
+  background: var(--surface-subtle);
   color: var(--text-secondary);
   font-size: 12px;
   font-family: inherit;
@@ -890,9 +907,9 @@ onMounted(() => {
   line-height: 1.35;
   padding: 1px 6px;
   border-radius: 5px;
-  background: #ecfdf5;
-  color: #047857;
-  border: 1px solid #a7f3d0;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
+  border: 1px solid var(--status-success-border);
 }
 
 .pub-sprint-tag {
@@ -905,9 +922,9 @@ onMounted(() => {
   line-height: 1.35;
   padding: 1px 6px;
   border-radius: 5px;
-  background: #eef2ff;
-  color: #4338ca;
-  border: 1px solid #c7d2fe;
+  background: var(--status-purple-bg);
+  color: var(--status-purple-fg);
+  border: 1px solid var(--status-purple-border);
 }
 
 .pub-footer {

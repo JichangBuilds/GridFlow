@@ -957,7 +957,7 @@ async function handleManualRefresh() {
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
-  background: oklch(0.95 0.01 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
 }
@@ -1043,7 +1043,7 @@ async function handleManualRefresh() {
   width: 100px;
   height: 7px;
   border-radius: 999px;
-  background: oklch(0.93 0.01 250);
+  background: var(--surface-track);
   overflow: hidden;
 }
 
@@ -1193,9 +1193,9 @@ async function handleManualRefresh() {
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 600;
-  color: #c2410c;
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
 }
 
 .rate-cell {
@@ -1215,7 +1215,7 @@ async function handleManualRefresh() {
   width: 100%;
   height: 7px;
   border-radius: 999px;
-  background: oklch(0.93 0.01 250);
+  background: var(--surface-track);
   overflow: hidden;
   display: flex;
 }
@@ -1258,12 +1258,12 @@ async function handleManualRefresh() {
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 999px;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
   font-size: 10px;
   font-weight: 600;
   line-height: 1.6;
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--status-info-border);
 }
 
 .action-group {
@@ -1290,7 +1290,7 @@ async function handleManualRefresh() {
 .ledger-footer {
   padding: 10px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1302,7 +1302,7 @@ async function handleManualRefresh() {
 .delete-target-box {
   padding: 12px 14px;
   border-radius: 8px;
-  background: oklch(0.978 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1333,7 +1333,7 @@ async function handleManualRefresh() {
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   cursor: pointer;
   transition:
     border-color 140ms var(--ease-out-expo),
@@ -1352,7 +1352,7 @@ async function handleManualRefresh() {
 .delete-option-card.is-danger:hover,
 .delete-option-card.is-danger.is-selected {
   border-color: #ef4444;
-  background: #fef2f2;
+  background: var(--status-danger-bg);
 }
 
 .delete-option-desc {
@@ -1365,7 +1365,7 @@ async function handleManualRefresh() {
 .danger-confirm-box {
   padding: 8px 12px;
   border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
 }
 </style>

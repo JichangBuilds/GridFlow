@@ -3908,18 +3908,18 @@ async function handleImportedOrPasted() {
 .overview-share-btn:hover {
   border-color: var(--brand-primary);
   color: var(--brand-primary);
-  background: #eff6ff;
+  background: var(--status-info-bg);
 }
 
 .overview-share-btn.is-active {
-  border-color: #86efac;
-  background: #f0fdf4;
-  color: #15803d;
+  border-color: var(--status-success-border);
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 
 .overview-share-btn.is-active:hover {
   border-color: #4ade80;
-  background: #dcfce7;
+  background: var(--status-success-bg);
 }
 
 .share-live-dot {
@@ -3941,8 +3941,8 @@ async function handleImportedOrPasted() {
 }
 
 .overview-share-btn.is-active .overview-share-count {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 
 /* ==================== Layer 2: Below-Header Split Workspace ==================== */
@@ -4005,8 +4005,8 @@ async function handleImportedOrPasted() {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
   font-weight: 600;
 }
 
@@ -4144,8 +4144,8 @@ async function handleImportedOrPasted() {
   padding: 0 5px;
   line-height: 16px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
   flex-shrink: 0;
 }
 
@@ -4293,16 +4293,16 @@ async function handleImportedOrPasted() {
 }
 
 .pulse-chip.is-active {
-  background: #eff6ff;
-  border-color: #93c5fd;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  border-color: var(--status-info-border);
+  color: var(--status-info-fg);
   font-weight: 600;
 }
 
 .pulse-chip.is-warn.is-active {
-  background: #fffbeb;
-  border-color: #fcd34d;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
+  color: var(--status-warning-fg);
 }
 
 .pulse-cnt {
@@ -4319,8 +4319,8 @@ async function handleImportedOrPasted() {
   padding: 0 5px;
   line-height: 16px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
   font-weight: 700;
 }
 
@@ -4368,7 +4368,7 @@ async function handleImportedOrPasted() {
 .card-filter-band {
   padding: 7px 14px;
   border-bottom: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -4400,7 +4400,7 @@ async function handleImportedOrPasted() {
   padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 500;
@@ -4522,7 +4522,7 @@ async function handleImportedOrPasted() {
 }
 
 .density-switch button.active {
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-primary);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
@@ -4538,7 +4538,7 @@ async function handleImportedOrPasted() {
 .filter-chips-bar {
   padding: 6px 14px;
   border-bottom: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -4589,7 +4589,7 @@ async function handleImportedOrPasted() {
 /* On-Demand Quick Add Band */
 .quick-add-band {
   padding: 9px 14px;
-  background: #f5f9ff;
+  background: var(--brand-soft);
   border-bottom: 1.5px solid var(--brand-primary);
   display: flex;
   flex-direction: column;
@@ -4610,7 +4610,7 @@ async function handleImportedOrPasted() {
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-primary);
   font-size: 12px;
   font-family: inherit;
@@ -4664,7 +4664,7 @@ async function handleImportedOrPasted() {
   z-index: 4;
   height: 36px;
   padding: 0 10px;
-  background: oklch(0.975 0.006 250);
+  background: var(--surface-hover);
   border-bottom: 1px solid var(--border-default);
   font-size: 11.5px;
   font-weight: 600;
@@ -4694,7 +4694,7 @@ async function handleImportedOrPasted() {
 }
 
 .fb-row:hover {
-  background: oklch(0.985 0.005 250);
+  background: var(--surface-subtle);
 }
 
 .fb-row.is-selected {
@@ -4702,7 +4702,7 @@ async function handleImportedOrPasted() {
 }
 
 .fb-row.is-editing {
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .fb-row.is-muted .main-body {
@@ -4774,8 +4774,8 @@ async function handleImportedOrPasted() {
   padding: 0 4px;
   line-height: 16px;
   border-radius: 4px;
-  background: #f0fdf4;
-  color: #15803d;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 
 .board-cell-link {
@@ -4842,7 +4842,7 @@ async function handleImportedOrPasted() {
 }
 
 .sub-inline-trigger:hover {
-  background: oklch(0.95 0.018 255);
+  background: var(--brand-soft);
   color: var(--brand-primary);
 }
 
@@ -4914,7 +4914,7 @@ async function handleImportedOrPasted() {
 }
 
 .main-body.is-editable:hover {
-  background: oklch(0.96 0.015 255 / 0.72);
+  background: var(--surface-hover);
 }
 
 .edit-hint-ico {
@@ -4956,7 +4956,7 @@ async function handleImportedOrPasted() {
 }
 
 .reporter-inline-btn:hover {
-  background: oklch(0.95 0.018 255);
+  background: var(--brand-soft);
   color: var(--brand-primary);
 }
 
@@ -4993,8 +4993,8 @@ async function handleImportedOrPasted() {
   padding: 0 4px;
   line-height: 15px;
   border-radius: 4px;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
   white-space: nowrap;
 }
 
@@ -5039,7 +5039,7 @@ async function handleImportedOrPasted() {
   padding: 3px 7px;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   font-size: 11.5px;
   color: var(--text-secondary);
   cursor: pointer;
@@ -5094,8 +5094,8 @@ async function handleImportedOrPasted() {
   height: 23px;
   padding: 0 8px;
   border-radius: 6px;
-  border: 1px dashed #93c5fd;
-  background: #f8fbff;
+  border: 1px dashed var(--status-info-border);
+  background: var(--surface-subtle);
   color: #2563eb;
   font-size: 11.5px;
   font-weight: 500;
@@ -5134,7 +5134,7 @@ async function handleImportedOrPasted() {
 }
 
 .reply-summary-row.is-editable:hover {
-  background: oklch(0.96 0.015 255 / 0.72);
+  background: var(--surface-hover);
 }
 
 .reply-dot {
@@ -5178,11 +5178,11 @@ async function handleImportedOrPasted() {
   align-items: center;
   gap: 4px;
   max-width: 100%;
-  border: 1px solid #fde68a;
+  border: 1px solid var(--status-warning-border);
   padding: 1px 5px;
   border-radius: 4px;
-  background: #fffbeb;
-  color: #92400e;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
   font-size: 10.5px;
   font-family: inherit;
   cursor: pointer;
@@ -5190,7 +5190,7 @@ async function handleImportedOrPasted() {
 }
 
 .note-snippet-btn:hover {
-  background: #fef3c7;
+  background: var(--status-warning-bg);
   border-color: #f59e0b;
 }
 
@@ -5231,7 +5231,7 @@ async function handleImportedOrPasted() {
   padding: 0 6px;
   border-radius: 5px;
   border: 1px solid var(--brand-primary);
-  background: #ffffff;
+  background: var(--surface-card);
   font-size: 11.5px;
   font-family: inherit;
   color: var(--text-primary);
@@ -5246,7 +5246,7 @@ async function handleImportedOrPasted() {
   padding: 6px 8px;
   border-radius: 7px;
   border: 1px solid var(--brand-primary);
-  background: #ffffff;
+  background: var(--surface-card);
   box-shadow: var(--focus-ring);
 }
 
@@ -5258,7 +5258,7 @@ async function handleImportedOrPasted() {
 }
 
 .inline-field-tag.is-note {
-  color: #b45309;
+  color: var(--status-warning-fg);
 }
 
 .inline-textarea {
@@ -5303,7 +5303,7 @@ async function handleImportedOrPasted() {
   border-radius: 4px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .inline-thumb-img {
@@ -5347,7 +5347,7 @@ async function handleImportedOrPasted() {
   padding: 0 6px;
   border-radius: 5px;
   border: 1px dashed var(--border-strong);
-  background: #f8fafc;
+  background: var(--surface-subtle);
   color: var(--text-secondary);
   font-size: 11px;
   font-family: inherit;
@@ -5372,7 +5372,7 @@ async function handleImportedOrPasted() {
 
 .inline-cancel-btn {
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
 }
 
@@ -5413,7 +5413,7 @@ async function handleImportedOrPasted() {
   padding: 0 8px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 500;
@@ -5430,15 +5430,15 @@ async function handleImportedOrPasted() {
 }
 
 .op-btn.is-confirm {
-  border-color: #bbf7d0;
-  background: #f0fdf4;
-  color: #15803d;
+  border-color: var(--status-success-border);
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
   font-weight: 600;
 }
 
 .op-btn.is-confirm:hover {
-  border-color: #86efac;
-  background: #dcfce7;
+  border-color: var(--status-success-border);
+  background: var(--status-success-bg);
 }
 
 .op-more-btn {
@@ -5446,7 +5446,7 @@ async function handleImportedOrPasted() {
   height: 24px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-muted);
   display: inline-grid;
   place-items: center;
@@ -5475,7 +5475,7 @@ async function handleImportedOrPasted() {
   border-top: 1px solid var(--border-subtle);
   display: flex;
   justify-content: flex-end;
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   flex-shrink: 0;
 }
 
@@ -5501,9 +5501,9 @@ async function handleImportedOrPasted() {
   font-weight: 700;
   padding: 2px 9px;
   border-radius: 6px;
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+  border: 1px solid var(--status-info-border);
 }
 
 .rel-summary {
@@ -5519,7 +5519,7 @@ async function handleImportedOrPasted() {
   gap: 5px;
   padding: 2px 8px;
   border-radius: 6px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   font-size: 11.5px;
   color: var(--text-secondary);
@@ -5593,7 +5593,7 @@ async function handleImportedOrPasted() {
   overflow-y: auto;
   padding: 5px;
   border-radius: 9px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid oklch(0.89 0.01 250);
   box-shadow:
     0 12px 28px rgba(15, 23, 42, 0.12),
@@ -5636,7 +5636,7 @@ async function handleImportedOrPasted() {
 }
 
 .fb-menu-opt.is-danger:hover {
-  background: #fef2f2;
+  background: var(--status-danger-bg);
 }
 
 .fb-menu-sep {
@@ -5671,7 +5671,7 @@ async function handleImportedOrPasted() {
   padding: 0 9px;
   border-radius: 6px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   font-size: 12px;
   font-family: inherit;
@@ -5714,7 +5714,7 @@ async function handleImportedOrPasted() {
   padding: 0 3px;
   border-radius: 5px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   font-size: 11px;
   color: var(--text-primary);
   cursor: pointer;
@@ -5758,7 +5758,7 @@ async function handleImportedOrPasted() {
 }
 
 .inline-file-del:hover {
-  background: #fee2e2;
+  background: var(--status-danger-bg);
   color: #dc2626;
 }
 
@@ -5767,7 +5767,7 @@ async function handleImportedOrPasted() {
   align-items: center;
   gap: 2px;
   margin-left: 2px;
-  color: #4338ca;
+  color: var(--status-purple-fg);
   font-family: var(--font-mono);
   font-size: 10px;
   flex-shrink: 0;

@@ -514,7 +514,7 @@ const cloudRow = computed(() => (props.record?.kind === 'cloudAccounts' ? props.
   padding: 12px 14px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -564,9 +564,9 @@ const cloudRow = computed(() => (props.record?.kind === 'cloudAccounts' ? props.
   height: 20px;
   padding: 0 7px;
   border-radius: 5px;
-  border: 1px solid #bfdbfe;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border: 1px solid var(--status-info-border);
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
   font-size: 11.5px;
   font-weight: 600;
 }
@@ -587,7 +587,7 @@ const cloudRow = computed(() => (props.record?.kind === 'cloudAccounts' ? props.
 
 .stat-jump-pill {
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-primary);
   border-radius: 6px;
   padding: 2px 9px;
@@ -613,8 +613,8 @@ const cloudRow = computed(() => (props.record?.kind === 'cloudAccounts' ? props.
 .api-err-box {
   padding: 6px 9px;
   border-radius: 6px;
-  background: #fef2f2;
-  color: #b91c1c;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
   font-size: 12px;
   line-height: 1.45;
   word-break: break-word;
@@ -633,7 +633,7 @@ const cloudRow = computed(() => (props.record?.kind === 'cloudAccounts' ? props.
   gap: 8px;
   padding: 7px 10px;
   border-radius: 7px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
 }
 
@@ -648,7 +648,7 @@ const cloudRow = computed(() => (props.record?.kind === 'cloudAccounts' ? props.
 .db-role-pill {
   padding: 1px 6px;
   border-radius: 4px;
-  background: oklch(0.95 0.01 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;

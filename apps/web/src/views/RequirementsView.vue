@@ -952,7 +952,7 @@ function formatShortTime(iso: string) {
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
-  background: oklch(0.95 0.01 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
 }
@@ -1038,7 +1038,7 @@ function formatShortTime(iso: string) {
   width: 100px;
   height: 7px;
   border-radius: 999px;
-  background: oklch(0.93 0.01 250);
+  background: var(--surface-track);
   overflow: hidden;
 }
 
@@ -1055,7 +1055,7 @@ function formatShortTime(iso: string) {
   gap: 12px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: oklch(0.978 0.005 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
 }
 
@@ -1079,7 +1079,7 @@ function formatShortTime(iso: string) {
   padding: 3px 9px;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   font-size: 12px;
   color: var(--text-primary);
   cursor: pointer;
@@ -1364,7 +1364,7 @@ function formatShortTime(iso: string) {
   font-size: 12px;
   padding: 2px 7px;
   border-radius: 6px;
-  background: oklch(0.955 0.018 255);
+  background: var(--brand-soft);
   color: oklch(0.42 0.14 258);
   white-space: nowrap;
 }
@@ -1407,7 +1407,7 @@ function formatShortTime(iso: string) {
 .ledger-footer {
   padding: 10px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;

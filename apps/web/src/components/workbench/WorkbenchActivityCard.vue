@@ -301,7 +301,7 @@ function go(item: WorkbenchActivityDTO) {
   flex-shrink: 0;
   padding: 7px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.99 0.003 250);
+  background: var(--surface-subtle);
   font-size: 11px;
   color: var(--text-muted);
 }

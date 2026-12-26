@@ -513,7 +513,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .fb-health-rail {
   flex-shrink: 0;
-  background: oklch(0.976 0.006 250);
+  background: var(--surface-hover);
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
@@ -577,7 +577,7 @@ onBeforeUnmount(() => {
 }
 
 .rail-head-icon-btn:hover {
-  background: oklch(0.92 0.01 250);
+  background: var(--surface-track);
   color: var(--text-primary);
 }
 
@@ -618,7 +618,7 @@ onBeforeUnmount(() => {
   padding: 0 22px 0 26px;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.97 0.005 250);
+  background: var(--surface-hover);
   color: var(--text-primary);
   font-size: 12px;
   font-family: inherit;
@@ -627,7 +627,7 @@ onBeforeUnmount(() => {
 }
 
 .rail-search-input:focus {
-  background: #ffffff;
+  background: var(--surface-card);
   border-color: var(--brand-primary);
   box-shadow: 0 0 0 2px oklch(0.6 0.2 250 / 0.14);
 }
@@ -676,7 +676,7 @@ onBeforeUnmount(() => {
 }
 
 .rail-mode-btn.is-active {
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--brand-primary);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
@@ -717,12 +717,12 @@ onBeforeUnmount(() => {
 
 .rf-pill:hover {
   color: var(--text-primary);
-  background: oklch(0.94 0.012 250);
+  background: var(--surface-track);
 }
 
 .rf-pill.is-active {
   background: var(--brand-soft);
-  border-color: #93c5fd;
+  border-color: var(--status-info-border);
   color: var(--brand-primary);
   font-weight: 600;
 }
@@ -732,7 +732,7 @@ onBeforeUnmount(() => {
   padding: 9px 10px 8px;
   border-radius: 9px;
   border: 1px solid var(--border-subtle);
-  background: linear-gradient(135deg, #ffffff 0%, #f8fbff 100%);
+  background: var(--surface-card);
   cursor: pointer;
   transition: all 130ms var(--ease-out-expo);
 }
@@ -742,12 +742,12 @@ onBeforeUnmount(() => {
 }
 
 .all-overview-card:hover {
-  border-color: #93c5fd;
+  border-color: var(--status-info-border);
 }
 
 .all-overview-card.is-active {
   border-color: var(--brand-primary);
-  background: linear-gradient(135deg, #f3f8ff 0%, #ffffff 100%);
+  background: var(--brand-soft);
   box-shadow:
     0 0 0 1px oklch(0.54 0.21 258 / 0.14),
     0 4px 12px oklch(0.54 0.21 258 / 0.08);
@@ -785,8 +785,8 @@ onBeforeUnmount(() => {
   padding: 0 5px;
   line-height: 16px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .overview-fold-btn {
@@ -966,8 +966,8 @@ onBeforeUnmount(() => {
 }
 
 .rh-compact-badge.is-warn {
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .rh-compact-badge.is-muted {
@@ -982,9 +982,9 @@ onBeforeUnmount(() => {
   height: 20px;
   padding: 0 6px;
   border-radius: 5px;
-  border: 1px solid #bbf7d0;
-  background: #f0fdf4;
-  color: #15803d;
+  border: 1px solid var(--status-success-border);
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
   font-size: 10.5px;
   font-weight: 600;
   font-family: inherit;
@@ -993,8 +993,8 @@ onBeforeUnmount(() => {
 }
 
 .rh-share-chip:hover {
-  background: #dcfce7;
-  border-color: #86efac;
+  background: var(--status-success-bg);
+  border-color: var(--status-success-border);
 }
 
 .rh-icon-act {
@@ -1033,7 +1033,7 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 5px 4px;
   border-radius: 7px;
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid oklch(0.94 0.008 250);
   margin-bottom: 8px;
 }
@@ -1044,8 +1044,8 @@ onBeforeUnmount(() => {
 }
 
 .rh-card.is-active .rh-metrics {
-  background: #f5f9ff;
-  border-color: #dbeafe;
+  background: var(--brand-soft);
+  border-color: var(--status-info-border);
 }
 
 .rh-m-cell {
@@ -1063,13 +1063,13 @@ onBeforeUnmount(() => {
 }
 
 .rh-m-cell:hover {
-  background: #ffffff;
+  background: var(--surface-card);
   border-color: var(--border-default);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .rh-m-cell.is-targeted {
-  background: #ffffff;
+  background: var(--surface-card);
   border-color: var(--brand-primary);
   box-shadow: 0 0 0 1px oklch(0.54 0.21 258 / 0.16);
 }
@@ -1157,8 +1157,8 @@ onBeforeUnmount(() => {
   font-weight: 600;
   padding: 0 4px;
   border-radius: 4px;
-  background: #fef3c7;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
   flex-shrink: 0;
 }
 

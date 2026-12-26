@@ -2168,7 +2168,7 @@ const qrPreviewOpen = computed({
   align-items: center;
   padding: 2px;
   border-radius: 8px;
-  background: oklch(0.945 0.008 250);
+  background: var(--surface-track);
   border: 1px solid var(--border-subtle);
   gap: 2px;
 }
@@ -2209,7 +2209,7 @@ const qrPreviewOpen = computed({
   padding: 0 5px;
   line-height: 16px;
   border-radius: 999px;
-  background: oklch(0.94 0.008 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
 }
 
@@ -2249,7 +2249,7 @@ const qrPreviewOpen = computed({
 .ledger-footer {
   padding: 8px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2317,7 +2317,7 @@ const qrPreviewOpen = computed({
   padding: 0 5px;
   line-height: 17px;
   border-radius: 4px;
-  background: oklch(0.96 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   flex-shrink: 0;
@@ -2333,20 +2333,20 @@ const qrPreviewOpen = computed({
 }
 
 .theme-chip.is-light {
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
 }
 
 .theme-chip.is-tint {
-  background: #f1f5fb;
-  color: #1d4ed8;
-  border-color: #dbeafe;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+  border-color: var(--status-info-border);
 }
 
 .token-code {
   font-size: 11.5px;
   color: var(--text-primary);
-  background: oklch(0.965 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 5px;
   padding: 1px 6px;
@@ -2387,7 +2387,7 @@ const qrPreviewOpen = computed({
   align-items: center;
   gap: 4px;
   font-size: 11.5px;
-  color: #15803d;
+  color: var(--status-success-fg);
   font-weight: 500;
 }
 
@@ -2425,7 +2425,7 @@ const qrPreviewOpen = computed({
 }
 
 .qr-thumb.is-empty {
-  background: oklch(0.97 0.005 250);
+  background: var(--surface-track);
   color: var(--text-muted);
   font-size: 10px;
   cursor: default;
@@ -2446,7 +2446,7 @@ const qrPreviewOpen = computed({
 
 /* 抽屉内分组卡片（对齐系统其余 AppDrawer 表单风格） */
 .drawer-section {
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   padding: 14px 16px;
@@ -2571,7 +2571,7 @@ const qrPreviewOpen = computed({
 }
 
 .remote-credential-box {
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid #dbeafe;
   border-radius: 8px;
   padding: 12px;
@@ -2581,10 +2581,10 @@ const qrPreviewOpen = computed({
   margin-top: 10px;
   padding: 9px 12px;
   border-radius: 6px;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
   font-size: 12px;
-  color: #166534;
+  color: var(--status-success-fg);
 }
 
 .remote-test-title {
@@ -2599,6 +2599,6 @@ const qrPreviewOpen = computed({
   display: flex;
   flex-wrap: wrap;
   gap: 8px 18px;
-  color: #15803d;
+  color: var(--status-success-fg);
 }
 </style>

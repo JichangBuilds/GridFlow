@@ -419,7 +419,7 @@ async function handleCommit() {
 .stat-box {
   padding: 10px 12px;
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 .stat-lbl {

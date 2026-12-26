@@ -29,9 +29,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const assets = useAssetsStore()
 const feedbackStore = useFeedbackStore()
-const { sidebarCollapsed: collapsed, sidebarTheme } = useUiPreferences()
-
-const isDark = computed(() => sidebarTheme.value === 'dark')
+const { sidebarCollapsed: collapsed, isDark } = useUiPreferences()
 
 const navGroups = computed<NavGroupDef[]>(() =>
   ALL_NAV_GROUPS.map((group) => ({
@@ -327,8 +325,8 @@ function getGroupWarning(group: NavGroupDef): SidebarWarningInfo | null {
 }
 
 .pm-sidebar.is-dark {
-  background: transparent;
-  border-right-color: transparent;
+  background: var(--surface-sidebar);
+  border-right-color: var(--surface-shell-border);
 }
 
 .pm-sidebar.is-collapsed {
@@ -389,9 +387,9 @@ function getGroupWarning(group: NavGroupDef): SidebarWarningInfo | null {
 }
 
 .pm-sidebar.is-dark .sb-logo-badge {
-  background: linear-gradient(180deg, #ffffff 0%, #eef2ff 100%);
-  border-color: rgba(255, 255, 255, 0.28);
-  box-shadow: 0 2px 12px rgba(37, 99, 235, 0.34);
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(96, 165, 250, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .sb-logo-img {
@@ -447,7 +445,7 @@ function getGroupWarning(group: NavGroupDef): SidebarWarningInfo | null {
   padding: 0 8px 0 9px;
   border-radius: 8px;
   border: 1px solid var(--surface-sidebar-input-border);
-  background: #ffffff;
+  background: var(--surface-sidebar-input-bg);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   color: var(--text-muted);
   display: flex;
@@ -460,23 +458,23 @@ function getGroupWarning(group: NavGroupDef): SidebarWarningInfo | null {
 }
 
 .sb-search-bar:hover {
-  border-color: #cfd7e6;
-  background: #ffffff;
+  border-color: var(--border-strong);
+  background: var(--surface-card);
   color: var(--text-primary);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .pm-sidebar.is-dark .sb-search-bar {
-  background: rgba(0, 0, 0, 0.24);
-  border-color: rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
-  color: #94a3b8;
+  background: var(--surface-sidebar-input-bg);
+  border-color: var(--surface-sidebar-input-border);
+  box-shadow: inset 0 1px 2px rgba(2, 6, 23, 0.3);
+  color: var(--text-muted);
 }
 
 .pm-sidebar.is-dark .sb-search-bar:hover {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(148, 163, 184, 0.32);
-  color: #f8fafc;
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
   box-shadow: none;
 }
 
@@ -498,16 +496,16 @@ function getGroupWarning(group: NavGroupDef): SidebarWarningInfo | null {
   line-height: 1;
   padding: 2px 5px;
   border-radius: 4px;
-  background: #f4f6fa;
+  background: var(--surface-kbd);
   border: 1px solid var(--surface-sidebar-input-border);
   color: var(--text-secondary);
   flex-shrink: 0;
 }
 
 .pm-sidebar.is-dark .sb-search-kbd {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.12);
-  color: #cbd5e1;
+  background: var(--surface-kbd);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
 }
 
 .sb-search-icon-btn {
@@ -515,7 +513,7 @@ function getGroupWarning(group: NavGroupDef): SidebarWarningInfo | null {
   height: 34px;
   border-radius: 9px;
   border: 1px solid var(--surface-sidebar-input-border);
-  background: #ffffff;
+  background: var(--surface-sidebar-input-bg);
   color: var(--text-secondary);
   display: grid;
   place-items: center;
@@ -525,21 +523,21 @@ function getGroupWarning(group: NavGroupDef): SidebarWarningInfo | null {
 
 .sb-search-icon-btn:hover {
   border-color: var(--brand-primary);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--brand-primary);
   box-shadow: 0 1px 3px oklch(0.2 0.02 255 / 0.06);
 }
 
 .pm-sidebar.is-dark .sb-search-icon-btn {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.1);
-  color: #cbd5e1;
+  background: var(--surface-sidebar-input-bg);
+  border-color: var(--surface-sidebar-input-border);
+  color: var(--text-secondary);
 }
 
 .pm-sidebar.is-dark .sb-search-icon-btn:hover {
-  background: var(--sb-dark-active-bg);
-  border-color: var(--sb-dark-active-border);
-  color: var(--sb-dark-accent);
+  background: var(--surface-sidebar-active);
+  border-color: var(--surface-sidebar-active-border);
+  color: var(--brand-primary);
 }
 
 /* Expanded Nav — 1A-Pro Swiss Optical Hierarchy */

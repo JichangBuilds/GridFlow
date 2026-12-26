@@ -1296,14 +1296,14 @@ onMounted(async () => {
 .reset-target-banner {
   padding: 10px 12px;
   border-radius: 8px;
-  background: oklch(0.975 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
 }
 
 .cred-box {
   padding: 12px 14px;
   border-radius: 10px;
-  background: oklch(0.975 0.008 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;

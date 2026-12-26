@@ -782,16 +782,16 @@ function formatTime(iso: string) {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--surface-track);
+  color: var(--text-secondary);
 }
 .release-tag {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  color: #15803d;
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
+  color: var(--status-success-fg);
 }
 .drawer-body {
   display: flex;
@@ -804,7 +804,7 @@ function formatTime(iso: string) {
   gap: 10px 12px;
   padding: 12px 14px;
   border-radius: 10px;
-  background: oklch(0.982 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 .prop-field {
@@ -824,7 +824,7 @@ function formatTime(iso: string) {
   padding: 0 9px;
   border-radius: 6px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-primary);
   font-size: 12.5px;
   font-family: inherit;
@@ -849,13 +849,13 @@ function formatTime(iso: string) {
 .member-meta-card {
   padding: 12px 14px;
   border-radius: 10px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 .link-section {
   padding: 12px 14px;
   border-radius: 10px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 .empty-link-box {
@@ -863,7 +863,7 @@ function formatTime(iso: string) {
   color: var(--text-muted);
   padding: 8px 10px;
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px dashed var(--border-default);
 }
 .linked-wi-card {
@@ -872,7 +872,7 @@ function formatTime(iso: string) {
   gap: 10px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   cursor: pointer;
   transition: border-color 120ms ease, box-shadow 120ms ease;
@@ -888,14 +888,14 @@ function formatTime(iso: string) {
   font-weight: 600;
 }
 .vis-badge.is-public {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+  border: 1px solid var(--status-info-border);
 }
 .vis-badge.is-private {
-  background: #fef3c7;
-  color: #b45309;
-  border: 1px solid #fde68a;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border: 1px solid var(--status-warning-border);
 }
 .audit-timeline {
   list-style: none;
@@ -916,7 +916,7 @@ function formatTime(iso: string) {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 2px solid var(--brand-primary);
 }
 .audit-content {

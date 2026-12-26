@@ -333,18 +333,18 @@ onBeforeUnmount(() => {
 .share-trigger-btn:hover {
   border-color: var(--brand-primary);
   color: var(--brand-primary);
-  background: #eff6ff;
+  background: var(--status-info-bg);
 }
 .share-trigger-btn.is-active {
-  border-color: #86efac;
-  background: #f0fdf4;
-  color: #15803d;
+  border-color: var(--status-success-border);
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
   font-weight: 600;
 }
 .share-trigger-btn.is-active:hover {
   border-color: #4ade80;
-  background: #dcfce7;
-  color: #166534;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 
 .share-live-dot {
@@ -379,12 +379,12 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .share-status-chip.is-on {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 .share-status-chip.is-off {
-  background: #f1f5f9;
-  color: #64748b;
+  background: var(--surface-track);
+  color: var(--text-muted);
 }
 
 .share-preview-link {
@@ -410,7 +410,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding: 10px 12px;
   border-radius: 9px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 .share-switch-row.is-compact {
@@ -420,8 +420,8 @@ onBeforeUnmount(() => {
 .share-url-card {
   padding: 10px 11px;
   border-radius: 9px;
-  background: #f0f9ff;
-  border: 1px solid #bae6fd;
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
 }
 
 .share-reset-btn {
@@ -429,14 +429,14 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 3px;
   font-size: 11px;
-  color: #64748b;
+  color: var(--text-muted);
   background: transparent;
   border: none;
   cursor: pointer;
   padding: 0;
 }
 .share-reset-btn:hover {
-  color: #0f172a;
+  color: var(--text-primary);
 }
 .share-reset-btn:disabled {
   opacity: 0.5;

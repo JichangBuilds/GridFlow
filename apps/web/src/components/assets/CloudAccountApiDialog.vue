@@ -267,9 +267,9 @@ async function handleSave() {
   font-weight: 600;
   padding: 1px 8px;
   border-radius: 999px;
-  background: #fff7ed;
-  color: #c2410c;
-  border: 1px solid #fed7aa;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border: 1px solid var(--status-warning-border);
 }
 
 .head-sub {
@@ -289,10 +289,10 @@ async function handleSave() {
   gap: 8px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
   font-size: 12px;
-  color: #92400e;
+  color: var(--status-warning-fg);
   line-height: 1.5;
 }
 
@@ -311,7 +311,7 @@ async function handleSave() {
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
 }
 
 .switch-meta {
@@ -373,7 +373,7 @@ async function handleSave() {
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: #f8fafc;
+  background: var(--surface-subtle);
 }
 
 .test-row {
@@ -385,15 +385,15 @@ async function handleSave() {
 }
 
 .test-row.is-ok {
-  color: #15803d;
+  color: var(--status-success-fg);
 }
 
 .test-row.is-warn {
-  color: #b45309;
+  color: var(--status-warning-fg);
 }
 
 .test-row.is-err {
-  color: #b91c1c;
+  color: var(--status-danger-fg);
 }
 
 .policy-box {
@@ -408,7 +408,7 @@ async function handleSave() {
   justify-content: space-between;
   gap: 8px;
   padding: 7px 12px;
-  background: oklch(0.975 0.005 250);
+  background: var(--surface-hover);
   border-bottom: 1px solid var(--border-subtle);
   font-size: 11.5px;
   color: var(--text-secondary);

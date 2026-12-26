@@ -68,7 +68,7 @@ const emit = defineEmits<{
   flex-wrap: wrap;
   padding: 10px 14px;
   border-radius: 8px;
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   font-size: 12.5px;
   color: var(--text-secondary);
@@ -86,7 +86,7 @@ const emit = defineEmits<{
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -102,16 +102,16 @@ const emit = defineEmits<{
 
 .sync-err {
   font-size: 12px;
-  color: #b91c1c;
-  background: #fef2f2;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
   padding: 6px 8px;
   border-radius: 6px;
 }
 
 .sync-warn {
   font-size: 11.5px;
-  color: #92400e;
-  background: #fffbeb;
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
   padding: 5px 8px;
   border-radius: 6px;
 }

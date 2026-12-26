@@ -208,7 +208,7 @@ function handleNavigate(entry: AlertEntry) {
   font-weight: 700;
   line-height: 15px;
   text-align: center;
-  border: 1.5px solid #ffffff;
+  border: 1.5px solid var(--surface-card);
   pointer-events: none;
 }
 
@@ -300,18 +300,18 @@ function handleNavigate(entry: AlertEntry) {
 }
 
 .alert-dot.tone-danger {
-  background: #dc2626;
-  box-shadow: 0 0 0 3px #fee2e2;
+  background: #ef4444;
+  box-shadow: 0 0 0 3px var(--status-danger-bg);
 }
 
 .alert-dot.tone-warning {
-  background: #d97706;
-  box-shadow: 0 0 0 3px #fef3c7;
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px var(--status-warning-bg);
 }
 
 .alert-dot.tone-info {
-  background: #2563eb;
-  box-shadow: 0 0 0 3px #dbeafe;
+  background: #3b82f6;
+  box-shadow: 0 0 0 3px var(--status-info-bg);
 }
 
 .alert-item-main {
@@ -352,17 +352,17 @@ function handleNavigate(entry: AlertEntry) {
 }
 
 .alert-item-count.tone-danger {
-  color: #b91c1c;
-  background: #fee2e2;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
 }
 
 .alert-item-count.tone-warning {
-  color: #b45309;
-  background: #fef3c7;
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
 }
 
 .alert-item-count.tone-info {
-  color: #1d4ed8;
-  background: #eff6ff;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
 }
 </style>

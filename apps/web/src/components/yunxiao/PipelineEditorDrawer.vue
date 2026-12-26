@@ -1276,7 +1276,7 @@ async function handleSubmit() {
   padding: 9px 11px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   text-align: left;
   cursor: pointer;
   font-family: inherit;
@@ -1291,19 +1291,19 @@ async function handleSubmit() {
 
 .wizard-step-btn.is-active {
   border-color: var(--brand-primary);
-  background: oklch(0.96 0.025 256);
+  background: var(--brand-soft);
 }
 
 .wizard-step-btn.is-done {
   border-color: oklch(0.84 0.06 152);
-  background: oklch(0.982 0.012 152);
+  background: var(--surface-subtle);
 }
 
 .wizard-step-num {
   width: 22px;
   height: 22px;
   border-radius: 999px;
-  background: oklch(0.92 0.008 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 700;
@@ -1406,7 +1406,7 @@ async function handleSubmit() {
 
 .tpl-card.is-active {
   border-color: var(--brand-primary);
-  background: oklch(0.968 0.022 256);
+  background: var(--brand-soft);
   box-shadow: 0 0 0 1px var(--brand-primary);
 }
 
@@ -1431,14 +1431,14 @@ async function handleSubmit() {
 .tpl-card-tag {
   padding: 1px 7px;
   border-radius: 999px;
-  background: oklch(0.95 0.008 250);
+  background: var(--surface-track);
   color: var(--text-secondary);
   font-size: 10.5px;
   font-weight: 500;
 }
 
 .tpl-card.is-active .tpl-card-tag {
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--brand-primary);
 }
 
@@ -1457,7 +1457,7 @@ async function handleSubmit() {
 
 .wizard-card-head {
   padding: 12px 14px;
-  background: oklch(0.982 0.005 250);
+  background: var(--surface-subtle);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -1492,7 +1492,7 @@ async function handleSubmit() {
   margin-top: 5px;
   padding: 5px 9px;
   border-radius: 6px;
-  background: oklch(0.972 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   font-size: 11.5px;
   color: var(--text-secondary);
@@ -1531,7 +1531,7 @@ async function handleSubmit() {
 .review-box {
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   padding: 14px;
 }
 
@@ -1617,11 +1617,11 @@ async function handleSubmit() {
   gap: 10px;
   cursor: pointer;
   user-select: none;
-  background: oklch(0.982 0.005 250);
+  background: var(--surface-subtle);
 }
 
 .yaml-collapse-head:hover {
-  background: oklch(0.968 0.008 250);
+  background: var(--surface-hover);
 }
 
 .yaml-chevron {
@@ -1641,7 +1641,7 @@ async function handleSubmit() {
   gap: 10px;
   padding: 9px 12px;
   border-radius: 8px;
-  background: oklch(0.978 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   margin-bottom: 12px;
 }
@@ -1734,7 +1734,7 @@ async function handleSubmit() {
 }
 
 .yaml-textarea::placeholder {
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .wizard-footer-bar {

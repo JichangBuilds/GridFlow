@@ -1396,15 +1396,15 @@ const selfStatusBadge = computed(() => {
 }
 
 .self-header-pill.is-submitted {
-  color: #15803d;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  color: var(--status-success-fg);
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
 }
 
 .self-header-pill.is-pending {
-  color: #b45309;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
 }
 
 .self-header-pill.is-skipped {
@@ -1423,13 +1423,13 @@ const selfStatusBadge = computed(() => {
 }
 
 .rule-pill.is-highest {
-  color: #15803d;
-  background: #f0fdf4;
+  color: var(--status-success-fg);
+  background: var(--status-success-bg);
 }
 
 .rule-pill.is-lowest {
-  color: #b91c1c;
-  background: #fef2f2;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
 }
 
 .headline-formula {
@@ -1466,10 +1466,10 @@ const selfStatusBadge = computed(() => {
   align-items: baseline;
   gap: 8px;
   padding: 8px 20px;
-  background: #f0f9ff;
-  border-bottom: 1px solid #bae6fd;
+  background: var(--status-info-bg);
+  border-bottom: 1px solid var(--status-info-border);
   font-size: 12px;
-  color: #0c4a6e;
+  color: var(--status-info-fg);
   line-height: 1.5;
   flex-shrink: 0;
 }
@@ -1477,8 +1477,8 @@ const selfStatusBadge = computed(() => {
 .summary-tag {
   font-size: 11px;
   font-weight: 700;
-  color: #0369a1;
-  background: #e0f2fe;
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
   padding: 0 7px;
   border-radius: 4px;
   white-space: nowrap;
@@ -1494,10 +1494,10 @@ const selfStatusBadge = computed(() => {
   align-items: center;
   gap: 7px;
   padding: 7px 20px;
-  background: #fffbeb;
-  border-bottom: 1px solid #fde68a;
+  background: var(--status-warning-bg);
+  border-bottom: 1px solid var(--status-warning-border);
   font-size: 12px;
-  color: #92400e;
+  color: var(--status-warning-fg);
   flex-shrink: 0;
 }
 
@@ -1509,7 +1509,7 @@ const selfStatusBadge = computed(() => {
   flex-wrap: wrap;
   padding: 9px 20px;
   border-bottom: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.004 250);
+  background: var(--surface-subtle);
   flex-shrink: 0;
 }
 
@@ -1544,9 +1544,9 @@ const selfStatusBadge = computed(() => {
 }
 
 .filter-pill.has-alert:not(.is-active) {
-  border-color: #fdba74;
-  color: #c2410c;
-  background: #fff7ed;
+  border-color: var(--status-warning-border);
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
 }
 
 .scale-legend {
@@ -1607,11 +1607,11 @@ const selfStatusBadge = computed(() => {
 }
 
 .task-grid-table tbody tr.is-unscored {
-  background: oklch(0.992 0.012 75);
+  background: var(--surface-subtle);
 }
 
 .task-grid-table tbody tr.is-carried-out {
-  background: oklch(0.99 0.014 25);
+  background: var(--surface-subtle);
 }
 
 .task-grid-table tbody tr.is-excluded {
@@ -1679,9 +1679,9 @@ const selfStatusBadge = computed(() => {
 .carry-out-badge {
   font-size: 10.5px;
   font-weight: 700;
-  color: #b91c1c;
-  background: #fee2e2;
-  border: 1px solid #fca5a5;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
   padding: 0 5px;
   border-radius: 4px;
   line-height: 18px;
@@ -1691,9 +1691,9 @@ const selfStatusBadge = computed(() => {
 .carry-in-badge {
   font-size: 10.5px;
   font-weight: 600;
-  color: #b45309;
-  background: #fef3c7;
-  border: 1px solid #fde68a;
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
   padding: 0 5px;
   border-radius: 4px;
   line-height: 18px;
@@ -1715,7 +1715,7 @@ const selfStatusBadge = computed(() => {
 .self-score-num {
   font-size: 13.5px;
   font-weight: 800;
-  color: #0369a1;
+  color: var(--status-info-fg);
 }
 
 .self-score-num.is-skipped-val {
@@ -1724,9 +1724,9 @@ const selfStatusBadge = computed(() => {
 }
 
 .adopt-inline-btn {
-  border: 1px solid #bae6fd;
-  background: #f0f9ff;
-  color: #0369a1;
+  border: 1px solid var(--status-info-border);
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
   font-size: 10.5px;
   font-weight: 600;
   padding: 0 6px;
@@ -1764,7 +1764,7 @@ const selfStatusBadge = computed(() => {
 }
 
 .final-task-score.is-divergent {
-  color: #b45309;
+  color: var(--status-warning-fg);
 }
 
 .task-div-icon {
@@ -1815,7 +1815,7 @@ const selfStatusBadge = computed(() => {
   padding: 0 6px;
   border-radius: 6px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   font-size: 12.5px;
   font-weight: 700;
   color: var(--text-primary);
@@ -1824,7 +1824,7 @@ const selfStatusBadge = computed(() => {
 
 .score-input.is-empty {
   border-color: #f59e0b;
-  background: #fffbeb;
+  background: var(--status-warning-bg);
 }
 
 .score-input:focus {
@@ -1875,13 +1875,13 @@ const selfStatusBadge = computed(() => {
 
 .comment-input:hover {
   border-color: var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .comment-input:focus {
   outline: none;
   border-color: var(--brand-primary);
-  background: #ffffff;
+  background: var(--surface-card);
   box-shadow: var(--focus-ring);
 }
 
@@ -1914,7 +1914,7 @@ const selfStatusBadge = computed(() => {
 }
 
 .exclude-icon-btn.is-remove:hover {
-  background: #fef2f2;
+  background: var(--status-danger-bg);
 }
 
 .exclude-icon-btn.is-restore {
@@ -1922,7 +1922,7 @@ const selfStatusBadge = computed(() => {
 }
 
 .exclude-icon-btn.is-restore:hover {
-  background: #f0fdf4;
+  background: var(--status-success-bg);
 }
 
 /* 抽屉内底部居中悬浮批量操作栏 */

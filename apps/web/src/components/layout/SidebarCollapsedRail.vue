@@ -210,7 +210,7 @@ function navigate(path: string) {
 }
 
 .sb-rail-nav.is-dark .sb-rail-dot {
-  border-color: var(--sb-dark-surface);
+  border-color: var(--surface-sidebar);
 }
 
 .sb-rail-dot.is-danger {
@@ -288,7 +288,7 @@ function navigate(path: string) {
   padding: 0 9px;
   border-radius: 7px;
   text-decoration: none;
-  color: oklch(0.38 0.02 255);
+  color: var(--text-secondary);
   font-size: 13.5px;
   font-weight: 500;
   display: flex;
@@ -345,13 +345,13 @@ function navigate(path: string) {
 }
 
 .flyout-badge.is-danger {
-  color: #dc2626;
-  background: rgba(220, 38, 38, 0.1);
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
 }
 
 .flyout-badge.is-warning {
-  color: #b45309;
-  background: rgba(217, 119, 6, 0.11);
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
 }
 
 .flyout-ext {

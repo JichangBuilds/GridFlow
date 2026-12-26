@@ -1301,7 +1301,7 @@ async function handleBatch(action: 'publish' | 'archive' | 'delete' | 'update_ty
 .ledger-footer {
   padding: 8px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1506,7 +1506,7 @@ async function handleBatch(action: 'publish' | 'archive' | 'delete' | 'update_ty
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   padding: 8px;
-  background: oklch(0.99 0.003 250);
+  background: var(--surface-subtle);
 }
 
 .cand-empty {
@@ -1586,14 +1586,14 @@ async function handleBatch(action: 'publish' | 'archive' | 'delete' | 'update_ty
 }
 
 .cand-tag.is-req {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
   border: 1px solid #dbeafe;
 }
 
 .cand-tag.is-fb {
-  background: #f0fdf4;
-  color: #15803d;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
   border: 1px solid #dcfce7;
 }
 

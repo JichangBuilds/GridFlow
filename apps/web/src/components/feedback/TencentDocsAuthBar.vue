@@ -298,12 +298,12 @@ defineExpose({
   transition: background-color 150ms ease, border-color 150ms ease;
 }
 .td-auth-card.is-ready {
-  background: #f0fdf4;
-  border-color: #bbf7d0;
+  background: var(--status-success-bg);
+  border-color: var(--status-success-border);
 }
 .td-auth-card.is-warn {
-  background: #fffbeb;
-  border-color: #fde68a;
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
 }
 .status-dot {
   width: 8px;

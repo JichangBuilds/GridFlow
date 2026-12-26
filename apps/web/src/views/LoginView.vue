@@ -10,6 +10,8 @@ import { Hide, View, WarningFilled } from '@element-plus/icons-vue'
 import { authApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import SliderCaptchaModal from '@/components/auth/SliderCaptchaModal.vue'
+import ThemeModeMenu from '@/components/common/ThemeModeMenu.vue'
+import { useUiPreferences } from '@/composables/useUiPreferences'
 import gridflowLogo from '@/assets/gridflow-logo.svg'
 
 const LAST_USERNAME_KEY = 'pm_last_username'
@@ -17,6 +19,7 @@ const LAST_USERNAME_KEY = 'pm_last_username'
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
+const { isDark } = useUiPreferences()
 
 const savedUsername = (() => {
   try {
@@ -308,7 +311,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="login-page">
+  <div class="login-page" :class="{ 'is-dark': isDark }">
     <!-- 左：小怪兽互动舞台 -->
     <section class="showcase" aria-hidden="true">
       <div class="showcase-grid" />
@@ -397,6 +400,9 @@ onBeforeUnmount(() => {
 
     <!-- 右：登录表单 -->
     <main class="auth-panel">
+      <div class="login-theme-corner">
+        <ThemeModeMenu show-label />
+      </div>
       <div class="auth-inner">
         <div class="mobile-brand">
           <img :src="gridflowLogo" alt="GridFlow" class="mobile-logo" />
@@ -930,11 +936,19 @@ onBeforeUnmount(() => {
    ========================================================================== */
 
 .auth-panel {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 48px 56px;
   background: var(--surface-card);
+}
+
+.login-theme-corner {
+  position: absolute;
+  top: 22px;
+  right: 26px;
+  z-index: 5;
 }
 
 .auth-inner {
@@ -1306,6 +1320,56 @@ onBeforeUnmount(() => {
   .hand,
   .confetti-piece {
     animation: none !important;
+  }
+}
+
+/* ==========================================================================
+   深色模式适配（同源冷灰蓝舞台 + 亮蓝主按钮）
+   ========================================================================== */
+.login-page.is-dark .showcase {
+  background:
+    radial-gradient(62% 52% at 32% 28%, rgba(59, 130, 246, 0.16) 0%, rgba(15, 23, 42, 0) 74%),
+    linear-gradient(142deg, #0f172a 0%, #0b1120 100%);
+  border-right-color: var(--border-subtle);
+}
+
+.login-page.is-dark .showcase-grid {
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+}
+
+.login-page.is-dark .brand-mark {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(96, 165, 250, 0.28);
+  box-shadow: none;
+}
+
+.login-page.is-dark .floor-shadow {
+  background: radial-gradient(ellipse at center, rgba(2, 6, 23, 0.65), transparent 72%);
+}
+
+.login-page.is-dark .black {
+  background: #1e293b;
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.22);
+}
+
+.login-page.is-dark .submit-btn {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.34);
+}
+
+.login-page.is-dark .submit-btn:hover:not(:disabled) {
+  background: #3b82f6;
+  box-shadow: 0 12px 28px rgba(59, 130, 246, 0.42);
+}
+
+@media (max-width: 960px) {
+  .login-page.is-dark {
+    background:
+      radial-gradient(70% 36% at 50% 0%, rgba(59, 130, 246, 0.18), transparent 70%),
+      var(--surface-canvas);
   }
 }
 </style>

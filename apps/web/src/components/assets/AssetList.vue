@@ -588,7 +588,7 @@ const headerWarningActive = computed(() => {
   padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--border-default);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
@@ -657,13 +657,13 @@ const headerWarningActive = computed(() => {
 
 .warn-filter-toggle:hover {
   border-color: #f59e0b;
-  color: #b45309;
+  color: var(--status-warning-fg);
 }
 
 .warn-filter-toggle.is-active {
-  background: #fffbeb;
+  background: var(--status-warning-bg);
   border-color: #f59e0b;
-  color: #b45309;
+  color: var(--status-warning-fg);
   font-weight: 600;
 }
 
@@ -720,7 +720,7 @@ const headerWarningActive = computed(() => {
 .ledger-footer {
   padding: 8px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;

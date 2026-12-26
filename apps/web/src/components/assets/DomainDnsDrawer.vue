@@ -734,9 +734,9 @@ onMounted(async () => {
 }
 
 .multi-badge {
-  background: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fde68a;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border: 1px solid var(--status-warning-border);
 }
 
 .head-sub-row {
@@ -768,7 +768,7 @@ onMounted(async () => {
   height: 19px;
   border-radius: 4px;
   border: 1px solid var(--border-subtle);
-  background: #ffffff;
+  background: var(--surface-card);
   color: var(--text-primary);
   font-size: 11.5px;
   font-weight: 500;
@@ -785,19 +785,19 @@ onMounted(async () => {
 }
 
 .ns-inline-chip.is-match {
-  background: #f0fdf4;
-  color: #15803d;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
 }
 
 .ns-inline-chip.is-mismatch {
-  background: #fff7ed;
-  color: #c2410c;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
 }
 
 .ns-inline-chip.is-unconfigured,
 .ns-inline-chip.is-error {
-  background: #f1f5f9;
-  color: #64748b;
+  background: var(--surface-track);
+  color: var(--text-muted);
 }
 
 .head-actions {
@@ -824,9 +824,9 @@ onMounted(async () => {
   gap: 9px;
   padding: 10px 14px;
   border-radius: 8px;
-  background: #fff7ed;
-  border: 1px solid #fdba74;
-  color: #9a3412;
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning-fg);
   flex-shrink: 0;
 }
 
@@ -843,7 +843,7 @@ onMounted(async () => {
 
 .banner-detail {
   font-size: 11.5px;
-  color: #c2410c;
+  color: var(--status-warning-fg);
 }
 
 .banner-lock {
@@ -852,9 +852,9 @@ onMounted(async () => {
   gap: 8px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+  color: var(--status-danger-fg);
   font-size: 12px;
   font-weight: 500;
   flex-shrink: 0;
@@ -946,28 +946,28 @@ onMounted(async () => {
 }
 
 .probe-matched {
-  background: #f0fdf4;
-  color: #15803d;
-  border: 1px solid #bbf7d0;
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
+  border: 1px solid var(--status-success-border);
 }
 
 .probe-mismatch {
-  background: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fde68a;
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+  border: 1px solid var(--status-warning-border);
 }
 
 .probe-not_found,
 .probe-error {
-  background: #fef2f2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
+  border: 1px solid var(--status-danger-border);
 }
 
 .probe-unsupported {
-  background: #f1f5f9;
-  color: #475569;
-  border: 1px solid #cbd5e1;
+  background: var(--surface-track);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
 }
 
 .probe-status {
@@ -983,7 +983,7 @@ onMounted(async () => {
 .records-footer {
   padding: 8px 14px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;

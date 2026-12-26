@@ -1010,7 +1010,7 @@ function clearFilters() {
 
 .sprint-header {
   padding: 8px 20px;
-  background: oklch(0.992 0.003 250);
+  background: var(--surface-subtle);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
@@ -1031,9 +1031,9 @@ function clearFilters() {
 
 .carry-history-btn {
   align-self: flex-start;
-  border: 1px solid #fcd34d;
-  background: #fffbeb;
-  color: #b45309;
+  border: 1px solid var(--status-warning-border);
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
   font-size: 11.5px;
   font-weight: 500;
   padding: 2px 10px;
@@ -1043,12 +1043,12 @@ function clearFilters() {
 }
 
 .carry-history-btn:hover {
-  background: #fef3c7;
+  background: var(--status-warning-bg);
 }
 
 .carry-snapshot-box {
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
   border-radius: 8px;
   padding: 10px 12px;
 }
@@ -1059,8 +1059,8 @@ function clearFilters() {
   gap: 6px;
   padding: 3px 8px;
   border-radius: 6px;
-  background: #ffffff;
-  border: 1px solid #fde68a;
+  background: var(--surface-card);
+  border: 1px solid var(--status-warning-border);
 }
 
 .sprint-body {
@@ -1148,9 +1148,9 @@ function clearFilters() {
 }
 
 .sprint-days.is-warn {
-  background: #fffbeb;
-  border-color: #fcd34d;
-  color: #b45309;
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
+  color: var(--status-warning-fg);
 }
 
 .sprint-days.is-muted {
@@ -1161,7 +1161,7 @@ function clearFilters() {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #f1f5f9;
+  background: var(--surface-track);
   color: var(--text-muted);
   border: 1px solid var(--border-subtle);
 }
@@ -1208,7 +1208,7 @@ function clearFilters() {
   height: 8px;
   border-radius: 999px;
   overflow: hidden;
-  background: oklch(0.93 0.01 250);
+  background: var(--surface-track);
 }
 
 .pulse-seg {
@@ -1299,9 +1299,9 @@ function clearFilters() {
   margin-right: 3px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
-  color: #c2410c;
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning-fg);
   font-size: 10.5px;
   font-weight: 600;
   font-family: inherit;
@@ -1313,7 +1313,7 @@ function clearFilters() {
 
 .pulse-carry:hover,
 .pulse-carry.is-active {
-  background: #ffedd5;
+  background: var(--status-warning-bg);
   border-color: #fb923c;
 }
 
@@ -1321,9 +1321,9 @@ function clearFilters() {
   margin-right: 3px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+  color: var(--status-danger-fg);
   font-size: 10.5px;
   font-weight: 600;
   font-family: inherit;

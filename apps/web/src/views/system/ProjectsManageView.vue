@@ -822,7 +822,7 @@ onMounted(async () => {
 .mod-chip {
   font-size: 11px;
   color: var(--text-secondary);
-  background: oklch(0.965 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   padding: 0 6px;
@@ -859,7 +859,7 @@ onMounted(async () => {
   min-width: 32px;
   padding: 1px 6px;
   border-radius: 5px;
-  background: oklch(0.965 0.006 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   font-size: 11.5px;
   color: var(--text-secondary);
@@ -889,7 +889,7 @@ onMounted(async () => {
   gap: 12px;
   padding: 10px 14px;
   border-radius: 10px;
-  background: oklch(0.975 0.008 250);
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
 }
 

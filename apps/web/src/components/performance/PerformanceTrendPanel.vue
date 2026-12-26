@@ -10,9 +10,12 @@ import {
   type PerformanceTrendsDTO
 } from '@proj-manager/shared'
 import { performanceApi } from '@/api/performance'
+import { useUiPreferences } from '@/composables/useUiPreferences'
+import { buildChartTooltipBase, getChartTheme } from '@/utils/chart-theme'
 
 echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
+const { isDark } = useUiPreferences()
 const loading = ref(false)
 const data = ref<PerformanceTrendsDTO | null>(null)
 const chartEl = ref<HTMLDivElement | null>(null)
@@ -40,6 +43,7 @@ function renderChart() {
   disposeChart()
   if (!chartEl.value || !data.value || data.value.months.length === 0) return
 
+  const ct = getChartTheme(isDark.value)
   chart = echarts.init(chartEl.value)
   const months = data.value.months.map((m) => m.month)
 
@@ -49,8 +53,8 @@ function renderChart() {
       type: 'line',
       smooth: true,
       symbolSize: 7,
-      lineStyle: { width: 3, type: 'dashed', color: '#0f172a' },
-      itemStyle: { color: '#0f172a' },
+      lineStyle: { width: 3, type: 'dashed', color: ct.teamLine },
+      itemStyle: { color: ct.teamLine },
       data: data.value.months.map((m) => m.teamAvgScore)
     },
     ...data.value.members.map((member, idx) => {
@@ -69,8 +73,9 @@ function renderChart() {
   ]
 
   chart.setOption({
-    textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif' },
+    textStyle: { fontFamily: 'DM Sans, Noto Sans SC, PingFang SC, sans-serif', color: ct.textSecondary },
     tooltip: {
+      ...buildChartTooltipBase(ct),
       trigger: 'axis',
       valueFormatter: (val: unknown) =>
         typeof val === 'number' ? `${val.toFixed(2)} / ${PERFORMANCE_SCORE_MAX}` : '—'
@@ -80,23 +85,24 @@ function renderChart() {
       type: 'scroll',
       itemWidth: 12,
       itemHeight: 8,
-      textStyle: { fontSize: 11.5, color: '#475569' }
+      textStyle: { fontSize: 11.5, color: ct.textSecondary },
+      pageTextStyle: { color: ct.textMuted }
     },
     grid: { left: 42, right: 20, top: 40, bottom: 28 },
     xAxis: {
       type: 'category',
       data: months,
-      axisLine: { lineStyle: { color: '#e2e8f0' } },
+      axisLine: { lineStyle: { color: ct.axisLine } },
       axisTick: { show: false },
-      axisLabel: { color: '#475569', fontSize: 11.5 }
+      axisLabel: { color: ct.textSecondary, fontSize: 11.5 }
     },
     yAxis: {
       type: 'value',
       min: 0,
       max: PERFORMANCE_SCORE_MAX,
       interval: 2,
-      splitLine: { lineStyle: { color: '#eef2f6' } },
-      axisLabel: { color: '#94a3b8', fontSize: 11 }
+      splitLine: { lineStyle: { color: ct.splitLine } },
+      axisLabel: { color: ct.textMuted, fontSize: 11 }
     },
     series
   })
@@ -128,7 +134,7 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => data.value,
+  [() => data.value, isDark],
   async () => {
     await nextTick()
     renderChart()
@@ -149,7 +155,7 @@ defineExpose({ reload: loadTrends })
         <div class="card-head">
           <div>
             <h3 class="card-title">近 {{ data.months.length }} 个月绩效均分走势（10 分制）</h3>
-            <p class="card-sub">黑色虚线为全队月度平均分，点击顶部图例可切换查看单人轨迹</p>
+            <p class="card-sub">虚线为全队月度平均分，点击顶部图例可切换查看单人轨迹</p>
           </div>
         </div>
         <div ref="chartEl" class="trend-chart" />
@@ -275,7 +281,7 @@ defineExpose({ reload: loadTrends })
 }
 
 .matrix-table th {
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-table-header);
   text-align: center;
   font-weight: 600;
   color: var(--text-secondary);
@@ -292,7 +298,7 @@ defineExpose({ reload: loadTrends })
 }
 
 .matrix-table th.sticky-col {
-  background: oklch(0.98 0.005 250);
+  background: var(--surface-table-header);
 }
 
 .member-col {

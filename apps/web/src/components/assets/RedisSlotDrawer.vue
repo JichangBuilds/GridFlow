@@ -237,7 +237,7 @@ onMounted(async () => {
   padding: 10px 12px;
   border-radius: 9px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.985 0.005 250);
+  background: var(--surface-subtle);
   text-align: left;
   cursor: pointer;
   display: flex;
@@ -250,7 +250,7 @@ onMounted(async () => {
 
 .host-tab:hover {
   border-color: var(--border-strong);
-  background: #ffffff;
+  background: var(--surface-card);
 }
 
 .host-tab.is-active {
@@ -283,15 +283,15 @@ onMounted(async () => {
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
 }
 
 .host-ratio.is-hot {
-  color: #b91c1c;
-  background: #fef2f2;
-  border-color: #fecaca;
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
 }
 
 .host-tab-name {
@@ -306,7 +306,7 @@ onMounted(async () => {
   padding: 12px 14px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.988 0.004 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -340,7 +340,7 @@ onMounted(async () => {
 .occupancy-bar {
   height: 6px;
   border-radius: 999px;
-  background: oklch(0.92 0.01 250);
+  background: var(--surface-track);
   overflow: hidden;
   max-width: 320px;
 }
@@ -378,17 +378,17 @@ onMounted(async () => {
 }
 
 .swatch-free {
-  background: #ecfdf5;
+  background: var(--status-success-bg);
   border: 1px dashed #10b981;
 }
 
 .swatch-single {
-  background: #eff6ff;
-  border: 1px solid #93c5fd;
+  background: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
 }
 
 .swatch-shared {
-  background: #fffbeb;
+  background: var(--status-warning-bg);
   border: 1px solid #fbbf24;
 }
 
@@ -415,23 +415,23 @@ onMounted(async () => {
 }
 
 .slot-card.is-single {
-  background: #f8fbff;
+  background: var(--surface-subtle);
   border-color: #dbeafe;
 }
 
 .slot-card.is-shared {
-  background: #fffdf5;
-  border-color: #fde68a;
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
 }
 
 .slot-card.is-free {
-  background: #f5fdf9;
-  border: 1px dashed #6ee7b7;
+  background: var(--status-success-bg);
+  border: 1px dashed var(--status-success-border);
   cursor: pointer;
 }
 
 .slot-card.is-free:hover {
-  background: #ecfdf5;
+  background: var(--status-success-bg);
   border-color: #10b981;
   transform: translateY(-1px);
   box-shadow: 0 4px 12px oklch(0.6 0.14 160 / 0.12);
@@ -450,7 +450,7 @@ onMounted(async () => {
   color: var(--text-primary);
   padding: 1px 6px;
   border-radius: 5px;
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
 }
 
@@ -460,11 +460,11 @@ onMounted(async () => {
 }
 
 .slot-card.is-single .slot-state {
-  color: #1d4ed8;
+  color: var(--status-info-fg);
 }
 
 .slot-card.is-shared .slot-state {
-  color: #b45309;
+  color: var(--status-warning-fg);
 }
 
 .slot-card.is-free .slot-state {
@@ -479,7 +479,7 @@ onMounted(async () => {
   gap: 4px;
   font-size: 12px;
   font-weight: 500;
-  color: #047857;
+  color: var(--status-success-fg);
   opacity: 0.78;
 }
 
@@ -524,7 +524,7 @@ onMounted(async () => {
 .svc-port {
   font-size: 11px;
   color: var(--text-secondary);
-  background: #ffffff;
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   padding: 0 5px;

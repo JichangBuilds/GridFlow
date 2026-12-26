@@ -357,7 +357,7 @@ function alertBadge(alert: WorkbenchAssetAlertDTO) {
   padding: 9px 11px;
   border-radius: 9px;
   border: 1px solid var(--border-subtle);
-  background: oklch(0.992 0.003 250);
+  background: var(--surface-subtle);
   text-align: left;
   font-family: inherit;
   cursor: pointer;
@@ -530,7 +530,7 @@ function alertBadge(alert: WorkbenchAssetAlertDTO) {
   flex-shrink: 0;
   padding: 7px 14px;
   border-top: 1px solid var(--border-subtle);
-  background: oklch(0.99 0.003 250);
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   gap: 5px;
