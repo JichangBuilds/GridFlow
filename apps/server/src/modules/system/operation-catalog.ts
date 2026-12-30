@@ -80,10 +80,21 @@ const CATALOG: Record<string, OperationMeta> = {
   'POST /api/performance/cycles/:id/reopen': { module: '绩效考核', action: '解封重评月度绩效考核' },
   'GET /api/performance/cycles/:id/export': { module: '绩效考核', action: '导出月度绩效汇总表' },
 
+  // 大模型配置
+  'POST /api/system/model/configs': { module: '基础管理', action: '新增大模型配置' },
+  'PATCH /api/system/model/configs/:id': { module: '基础管理', action: '修改大模型配置' },
+  'POST /api/system/model/configs/:id/set-primary': { module: '基础管理', action: '切换大模型主配置' },
+  'POST /api/system/model/configs/:id/test': { module: '基础管理', action: '测试大模型配置' },
+  'DELETE /api/system/model/configs/:id': { module: '基础管理', action: '删除大模型配置' },
+  'POST /api/system/model/test': { module: '基础管理', action: '测试大模型草稿连接' },
+  'POST /api/system/model/models': { module: '基础管理', action: '拉取百炼模型列表' },
+
   // Excel
   'POST /api/excel/import/preview': { module: 'Excel', action: '预览导入排期表' },
   'POST /api/excel/import/commit': { module: 'Excel', action: '导入排期表' },
   'GET /api/excel/export': { module: 'Excel', action: '导出排期表' },
+  'POST /api/weekly/draft': { module: 'Excel', action: '生成研发团队周报' },
+  'POST /api/weekly/pdf': { module: 'Excel', action: '导出研发团队周报 PDF' },
   'POST /api/excel/export-report': { module: 'Excel', action: '导出日报/周报' },
 
   // 资源台账
@@ -171,10 +182,12 @@ const CATALOG: Record<string, OperationMeta> = {
   // 产品演示
   'POST /api/demo-portal/products': { module: '产品演示', action: '新增演示产品线' },
   'PUT /api/demo-portal/products/:code': { module: '产品演示', action: '修改演示产品线配置' },
+  'PUT /api/demo-portal/products/:code/documents': { module: '产品演示', action: '更新产品线关联文档列表' },
   'DELETE /api/demo-portal/products/:code': { module: '产品演示', action: '删除演示产品线' },
   'PUT /api/demo-portal/company': { module: '产品演示', action: '更新公司简介与联系信息' },
-  'PUT /api/demo-portal/security': { module: '产品演示', action: '更新演示门户安全与告警配置' },
+  'PUT /api/demo-portal/security': { module: '产品演示', action: '更新演示门户安全与上传配置' },
   'POST /api/demo-portal/upload': { module: '产品演示', action: '上传演示门户小程序码/画册' },
+  'POST /api/demo-portal/upload-doc': { module: '产品演示', action: '上传演示产线产品文档' },
   'POST /api/demo-portal/health/run': { module: '产品演示', action: '手动执行演示环境探活' },
   'POST /api/demo-portal/webhook/test': { module: '产品演示', action: '测试演示告警 Webhook' },
   'POST /api/demo-portal/credential/test': { module: '产品演示', action: '测试演示凭据动态拉取' },

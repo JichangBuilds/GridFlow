@@ -125,8 +125,96 @@ export function resolveLoginCaptchaEnabled(
   }
 }
 
+export interface RedisConfigResolution {
+  enabled: boolean
+  url: string
+  host: string
+  port: number
+  password: string
+  db: number
+  keyPrefix: string
+}
+
+function parseBooleanFlag(raw: string | undefined, defaultValue: boolean): boolean {
+  if (raw === undefined || raw.trim() === '') return defaultValue
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === 'false' || normalized === '0' || normalized === 'off' || normalized === 'no') {
+    return false
+  }
+  if (normalized === 'true' || normalized === '1' || normalized === 'on' || normalized === 'yes') {
+    return true
+  }
+  return defaultValue
+}
+
+function parseRedisDb(raw: string | undefined, defaultDb = 15): number {
+  if (raw === undefined || raw.trim() === '') return defaultDb
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < 0 || n > 15) return defaultDb
+  return n
+}
+
+/**
+ * 解析 Redis 连接配置：
+ * - 生产环境默认仅在显式配置 REDIS_URL 或 REDIS_HOST 时启用，默认落 15 号库；
+ * - 本地开发环境默认连接本机 127.0.0.1:6379（无密码、15 号库），单元测试进程（NODE_TEST_CONTEXT / NODE_ENV=test）自动禁用外部连接；
+ * - 显式配置 REDIS_ENABLED=false 时强制关闭并自动降级为进程内存缓存。
+ */
+export function resolveRedisConfig(input: {
+  nodeEnv: string | undefined
+  isTestContext?: boolean
+  enabled?: string
+  url?: string
+  host?: string
+  port?: string
+  password?: string
+  db?: string
+  keyPrefix?: string
+}): RedisConfigResolution {
+  const normalizedEnv = (input.nodeEnv || 'development').trim().toLowerCase()
+  const isProd = normalizedEnv === 'production'
+  const isTest = normalizedEnv === 'test' || Boolean(input.isTestContext)
+
+  const url = (input.url || '').trim()
+  const explicitHost = (input.host || '').trim()
+  const host = explicitHost || (!isProd && !isTest ? '127.0.0.1' : '')
+  const rawPort = Number(input.port)
+  const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535 ? rawPort : 6379
+  const password = (input.password || '').trim()
+  const db = parseRedisDb(input.db, 15)
+  const keyPrefix = (input.keyPrefix || 'pm:').trim() || 'pm:'
+
+  const hasEndpoint = Boolean(url || host)
+  const defaultEnabled = !isTest && hasEndpoint
+  const enabled = isTest
+    ? parseBooleanFlag(input.enabled, false) && hasEndpoint
+    : parseBooleanFlag(input.enabled, defaultEnabled) && hasEndpoint
+
+  return {
+    enabled,
+    url,
+    host,
+    port,
+    password,
+    db,
+    keyPrefix
+  }
+}
+
 const nodeEnv = process.env.NODE_ENV || 'development'
+const isTestContext = Boolean(process.env.NODE_TEST_CONTEXT) || nodeEnv.trim().toLowerCase() === 'test'
 const loginCaptchaResolution = resolveLoginCaptchaEnabled(nodeEnv, process.env.LOGIN_CAPTCHA_ENABLED)
+const redisResolution = resolveRedisConfig({
+  nodeEnv,
+  isTestContext,
+  enabled: process.env.REDIS_ENABLED,
+  url: process.env.REDIS_URL,
+  host: process.env.REDIS_HOST,
+  port: process.env.REDIS_PORT,
+  password: process.env.REDIS_PASSWORD,
+  db: process.env.REDIS_DB,
+  keyPrefix: process.env.REDIS_KEY_PREFIX
+})
 
 function resolveJwtSecret(): string {
   const configured = process.env.JWT_SECRET?.trim()
@@ -155,7 +243,6 @@ export const env = {
   YUNXIAO_DEFAULT_ORG_NAME: process.env.YUNXIAO_DEFAULT_ORG_NAME?.trim() || '',
   YUNXIAO_TOKEN_SECRET: process.env.YUNXIAO_TOKEN_SECRET || '',
   ASSET_SECRET_KEY: process.env.ASSET_SECRET_KEY || '',
-  ASSET_DB_ALLOWED_TARGETS: process.env.ASSET_DB_ALLOWED_TARGETS || '',
   ASSET_DB_TLS_NAMES: process.env.ASSET_DB_TLS_NAMES || '{}',
   AUTO_MIGRATE_DDL: process.env.AUTO_MIGRATE_DDL !== 'false' && process.env.AUTO_MIGRATE_DDL !== '0',
   /** 部署在 Nginx 等反向代理之后时设为 true，日志与登录限流才能从 X-Forwarded-For 取到真实客户端 IP */
@@ -192,6 +279,38 @@ export const env = {
   ),
   /** 产品演示门户初始内部访问口令（仅在数据库未设置口令时用于首次初始化） */
   DEMO_INIT_ACCESS_CODE: (process.env.DEMO_INIT_ACCESS_CODE || '').trim(),
+  /** Redis 缓存配置（用于云效服务部署/代码库持久缓存，默认 15 号库） */
+  REDIS_ENABLED: redisResolution.enabled,
+  REDIS_URL: redisResolution.url,
+  REDIS_HOST: redisResolution.host,
+  REDIS_PORT: redisResolution.port,
+  REDIS_PASSWORD: redisResolution.password,
+  REDIS_DB: redisResolution.db,
+  REDIS_KEY_PREFIX: redisResolution.keyPrefix,
+  /** 云效后台增量同步开关（仅扫描近期活跃用户，单元测试进程默认关闭） */
+  YUNXIAO_SYNC_ENABLED: isTestContext
+    ? false
+    : parseBooleanFlag(process.env.YUNXIAO_SYNC_ENABLED, true),
+  /** 云效流水线运行态后台增量检测间隔（毫秒，默认 60 秒） */
+  YUNXIAO_SYNC_RUNS_INTERVAL_MS: Math.max(
+    15_000,
+    Number(process.env.YUNXIAO_SYNC_RUNS_INTERVAL_MS) || 60_000
+  ),
+  /** 云效流水线目录与代码库结构后台检测间隔（毫秒，默认 5 分钟） */
+  YUNXIAO_SYNC_CATALOG_INTERVAL_MS: Math.max(
+    60_000,
+    Number(process.env.YUNXIAO_SYNC_CATALOG_INTERVAL_MS) || 5 * 60_000
+  ),
+  /** 云效后台同步活跃用户窗口（毫秒，默认 30 分钟内访问过服务部署/代码库的成员） */
+  YUNXIAO_SYNC_ACTIVE_WINDOW_MS: Math.max(
+    60_000,
+    Number(process.env.YUNXIAO_SYNC_ACTIVE_WINDOW_MS) || 30 * 60_000
+  ),
+  /** 云效 Redis 快照默认过期时长（毫秒，默认 24 小时） */
+  YUNXIAO_CACHE_TTL_MS: Math.max(
+    5 * 60_000,
+    Number(process.env.YUNXIAO_CACHE_TTL_MS) || 24 * 60 * 60 * 1000
+  ),
   NODE_ENV: nodeEnv
 }
 

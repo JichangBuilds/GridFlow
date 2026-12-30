@@ -205,6 +205,16 @@ const navEntries = computed<CommandEntry[]>(() => {
       action: () => void router.push('/system/yunxiao')
     },
     {
+      id: 'nav-system-model',
+      group: '页面导航',
+      label: '大模型配置',
+      sub: '系统管理 · 多套大模型配置、主配置切换与周报 AI 归纳',
+      icon: ChatDotRound,
+      keywords: 'ai llm qwen dashscope 模型 连接测试 API Key 阿里云 百炼 通义千问 周报 主配置',
+      permission: 'system:model:manage',
+      action: () => void router.push('/system/model')
+    },
+    {
       id: 'nav-system-storage',
       group: '页面导航',
       label: '对象存储 (OBS)',

@@ -20,9 +20,6 @@ export function protectedValue(value: unknown, field: Pick<FieldPacket, 'name' |
   // 受限账号无法核对来源的计算文本、JSON 和二进制列不返回原值。
   if (restricted && ((!field.orgName && typeof value !== 'number') ||
       (typeof value === 'object' && !(value instanceof Date)))) return ASSET_SECRET_MASK
-  if (typeof value === 'object' && !(value instanceof Date) && !Buffer.isBuffer(value)) {
-    return ASSET_SECRET_MASK
-  }
   return value
 }
 

@@ -26,7 +26,6 @@ test('数据库安全升级、逐库授权、二次验证、导出和驱动脱�
       process.env.JWT_SECRET = fresh()
       process.env.YUNXIAO_TOKEN_SECRET = fresh()
       process.env.ASSET_SECRET_KEY = ''
-      process.env.ASSET_DB_ALLOWED_TARGETS = ''
       const { ensureDatabaseSchema } = await import('../src/lib/db-bootstrap.ts')
       const { DDL_MIGRATIONS } = await import('../src/lib/db-migrations.ts')
       const { databaseSecurityMigration } = await import('../src/lib/db-database-security.ts')

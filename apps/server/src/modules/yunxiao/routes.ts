@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import type {
@@ -14,16 +15,26 @@ import {
   createYunxiaoRepo,
   getYunxiaoCurrentUser,
   getYunxiaoPipelineMemberNames,
-  listYunxiaoBranches,
   listYunxiaoChangeRequests,
-  listYunxiaoCodeGroups,
   listYunxiaoCommits,
   listYunxiaoOrganizationMemberNames,
   listYunxiaoOrganizations,
-  listYunxiaoRepos,
   YunxiaoApiError
 } from './client.js'
 import { buildYunxiaoScopeKey, CODEUP_ALL_DOMAINS, yunxiaoSwrCache } from './cache.js'
+import {
+  clearAllYunxiaoStore,
+  invalidateYunxiaoScopeStore,
+  removeActiveYunxiaoUser,
+  touchActiveYunxiaoUser,
+  yunxiaoStore
+} from './cache-store.js'
+import {
+  getCodeupGroupsCached,
+  invalidateCodeupAfterCreate,
+  listCodeupBranchesCached,
+  listCodeupReposCached
+} from './codeup-snapshot.js'
 import { registerYunxiaoFlowRoutes } from './flow-routes.js'
 
 const SETTING_KEYS = {
@@ -258,8 +269,14 @@ type YunxiaoApiCreds = Pick<YunxiaoUserContext, 'apiBaseUrl' | 'orgId' | 'token'
  * 拉取失败（如 PAT 无成员读取权限）也缓存 1 分钟，避免每个请求都重复调用失败接口。
  */
 const MEMBER_NAME_TTL_MS = 10 * 60 * 1000
+const MEMBER_NAME_REDIS_TTL_MS = 2 * 60 * 60 * 1000
 const MEMBER_NAME_MIN_REFRESH_MS = 60 * 1000
 const memberNameCache = new Map<string, { fetchedAt: number; names: Map<string, string>; failed: boolean }>()
+
+function orgMembersStoreKey(apiBaseUrl: string, orgId: string): string {
+  const normalized = apiBaseUrl.trim().replace(/\/+$/, '')
+  return `org:${createHash('sha256').update(`${normalized}|${orgId.trim()}`).digest('hex').slice(0, 24)}:members`
+}
 
 async function getOrgMemberNames(ctx: YunxiaoApiCreds, requiredIds: string[]) {
   const cacheKey = `${ctx.apiBaseUrl}|${ctx.orgId}`
@@ -272,13 +289,36 @@ async function getOrgMemberNames(ctx: YunxiaoApiCreds, requiredIds: string[]) {
       : age < MEMBER_NAME_TTL_MS && (!hasUnknown || age < MEMBER_NAME_MIN_REFRESH_MS)
     if (fresh) return cached.names
   }
+
+  // 服务重启后先尝试从 Redis 恢复 2 小时企业成员映射，避免重复翻页拉取
+  if (!cached) {
+    const stored = await yunxiaoStore
+      .getJson<Record<string, string>>(orgMembersStoreKey(ctx.apiBaseUrl, ctx.orgId))
+      .catch(() => null)
+    if (stored && Object.keys(stored).length > 0) {
+      const restored = new Map<string, string>(Object.entries(stored))
+      memberNameCache.set(cacheKey, { fetchedAt: Date.now(), names: restored, failed: false })
+      const hasUnknown = requiredIds.some((id) => !restored.has(id))
+      if (!hasUnknown) return restored
+    }
+  }
+
   try {
     const names = await listYunxiaoOrganizationMemberNames(ctx.apiBaseUrl, ctx.token, ctx.orgId)
     memberNameCache.set(cacheKey, { fetchedAt: Date.now(), names, failed: false })
+    if (names.size > 0) {
+      await yunxiaoStore
+        .setJson(
+          orgMembersStoreKey(ctx.apiBaseUrl, ctx.orgId),
+          Object.fromEntries(names.entries()),
+          MEMBER_NAME_REDIS_TTL_MS
+        )
+        .catch(() => {})
+    }
     return names
   } catch (err) {
     if (!(err instanceof YunxiaoApiError)) throw err
-    const fallback = cached?.names ?? new Map<string, string>()
+    const fallback = memberNameCache.get(cacheKey)?.names ?? new Map<string, string>()
     memberNameCache.set(cacheKey, { fetchedAt: Date.now(), names: fallback, failed: true })
     return fallback
   }
@@ -339,6 +379,7 @@ function parseForceRefresh(raw?: string): boolean {
 }
 
 async function invalidateUserBindingCache(userId: number) {
+  await removeActiveYunxiaoUser(userId)
   try {
     const [config, binding] = await Promise.all([
       getEnterpriseConfig(),
@@ -348,16 +389,17 @@ async function invalidateUserBindingCache(userId: number) {
     const plain = decryptSecret(binding.tokenEncrypted)
     const scope = buildYunxiaoScopeKey(config.apiBaseUrl, binding.orgId || config.defaultOrgId, plain)
     yunxiaoSwrCache.invalidateScope(scope)
+    await invalidateYunxiaoScopeStore(scope)
   } catch {
     // 若历史密钥已变更无法解密，跳过精准清理，不影响正常绑定/解绑流程
   }
 }
 
 /**
- * 列表场景专用快速成员名解析：仅读 10 分钟企业成员缓存 + 一次本地绑定表查询，
+ * 列表场景专用快速成员名解析：仅读企业成员缓存（内存 + Redis） + 一次本地绑定表查询，
  * 绝不按流水线逐条请求云效成员接口，保障多条流水线聚合速度。
  */
-async function resolveOrgAccountNamesFast(
+export async function resolveOrgAccountNamesFast(
   ctx: YunxiaoApiCreds,
   accountIds: Array<string | null | undefined>
 ): Promise<Map<string, string>> {
@@ -450,16 +492,24 @@ async function verifyAndUpsertBinding(
   if (existing) {
     try {
       const oldToken = decryptSecret(existing.tokenEncrypted)
-      yunxiaoSwrCache.invalidateScope(
-        buildYunxiaoScopeKey(config.apiBaseUrl, existing.orgId || config.defaultOrgId, oldToken)
+      const oldScope = buildYunxiaoScopeKey(
+        config.apiBaseUrl,
+        existing.orgId || config.defaultOrgId,
+        oldToken
       )
+      yunxiaoSwrCache.invalidateScope(oldScope)
+      await invalidateYunxiaoScopeStore(oldScope)
     } catch {
       // ignore decrypt error on old secret
     }
   }
-  yunxiaoSwrCache.invalidateScope(
-    buildYunxiaoScopeKey(config.apiBaseUrl, saved.orgId || config.defaultOrgId, plainToken)
+  const newScope = buildYunxiaoScopeKey(
+    config.apiBaseUrl,
+    saved.orgId || config.defaultOrgId,
+    plainToken
   )
+  yunxiaoSwrCache.invalidateScope(newScope)
+  await invalidateYunxiaoScopeStore(newScope)
 
   return {
     binding: formatYunxiaoBinding(saved),
@@ -515,6 +565,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     }
 
     yunxiaoSwrCache.clearAll()
+    await clearAllYunxiaoStore()
 
     return {
       config: {
@@ -616,6 +667,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     })
 
     yunxiaoSwrCache.clearAll()
+    await clearAllYunxiaoStore()
 
     const countMap = await getBoundUserCountMap()
     return {
@@ -643,6 +695,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     })
 
     yunxiaoSwrCache.clearAll()
+    await clearAllYunxiaoStore()
 
     const countMap = await getBoundUserCountMap()
     return {
@@ -665,6 +718,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
 
     await prisma.yunxiaoEnterpriseConfig.delete({ where: { id } })
     yunxiaoSwrCache.clearAll()
+    await clearAllYunxiaoStore()
     return { message: '云效企业配置已删除' }
   })
 
@@ -760,15 +814,8 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     const q = request.query as { refresh?: string }
     try {
       const ctx = await resolveUserContext(request.user.id)
-      const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
-      const { value, cache } = await yunxiaoSwrCache.getOrFetch({
-        scope,
-        domain: 'codeup:groups',
-        subKey: 'all',
-        forceRefresh: parseForceRefresh(q.refresh),
-        fetcher: () => listYunxiaoCodeGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId)
-      })
-      return { ...value, cache }
+      touchActiveYunxiaoUser(request.user.id)
+      return await getCodeupGroupsCached(ctx, { forceRefresh: parseForceRefresh(q.refresh) })
     } catch (err) {
       return handleYunxiaoError(err, reply)
     }
@@ -787,6 +834,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
       })
       const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
       yunxiaoSwrCache.invalidateScope(scope, CODEUP_ALL_DOMAINS)
+      await invalidateCodeupAfterCreate(ctx)
       return reply.code(201).send({ group })
     } catch (err) {
       return handleYunxiaoError(err, reply)
@@ -806,6 +854,7 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
       })
       const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
       yunxiaoSwrCache.invalidateScope(scope, CODEUP_ALL_DOMAINS)
+      await invalidateCodeupAfterCreate(ctx)
       return reply.code(201).send({ repository })
     } catch (err) {
       return handleYunxiaoError(err, reply)
@@ -827,11 +876,12 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     }
     try {
       const ctx = await resolveUserContext(request.user.id)
+      touchActiveYunxiaoUser(request.user.id)
       const archived = q.archived === 'true' ? true : q.archived === 'false' ? false : undefined
       const includeSubgroups = q.includeSubgroups === 'false' ? false : true
       const page = Math.max(1, Number(q.page) || 1)
       const perPage = Math.min(100, Math.max(1, Number(q.perPage) || 20))
-      const queryParams = {
+      return await listCodeupReposCached(ctx, {
         groupId: q.groupId?.trim() || undefined,
         groupPath: q.groupPath?.trim() || undefined,
         includeSubgroups,
@@ -840,17 +890,9 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
         orderBy: q.orderBy || 'last_activity_at',
         sort: q.sort || 'desc',
         page,
-        perPage
-      }
-      const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
-      const { value, cache } = await yunxiaoSwrCache.getOrFetch({
-        scope,
-        domain: 'codeup:repos',
-        subKey: JSON.stringify(queryParams),
-        forceRefresh: parseForceRefresh(q.refresh),
-        fetcher: () => listYunxiaoRepos(ctx.apiBaseUrl, ctx.token, ctx.orgId, queryParams)
+        perPage,
+        refresh: parseForceRefresh(q.refresh)
       })
-      return { ...value, cache }
     } catch (err) {
       return handleYunxiaoError(err, reply)
     }
@@ -861,13 +903,14 @@ export async function yunxiaoRoutes(app: FastifyInstance) {
     { preHandler: [app.requireAnyPermission(['devops:repo:view', 'devops:deploy:view'], '代码分支')] },
     async (request, reply) => {
       const { repoId } = request.params as { repoId: string }
-      const q = request.query as { search?: string; page?: string; perPage?: string }
+      const q = request.query as { search?: string; page?: string; perPage?: string; refresh?: string }
       try {
         const ctx = await resolveUserContext(request.user.id)
-        const items = await listYunxiaoBranches(ctx.apiBaseUrl, ctx.token, ctx.orgId, repoId, {
+        const items = await listCodeupBranchesCached(ctx, repoId, {
           search: q.search?.trim() || undefined,
           page: Math.max(1, Number(q.page) || 1),
-          perPage: Math.min(100, Math.max(1, Number(q.perPage) || 50))
+          perPage: Math.min(100, Math.max(1, Number(q.perPage) || 50)),
+          refresh: parseForceRefresh(q.refresh)
         })
         return { items }
       } catch (err) {

@@ -103,6 +103,21 @@ docker compose exec proj-manager pnpm db:seed
 - 成员云效 PAT、云账号密钥、服务器密码、微信小程序 `AppSecret` 及华为云 OBS AK/SK 均使用 **AES-256-GCM** 加密存储，列表接口仅返回掩码。
 - 生产模式下若未设置 `JWT_SECRET`，服务端将拒绝启动。
 
+## 研发周报 PDF 与大模型配置
+
+- **研发团队周报 PDF**：在「双周迭代 → 导出 / 周报」选中具体迭代后打开（需 `weekly:export` 权限）。默认按北京时间近 7 天滚动统计，支持切换整个迭代、规则归纳 / AI 归纳双模式、在线预览编辑及 PDFKit 离线中文导出（无需安装浏览器）。
+- **大模型多套配置**：在「系统管理 → 大模型配置」（`system:model:manage` 权限）维护多套大模型接入配置并指定全局唯一主配置，支持阿里云百炼按量付费模型目录拉取与连接测试，API Key 采用 AES-256-GCM 加密存储且不回显。
+- **可选环境变量**：
+  - `WEEKLY_AI_URL` / `WEEKLY_AI_MODEL` / `WEEKLY_AI_KEY`：无页面配置时的 OpenAI 兼容模型兜底配置；
+  - `WEEKLY_PROJECT_GROUPS`：可选 JSON，按项目 ID 自定义二级归类，如 `{"123":["核心产品线","示例项目"]}`；
+  - `HELP_PDF_FONT_PATH`：可选中文字体路径（周报与帮助中心 PDF 导出共用，默认自动探测系统字体）。
+- **容器打印自检**：`docker compose exec -T proj-manager node apps/server/dist/modules/weekly/print-check.js`。
+
+## Redis 缓存（云效加速）
+
+- 云效服务部署与代码管理支持接入 Redis 持久化分层快照缓存（默认 15 号库），并启用活跃用户后台增量热同步（运行态 60 秒、目录与代码库 5 分钟轻量探测）。
+- 本地开发默认连接 `127.0.0.1:6379/15`；生产环境可在 `.env.production` 配置 `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` / `REDIS_DB`（或 `REDIS_URL`），未配置或不可用时自动无缝降级为进程内存缓存，状态可在 `/api/health` 查看。
+
 ## 开源协议
 
 基于 [MIT License](./LICENSE) 开源。

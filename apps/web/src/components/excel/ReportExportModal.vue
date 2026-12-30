@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CopyDocument, Download } from '@element-plus/icons-vue'
 import { excelApi, type WorkItemQueryParams } from '@/api'
+import { useAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/clipboard'
+import WeeklyReportPanel from './WeeklyReportPanel.vue'
 import AppDrawer from '@/components/common/AppDrawer.vue'
 
+const auth = useAuthStore()
 const props = defineProps<{
   modelValue: boolean
+  weekly?: boolean
+  filtered?: boolean
   sprintId?: number | 'unscheduled' | 'all'
   sprintLabel?: string
   filters?: WorkItemQueryParams
@@ -17,7 +22,9 @@ const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
 }>()
 
-const activeTab = ref<'markdown' | 'excel'>('markdown')
+const standard = computed(() => auth.can('work_item:export'))
+const showWeekly = computed(() => props.weekly && typeof props.sprintId === 'number' && auth.can('weekly:export'))
+const activeTab = ref<'markdown' | 'excel' | 'weekly'>('markdown')
 const generating = ref(false)
 const downloading = ref(false)
 const markdown = ref('')
@@ -36,6 +43,7 @@ function exportFilters(): WorkItemQueryParams {
 
 let generation = 0
 async function generateMarkdown() {
+  if (!standard.value) return
   const current = ++generation
   markdown.value = ''
   itemCount.value = 0
@@ -58,12 +66,23 @@ async function generateMarkdown() {
 watch(
   () => props.modelValue,
   (open) => {
-    if (open) {
+    if (!open) {
+      generation++
+      generating.value = false
+    } else {
       form.title = ''
-      generateMarkdown()
+      if (showWeekly.value) activeTab.value = 'weekly'
+      else if (activeTab.value === 'weekly') activeTab.value = 'markdown'
+      if (activeTab.value === 'markdown') generateMarkdown()
+      else markdown.value = ''
     }
-  }
+  },
+  { immediate: true }
 )
+
+watch(activeTab, tab => {
+  if (props.modelValue && tab === 'markdown' && !markdown.value && !generating.value) generateMarkdown()
+})
 
 async function copyMarkdown() {
   if (!markdown.value) return
@@ -76,6 +95,7 @@ async function copyMarkdown() {
 }
 
 async function handleDownloadExcel() {
+  if (!standard.value) return
   downloading.value = true
   try {
     await excelApi.downloadExcel(exportFilters())
@@ -93,8 +113,16 @@ async function handleDownloadExcel() {
     size="lg"
     @update:model-value="emit('update:modelValue', $event)"
   >
+    <template v-if="showWeekly && auth.can('system:model:manage')" #header-extra>
+      <router-link class="text-sm text-blue-600" to="/system/model" target="_blank">大模型配置 ↗</router-link>
+    </template>
     <el-tabs v-model="activeTab">
-      <el-tab-pane label="日报 / 周报 Markdown 摘要" name="markdown">
+      <el-tab-pane v-if="showWeekly && typeof sprintId === 'number'" label="研发团队周报 PDF" name="weekly">
+        <WeeklyReportPanel
+          v-if="modelValue" :key="sprintId" :sprint-id="sprintId" :filters="filters" :filtered="filtered"
+        />
+      </el-tab-pane>
+      <el-tab-pane v-if="standard" label="日报 / 周报 Markdown 摘要" name="markdown">
         <div class="space-y-3">
           <div class="flex flex-wrap items-center gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
             <div class="flex items-center gap-2 text-xs">
@@ -131,7 +159,7 @@ async function handleDownloadExcel() {
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="导出标准 Excel (.xlsx)" name="excel">
+      <el-tab-pane v-if="standard" label="导出标准 Excel (.xlsx)" name="excel">
         <div class="py-8 text-center space-y-3">
           <div class="text-sm font-semibold text-slate-800">
             导出「{{ sprintLabel || '当前筛选范围' }}」为标准排期 Excel 表格

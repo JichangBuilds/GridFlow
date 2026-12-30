@@ -269,6 +269,14 @@
               </template>
             </div>
 
+            <!-- Product Materials (Passcode-protected downloads) -->
+            <PublicProductDocsList
+              :unlocked="unlocked"
+              :document-count="prod.documentCount"
+              :documents="prod.documents"
+              @request-unlock="openUnlockModal"
+            />
+
             <!-- Mini-Program Bottom Strip -->
             <div class="miniapp-row">
               <div class="miniapp-left">
@@ -369,8 +377,8 @@
           ✕
         </button>
         <div class="modal-kicker">INTERNAL ACCESS · 内部口令解锁</div>
-        <h3 id="unlockTitle" class="modal-title">查看演示账号与密码</h3>
-        <p class="modal-desc">验证通过后将记住 7 天登录态，期间无需重复输入。</p>
+        <h3 id="unlockTitle" class="modal-title">查看演示账密与产品资料</h3>
+        <p class="modal-desc">验证通过后将解锁演示账号密码及各产线产品资料下载，7 天内免重复输入。</p>
 
         <form @submit.prevent="submitUnlock">
           <input
@@ -450,6 +458,7 @@ import gridflowLogo from '@/assets/gridflow-logo.svg'
 import ThemeModeMenu from '@/components/common/ThemeModeMenu.vue'
 import { useUiPreferences } from '@/composables/useUiPreferences'
 import { buildDemoPrefillUrl } from '@/utils/demo-prefill'
+import PublicProductDocsList from '@/components/demo/PublicProductDocsList.vue'
 import QrPlaceholder from './QrPlaceholder.vue'
 
 const { isDark } = useUiPreferences()

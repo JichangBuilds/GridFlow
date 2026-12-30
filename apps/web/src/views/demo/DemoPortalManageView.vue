@@ -17,23 +17,30 @@ import {
   TopRight,
   Upload
 } from '@element-plus/icons-vue'
-import type {
-  DemoAuditLogDTO,
-  DemoCompanyProfileDTO,
-  DemoCredentialMode,
-  DemoCredentialTestResultDTO,
-  DemoHealthLogDTO,
-  DemoHealthStatusDTO,
-  DemoPortalProductDTO,
-  DemoPortalTheme,
-  DemoSubLink,
-  DemoValuePoint
+import {
+  DEMO_DOC_UPLOAD_DEFAULT_MAX_MB,
+  DEMO_DOC_UPLOAD_MAX_MAX_MB,
+  DEMO_DOC_UPLOAD_MIN_MAX_MB,
+  type DemoAuditLogDTO,
+  type DemoCompanyProfileDTO,
+  type DemoCredentialMode,
+  type DemoCredentialTestResultDTO,
+  type DemoHealthLogDTO,
+  type DemoHealthStatusDTO,
+  type DemoPortalProductDTO,
+  type DemoPortalTheme,
+  type DemoSubLink,
+  type DemoValuePoint
 } from '@proj-manager/shared'
 import { demoPortalApi } from '@/api/demo-portal'
 import { useAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/clipboard'
 import AppDrawer from '@/components/common/AppDrawer.vue'
 import AppDialog from '@/components/common/AppDialog.vue'
+import DemoProductDocsEditor, {
+  type DemoProductDocDraft
+} from '@/components/demo/DemoProductDocsEditor.vue'
+import DemoProductDocsDrawer from '@/components/demo/DemoProductDocsDrawer.vue'
 
 const auth = useAuthStore()
 const canManage = computed(() => auth.can('demo:portal:manage'))
@@ -59,6 +66,7 @@ const company = ref<DemoCompanyProfileDTO>({
 })
 const hasAccessCode = ref(false)
 const alertWebhookUrl = ref('')
+const docUploadMaxMb = ref(DEMO_DOC_UPLOAD_DEFAULT_MAX_MB)
 const healthSnapshot = ref<Record<string, DemoHealthStatusDTO>>({})
 const healthLogs = ref<DemoHealthLogDTO[]>([])
 const auditLogs = ref<DemoAuditLogDTO[]>([])
@@ -178,6 +186,7 @@ async function loadBootstrap() {
     company.value = data.company
     hasAccessCode.value = data.security.hasAccessCode
     alertWebhookUrl.value = data.security.alertWebhookUrl || ''
+    docUploadMaxMb.value = data.security.docUploadMaxMb || DEMO_DOC_UPLOAD_DEFAULT_MAX_MB
     healthSnapshot.value = data.healthSnapshot
     healthLogs.value = data.healthLogs
     auditLogs.value = data.auditLogs
@@ -260,6 +269,15 @@ const testingCredential = ref(false)
 const credentialTestResult = ref<DemoCredentialTestResultDTO | null>(null)
 const uploadingQr = ref(false)
 const qrFileInputRef = ref<HTMLInputElement | null>(null)
+const productDocsEditorRef = ref<InstanceType<typeof DemoProductDocsEditor> | null>(null)
+
+const docsDrawerOpen = ref(false)
+const docsDrawerProduct = ref<DemoPortalProductDTO | null>(null)
+
+function openProductDocsDrawer(row: DemoPortalProductDTO) {
+  docsDrawerProduct.value = row
+  docsDrawerOpen.value = true
+}
 
 const productForm = reactive({
   code: '',
@@ -286,6 +304,7 @@ const productForm = reactive({
   miniappName: '',
   miniappDesc: '',
   miniappQrUrl: '',
+  documents: [] as DemoProductDocDraft[],
   sortOrder: 10,
   isEnabled: true
 })
@@ -323,6 +342,7 @@ function openCreateProductDrawer() {
     miniappName: '',
     miniappDesc: '',
     miniappQrUrl: '',
+    documents: [],
     sortOrder: maxSort > 0 ? maxSort + 10 : 10,
     isEnabled: true
   })
@@ -357,6 +377,18 @@ function openEditProductDrawer(row: DemoPortalProductDTO) {
     miniappName: row.miniappName,
     miniappDesc: row.miniappDesc,
     miniappQrUrl: row.miniappQrUrl,
+    documents: (row.documents || []).map((doc) => ({
+      _uid: `saved-${doc.id}`,
+      id: doc.id,
+      title: doc.title,
+      fileName: doc.fileName,
+      fileExt: doc.fileExt,
+      fileSize: doc.fileSize,
+      contentType: doc.contentType,
+      obsConfigId: doc.obsConfigId,
+      obsKey: doc.obsKey,
+      sortOrder: doc.sortOrder
+    })),
     sortOrder: row.sortOrder,
     isEnabled: row.isEnabled
   })
@@ -436,6 +468,21 @@ async function submitProductDrawer() {
     ElMessage.warning('产品全称与 PC 演示主地址不能为空')
     return
   }
+  if (productDocsEditorRef.value?.hasUploading) {
+    ElMessage.warning('仍有产品文档附件正在上传中，请稍候完成再保存')
+    return
+  }
+  for (let i = 0; i < productForm.documents.length; i++) {
+    const doc = productForm.documents[i]
+    if (!doc.title.trim()) {
+      ElMessage.warning(`第 ${i + 1} 份产品文档尚未填写自定义名称`)
+      return
+    }
+    if (!doc.obsKey || !doc.fileName) {
+      ElMessage.warning(`产品文档「${doc.title.trim()}」尚未上传对应的附件`)
+      return
+    }
+  }
 
   const payload = {
     theme: productForm.theme,
@@ -463,6 +510,17 @@ async function submitProductDrawer() {
     miniappName: productForm.miniappName.trim(),
     miniappDesc: productForm.miniappDesc.trim(),
     miniappQrUrl: productForm.miniappQrUrl.trim(),
+    documents: productForm.documents.map((doc, idx) => ({
+      ...(doc.id ? { id: doc.id } : {}),
+      title: doc.title.trim(),
+      fileName: doc.fileName,
+      fileExt: doc.fileExt,
+      fileSize: doc.fileSize,
+      contentType: doc.contentType,
+      obsConfigId: doc.obsConfigId ?? null,
+      obsKey: doc.obsKey,
+      sortOrder: idx * 10
+    })),
     sortOrder: productForm.sortOrder,
     isEnabled: productForm.isEnabled
   }
@@ -654,12 +712,14 @@ const securitySaving = ref(false)
 const testingWebhook = ref(false)
 const securityForm = reactive({
   newAccessCode: '',
-  alertWebhookUrl: ''
+  alertWebhookUrl: '',
+  docUploadMaxMb: DEMO_DOC_UPLOAD_DEFAULT_MAX_MB
 })
 
 function openSecurityDialog() {
   securityForm.newAccessCode = ''
   securityForm.alertWebhookUrl = alertWebhookUrl.value
+  securityForm.docUploadMaxMb = docUploadMaxMb.value
   securityDialogOpen.value = true
 }
 
@@ -683,7 +743,8 @@ async function submitSecurityDialog() {
   try {
     const res = await demoPortalApi.updateSecurity({
       newAccessCode: securityForm.newAccessCode.trim() || undefined,
-      alertWebhookUrl: securityForm.alertWebhookUrl.trim()
+      alertWebhookUrl: securityForm.alertWebhookUrl.trim(),
+      docUploadMaxMb: securityForm.docUploadMaxMb
     })
     ElMessage.success(res.changed.length > 0 ? `已更新：${res.changed.join('、')}` : '安全配置已保存')
     securityDialogOpen.value = false
@@ -748,7 +809,7 @@ const qrPreviewOpen = computed({
             公司资料
           </el-button>
           <el-button v-if="canManage" size="small" :icon="Key" @click="openSecurityDialog">
-            口令与告警
+            口令与设置
           </el-button>
           <el-button
             v-if="canManage"
@@ -872,6 +933,18 @@ const qrPreviewOpen = computed({
             :class="hasAccessCode ? 'text-emerald-700' : 'text-amber-600'"
           >
             {{ hasAccessCode ? '已启用保护' : '未配置' }}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          class="sum-inline-link"
+          :disabled="!canManage"
+          @click="canManage && openSecurityDialog()"
+        >
+          <span class="sum-label">文档上限</span>
+          <span class="font-mono-code text-xs font-medium text-slate-700">
+            {{ docUploadMaxMb }} MB
           </span>
         </button>
 
@@ -1007,6 +1080,7 @@ const qrPreviewOpen = computed({
           >
             <el-option label="口令解锁成功" value="UNLOCK" />
             <el-option label="口令校验失败" value="UNLOCK_FAIL" />
+            <el-option label="产品文档下载" value="DOC_DOWNLOAD" />
           </el-select>
           <div class="filter-count">
             最近 <strong class="font-mono-code text-slate-800">{{ filteredAuditLogs.length }}</strong>
@@ -1027,13 +1101,14 @@ const qrPreviewOpen = computed({
             <table class="pm-grid-table">
               <thead>
                 <tr>
-                  <th style="width: 24%">产品线 / 定位</th>
-                  <th style="width: 21%">PC 演示入口</th>
-                  <th style="width: 15%">演示凭据</th>
-                  <th style="width: 15%">微信小程序</th>
-                  <th style="width: 11%">环境探活</th>
-                  <th style="width: 6%">状态</th>
-                  <th style="width: 8%">操作</th>
+                  <th style="width: 22%">产品线 / 定位</th>
+                  <th style="width: 19%">PC 演示入口</th>
+                  <th style="width: 14%">演示凭据</th>
+                  <th style="width: 10%">产品资料</th>
+                  <th style="width: 14%">微信小程序</th>
+                  <th style="width: 10%">环境探活</th>
+                  <th style="width: 5%">状态</th>
+                  <th style="width: 6%">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -1154,6 +1229,32 @@ const qrPreviewOpen = computed({
                     </div>
                   </td>
 
+                  <!-- 产品资料 -->
+                  <td class="pm-grid-cell">
+                    <div class="cell-stack">
+                      <button
+                        type="button"
+                        class="doc-count-btn"
+                        @click="openProductDocsDrawer(row)"
+                      >
+                        <el-icon :size="12"><Document /></el-icon>
+                        <span v-if="row.documents.length > 0">
+                          <strong class="font-mono-code">{{ row.documents.length }}</strong> 份资料
+                        </span>
+                        <span v-else class="text-slate-400">
+                          {{ canManage ? '上传资料' : '暂无资料' }}
+                        </span>
+                      </button>
+                      <span
+                        v-if="row.documents.length > 0"
+                        class="cell-sub truncate"
+                        :title="row.documents.map((d) => d.title).join('、')"
+                      >
+                        {{ row.documents[0].title }}
+                      </span>
+                    </div>
+                  </td>
+
                   <!-- 微信小程序 -->
                   <td class="pm-grid-cell">
                     <div class="qr-cell">
@@ -1262,7 +1363,7 @@ const qrPreviewOpen = computed({
                 </tr>
 
                 <tr v-if="filteredProducts.length === 0">
-                  <td colspan="7" class="empty-td">
+                  <td colspan="8" class="empty-td">
                     {{ hasProductFilters ? '暂无符合筛选条件的演示产品线' : '暂未添加演示产品线，点击右上角「新增产品线」开始配置' }}
                   </td>
                 </tr>
@@ -1377,7 +1478,9 @@ const qrPreviewOpen = computed({
                           ? { color: '#15803d', backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' }
                           : row.action === 'UNLOCK_FAIL'
                             ? { color: '#b91c1c', backgroundColor: '#fef2f2', borderColor: '#fecaca' }
-                            : { color: '#475569', backgroundColor: '#f1f5f9', borderColor: '#cbd5e1' }
+                            : row.action === 'DOC_DOWNLOAD'
+                              ? { color: '#1d4ed8', backgroundColor: '#eff6ff', borderColor: '#bfdbfe' }
+                              : { color: '#475569', backgroundColor: '#f1f5f9', borderColor: '#cbd5e1' }
                       "
                     >
                       <span
@@ -1388,7 +1491,9 @@ const qrPreviewOpen = computed({
                               ? '#16a34a'
                               : row.action === 'UNLOCK_FAIL'
                                 ? '#dc2626'
-                                : '#64748b'
+                                : row.action === 'DOC_DOWNLOAD'
+                                  ? '#2563eb'
+                                  : '#64748b'
                         }"
                       />
                       {{
@@ -1396,7 +1501,9 @@ const qrPreviewOpen = computed({
                           ? '口令解锁成功'
                           : row.action === 'UNLOCK_FAIL'
                             ? '口令校验失败'
-                            : row.action
+                            : row.action === 'DOC_DOWNLOAD'
+                              ? '产品文档下载'
+                              : row.action
                       }}
                     </span>
                   </td>
@@ -1454,7 +1561,7 @@ const qrPreviewOpen = computed({
           <div class="drawer-section-title">基础展示信息</div>
           <div class="grid grid-cols-3 gap-3">
             <el-form-item label="产品全称" required>
-              <el-input v-model="productForm.productName" placeholder="如：医学装备全生命周期管理系统" />
+              <el-input v-model="productForm.productName" placeholder="如：核心业务管理系统" />
             </el-form-item>
             <el-form-item label="产品唯一编码" required>
               <el-input
@@ -1464,7 +1571,7 @@ const qrPreviewOpen = computed({
               />
             </el-form-item>
             <el-form-item label="角标序号">
-              <el-input v-model="productForm.indexLabel" placeholder="如：01 · HOSPITAL LINE" />
+              <el-input v-model="productForm.indexLabel" placeholder="如：01 · CORE LINE" />
             </el-form-item>
           </div>
 
@@ -1730,7 +1837,7 @@ const qrPreviewOpen = computed({
         </div>
 
         <!-- 分区 3：微信小程序 -->
-        <div class="drawer-section mb-0">
+        <div class="drawer-section">
           <div class="drawer-section-title">配套微信小程序体验码</div>
           <div class="miniapp-drawer-grid">
             <div class="qr-upload-col">
@@ -1787,6 +1894,21 @@ const qrPreviewOpen = computed({
               </el-form-item>
             </div>
           </div>
+        </div>
+
+        <!-- 分区 4：产品相关文档 -->
+        <div class="drawer-section mb-0">
+          <div class="drawer-section-title">
+            产品相关文档（PPT / 方案书 / 宣传手册 / 图片 · 门户口令解锁后可下载）
+          </div>
+          <DemoProductDocsEditor
+            ref="productDocsEditorRef"
+            v-model="productForm.documents"
+            :disabled="!canManage"
+            :max-upload-mb="docUploadMaxMb"
+            :can-manage-settings="canManage"
+            @open-upload-settings="openSecurityDialog"
+          />
         </div>
       </el-form>
 
@@ -1936,8 +2058,8 @@ const qrPreviewOpen = computed({
     <!-- ====================================================================== -->
     <AppDialog
       v-model="securityDialogOpen"
-      title="访问口令与探活告警"
-      subtitle="内部人员在 /demo 输入口令解锁查看账密（7 天免重输）；环境连续探活异常时推送群告警"
+      title="口令、告警与上传设置"
+      subtitle="管理内部解锁口令（保护账密与产品资料）、探活异常告警及产品文档单文件上传大小上限"
       size="sm"
       mode="form"
     >
@@ -1963,7 +2085,7 @@ const qrPreviewOpen = computed({
           />
         </el-form-item>
 
-        <el-form-item label="钉钉 / 企业微信探活异常告警 Webhook" class="mb-0">
+        <el-form-item label="钉钉 / 企业微信探活异常告警 Webhook">
           <div class="flex items-center gap-2 w-full">
             <el-input
               v-model="securityForm.alertWebhookUrl"
@@ -1981,6 +2103,39 @@ const qrPreviewOpen = computed({
             >
               测试发送
             </el-button>
+          </div>
+        </el-form-item>
+
+        <el-form-item class="mb-0">
+          <template #label>
+            <div class="inline-label-row">
+              <span>产品文档单文件上传上限（MB）</span>
+              <span class="text-[11px] text-slate-400">
+                范围 {{ DEMO_DOC_UPLOAD_MIN_MAX_MB }}~{{ DEMO_DOC_UPLOAD_MAX_MAX_MB }} MB，修改后即时生效
+              </span>
+            </div>
+          </template>
+          <div class="flex items-center gap-2 flex-wrap w-full">
+            <el-input-number
+              v-model="securityForm.docUploadMaxMb"
+              :min="DEMO_DOC_UPLOAD_MIN_MAX_MB"
+              :max="DEMO_DOC_UPLOAD_MAX_MAX_MB"
+              :step="10"
+              controls-position="right"
+              style="width: 132px"
+            />
+            <div class="flex items-center gap-1">
+              <el-button
+                v-for="preset in [50, 100, 200, 500]"
+                :key="preset"
+                size="small"
+                :type="securityForm.docUploadMaxMb === preset ? 'primary' : 'default'"
+                plain
+                @click="securityForm.docUploadMaxMb = preset"
+              >
+                {{ preset }}MB
+              </el-button>
+            </div>
           </div>
         </el-form-item>
       </el-form>
@@ -2012,6 +2167,15 @@ const qrPreviewOpen = computed({
         </p>
       </div>
     </AppDialog>
+    <!-- 抽屉 3：产线产品文档资料快捷管理 -->
+    <DemoProductDocsDrawer
+      v-model="docsDrawerOpen"
+      :product="docsDrawerProduct"
+      :can-manage="canManage"
+      :max-upload-mb="docUploadMaxMb"
+      @saved="loadBootstrap"
+      @open-upload-settings="openSecurityDialog"
+    />
   </div>
 </template>
 
@@ -2600,5 +2764,27 @@ const qrPreviewOpen = computed({
   flex-wrap: wrap;
   gap: 8px 18px;
   color: var(--status-success-fg);
+}
+
+.doc-count-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+
+.doc-count-btn:hover {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
 }
 </style>

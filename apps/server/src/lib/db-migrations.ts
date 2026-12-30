@@ -2940,5 +2940,100 @@ CREATE TABLE IF NOT EXISTS \`asset_database_snippets\` (
     postMigrateSql: [
       `UPDATE \`demo_portal_products\` SET \`tenant_name\` = '' WHERE \`code\` = 'core-app' AND \`tenant_name\` = '示例演示租户'`
     ]
+  },
+  {
+    id: '20261227_032_model_configs',
+    description: '新增大模型多套配置表 model_configs，支持列表管理、加密凭据托管与唯一主配置切换',
+    tables: [
+      {
+        name: 'model_configs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`model_configs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`name\` VARCHAR(100) NOT NULL,
+  \`provider\` VARCHAR(32) NOT NULL DEFAULT 'bailian',
+  \`enabled\` BOOLEAN NOT NULL DEFAULT true,
+  \`is_primary\` BOOLEAN NOT NULL DEFAULT false,
+  \`primary_slot\` INTEGER NULL,
+  \`region\` VARCHAR(32) NOT NULL DEFAULT 'cn-beijing',
+  \`workspace\` VARCHAR(64) NOT NULL DEFAULT '',
+  \`model\` VARCHAR(128) NOT NULL DEFAULT 'qwen-plus',
+  \`api_key_enc\` TEXT NULL,
+  \`last_test_at\` DATETIME(3) NULL,
+  \`last_test_ok\` BOOLEAN NULL,
+  \`last_test_message\` TEXT NULL,
+  \`remark\` TEXT NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  UNIQUE INDEX \`model_configs_primary_slot_key\`(\`primary_slot\`),
+  INDEX \`model_configs_is_primary_idx\`(\`is_primary\`),
+  INDEX \`model_configs_enabled_idx\`(\`enabled\`),
+  PRIMARY KEY (\`id\`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'name', definitionSql: "VARCHAR(100) NOT NULL DEFAULT ''" },
+          { name: 'provider', definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'bailian'" },
+          { name: 'enabled', definitionSql: 'BOOLEAN NOT NULL DEFAULT true' },
+          { name: 'is_primary', definitionSql: 'BOOLEAN NOT NULL DEFAULT false' },
+          { name: 'primary_slot', definitionSql: 'INTEGER NULL' },
+          { name: 'region', definitionSql: "VARCHAR(32) NOT NULL DEFAULT 'cn-beijing'" },
+          { name: 'workspace', definitionSql: "VARCHAR(64) NOT NULL DEFAULT ''" },
+          { name: 'model', definitionSql: "VARCHAR(128) NOT NULL DEFAULT 'qwen-plus'" },
+          { name: 'api_key_enc', definitionSql: 'TEXT NULL' },
+          { name: 'last_test_at', definitionSql: 'DATETIME(3) NULL' },
+          { name: 'last_test_ok', definitionSql: 'BOOLEAN NULL' },
+          { name: 'last_test_message', definitionSql: 'TEXT NULL' },
+          { name: 'remark', definitionSql: 'TEXT NULL' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ]
+  },
+  {
+    id: '20261230_033_demo_portal_product_docs',
+    description: '新增产品演示门户产品文档附件表 demo_portal_product_docs，支持自定义文档名、排序与华为云 OBS 托管下载',
+    tables: [
+      {
+        name: 'demo_portal_product_docs',
+        createSql: `
+CREATE TABLE IF NOT EXISTS \`demo_portal_product_docs\` (
+  \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+  \`product_id\` INTEGER NOT NULL,
+  \`title\` VARCHAR(120) NOT NULL,
+  \`file_name\` VARCHAR(255) NOT NULL,
+  \`file_ext\` VARCHAR(16) NOT NULL DEFAULT '',
+  \`file_size\` INTEGER NOT NULL DEFAULT 0,
+  \`content_type\` VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+  \`obs_config_id\` INTEGER NULL,
+  \`obs_key\` VARCHAR(512) NOT NULL,
+  \`sort_order\` INTEGER NOT NULL DEFAULT 0,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+  INDEX \`demo_portal_product_docs_product_id_sort_order_id_idx\`(\`product_id\`, \`sort_order\`, \`id\`),
+  PRIMARY KEY (\`id\`),
+  CONSTRAINT \`demo_portal_product_docs_product_id_fkey\` FOREIGN KEY (\`product_id\`) REFERENCES \`demo_portal_products\`(\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+        `.trim(),
+        columns: [
+          { name: 'id', definitionSql: 'INTEGER NOT NULL AUTO_INCREMENT' },
+          { name: 'product_id', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'title', definitionSql: "VARCHAR(120) NOT NULL DEFAULT ''" },
+          { name: 'file_name', definitionSql: "VARCHAR(255) NOT NULL DEFAULT ''" },
+          { name: 'file_ext', definitionSql: "VARCHAR(16) NOT NULL DEFAULT ''" },
+          { name: 'file_size', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'content_type', definitionSql: "VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream'" },
+          { name: 'obs_config_id', definitionSql: 'INTEGER NULL' },
+          { name: 'obs_key', definitionSql: "VARCHAR(512) NOT NULL DEFAULT ''" },
+          { name: 'sort_order', definitionSql: 'INTEGER NOT NULL DEFAULT 0' },
+          { name: 'created_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' },
+          { name: 'updated_at', definitionSql: 'DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)' }
+        ]
+      }
+    ]
   }
 ]

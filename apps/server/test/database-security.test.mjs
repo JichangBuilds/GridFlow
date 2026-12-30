@@ -65,26 +65,28 @@ test('草稿及更新仅允许原目标复用旧密文，清空值不回填，�
   const updated = draftTarget({ ...draft, port: 3307, password: makeSecret(), sshPassword: makeSecret() }, old, superAdmin)
   assert.ok(updated.password !== password && updated.sshPassword !== sshPassword)
   assert.equal(draftTarget(direct, null, reader).restrictSchema, true)
+  configure(t, { NODE_ENV: 'production' })
+  assert.equal(draftTarget({ ...direct, env: 'PROD', databaseName: null }, null, superAdmin).restrictSchema, false)
+  assert.equal(draftTarget({ ...direct, env: 'PROD' }, null, { ...reader, permissions: ['asset:database:view', 'asset:database:production'] }).restrictSchema, true)
 })
 
-test('生产连接按环境与目标精确匹配，强制 TLS 和证书域名，禁止关闭验证', t => {
-  configure(t, { NODE_ENV: 'production', ASSET_DB_ALLOWED_TARGETS: '', ASSET_DB_TLS_NAMES: '{}' })
-  assert.equal(databaseCreateSchema.parse({ name: '示例', ...direct, useSsl: undefined }).useSsl, true)
-  assert.throws(() => validateTransport(direct), isDenied)
-  env.ASSET_DB_ALLOWED_TARGETS = 'TEST/db.example.org:3306,PROD/192.0.2.9:3306'
+test('数据库连接支持自由开关 TLS；启用 TLS 时仍严格校验证书与 IP 证书域名映射', t => {
+  configure(t, { NODE_ENV: 'production', ASSET_DB_TLS_NAMES: '{}' })
+  assert.equal(databaseCreateSchema.parse({ name: '示例', ...direct, useSsl: undefined }).useSsl, false)
   assert.equal(validateTransport(direct), direct.host)
-  assert.throws(() => validateTransport({ ...direct, env: 'PROD' }), isDenied)
-  assert.throws(() => validateTransport({ ...direct, port: 3307 }), isDenied)
-  assert.throws(() => validateTransport({ ...direct, useSsl: false }), invalid)
+  assert.equal(validateTransport({ ...direct, env: 'PROD' }), direct.host)
+  assert.equal(validateTransport({ ...direct, port: 3307 }), direct.host)
+  assert.equal(validateTransport({ ...direct, useSsl: false }), direct.host)
   const ip = { ...direct, env: 'PROD', host: '192.0.2.9' }
+  assert.equal(validateTransport({ ...ip, useSsl: false }), ip.host)
+  assert.equal(validateBinding(null, { ...ip, useSsl: false }, {}, superAdmin), false)
   assert.throws(() => validateTransport(ip), invalid)
   env.ASSET_DB_TLS_NAMES = JSON.stringify({ '192.0.2.9:3306': 'db.example.org' })
   assert.equal(validateTransport(ip), 'db.example.org')
-  assert.throws(() => validateBinding(null, { ...ip, useSsl: false }, {}, superAdmin), invalid)
 })
 
-test('沿用台账 SSH 登录和自定义跳板机，数据库白名单仍在建立隧道前检查', async t => {
-  configure(t, { NODE_ENV: 'production', ASSET_DB_ALLOWED_TARGETS: '' })
+test('沿用台账 SSH 登录和自定义跳板机，开启 TLS 时的传输校验仍在建立隧道前检查', async t => {
+  configure(t, { NODE_ENV: 'production', ASSET_DB_TLS_NAMES: '{}' })
   const hosts = []
   t.mock.method(Client.prototype, 'connect', function ({ host }) {
     hosts.push(host)
@@ -101,10 +103,9 @@ test('沿用台账 SSH 登录和自定义跳板机，数据库白名单仍在建
   assert.equal(ctx.connectedHost, ctx.internalIp)
   const target = { ...direct, connectionMode: 'SSH_CUSTOM', sshHost: 'jump.example.org',
     sshAccount: 'tunnel', sshPassword: makeSecret() }
-  await assert.rejects(withDatabaseTransport(target, () => assert.fail()), isDenied)
+  await assert.rejects(withDatabaseTransport({ ...target, host: '192.0.2.9', useSsl: true }, () => assert.fail()), invalid)
   assert.deepEqual(hosts, [ctx.internalIp])
-  env.ASSET_DB_ALLOWED_TARGETS = 'TEST/db.example.org:3306'
-  const result = await withDatabaseTransport(target, async resolved => resolved)
+  const result = await withDatabaseTransport({ ...target, host: '192.0.2.9', useSsl: false }, async resolved => resolved)
   assert.equal(result.usedSshTunnel, true)
   assert.equal(result.tunnelStream.destroyed, true)
   assert.deepEqual(hosts, [ctx.internalIp, target.sshHost])
@@ -135,7 +136,9 @@ test('结果脱敏校验原始列与别名，受限连接隐藏来源不明的�
     assert.equal(protectedValue('value', { orgName: 'display', name }, true), ASSET_SECRET_MASK)
   }
   assert.equal(protectedValue('derived', { name: 'label', orgName: '' }, true), ASSET_SECRET_MASK)
+  assert.equal(protectedValue('derived', { name: 'label', orgName: '' }, false), 'derived')
   assert.equal(protectedValue({ key: 'value' }, { name: 'record', orgName: 'record' }, true), ASSET_SECRET_MASK)
+  assert.deepEqual(protectedValue({ key: 'value' }, { name: 'record', orgName: 'record' }, false), { key: 'value' })
   assert.equal(protectedValue(Buffer.from('data'), { name: 'data', orgName: 'data' }, true), ASSET_SECRET_MASK)
   assert.equal(protectedValue('ok', { name: 'label', orgName: 'label' }, true), 'ok')
   assert.equal(protectedValue(5, { name: 'count', orgName: '' }, true), 5)

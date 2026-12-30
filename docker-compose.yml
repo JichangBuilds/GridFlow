@@ -11,16 +11,13 @@ services:
     image: proj-manager:latest
     container_name: proj-manager
     restart: unless-stopped
-    ports:
-      - "${APP_PORT:-3001}:3001"
+    network_mode: host
     env_file:
       - .env.production
     environment:
       NODE_ENV: production
-      PORT: 3001
+      PORT: ${APP_PORT:-3001}
       HOST: 0.0.0.0
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     logging:
       driver: json-file
       options:

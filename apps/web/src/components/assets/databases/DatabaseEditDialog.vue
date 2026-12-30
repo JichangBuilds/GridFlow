@@ -47,7 +47,6 @@ const auth = useAuthStore()
 const workspace = useWorkspaceStore()
 const assets = useAssetsStore()
 
-const productionBuild = import.meta.env.PROD
 const isEdit = computed(() => Boolean(props.initial?.id))
 const servers = ref<AssetServerDTO[]>([])
 const services = ref<AssetServiceDTO[]>([])
@@ -74,7 +73,7 @@ const form = reactive({
   databaseName: props.initial?.databaseName ?? '',
   username: props.initial?.username ?? '',
   password: '',
-  useSsl: productionBuild || (props.initial?.useSsl ?? true),
+  useSsl: props.initial?.useSsl ?? false,
   connectionMode: (props.initial?.connectionMode ?? 'DIRECT') as DatabaseConnectionMode,
   serverId: props.initial?.serverId ?? null as number | null,
   sshServerId: props.initial?.sshServerId ?? null as number | null,
@@ -117,7 +116,6 @@ watch(
   (next) => {
     if (next === 'PROD') {
       form.isReadOnly = true
-      form.useSsl = true
     }
   }
 )
@@ -402,7 +400,7 @@ async function handleSave() {
             <el-input-number v-model="form.port" :disabled="lockedTarget" :min="1" :max="65535" controls-position="right" class="w-full" />
           </el-form-item>
           <el-form-item label="业务库名 / Schema">
-            <el-input v-model="form.databaseName" :disabled="lockedTarget" placeholder="生产库及成员访问须指定唯一业务库" />
+            <el-input v-model="form.databaseName" :disabled="lockedTarget" placeholder="可选（普通成员访问须指定唯一业务库，超管留空可浏览整实例）" />
           </el-form-item>
           <el-form-item label="登录账号" required>
             <el-input v-model="form.username" :disabled="lockedTarget" placeholder="请输入专用最小权限账号" />
@@ -424,8 +422,8 @@ async function handleSave() {
           </el-form-item>
           <el-form-item label="TLS / SSL 传输加密">
             <div class="switch-row">
-              <el-switch v-model="form.useSsl" :disabled="lockedTarget || productionBuild || form.env === 'PROD'" />
-              <span class="switch-hint">{{ form.useSsl ? '校验证书链和主机名' : '仅限本地非生产环境' }}</span>
+              <el-switch v-model="form.useSsl" :disabled="lockedTarget" />
+              <span class="switch-hint">{{ form.useSsl ? '开启后校验证书链和主机名（公网直连建议开启）' : '未开启（内网直连或已走 SSH 隧道可关闭）' }}</span>
             </div>
           </el-form-item>
         </div>

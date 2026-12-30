@@ -376,7 +376,20 @@ function formatPackageDTO(row: {
   }
 }
 
-export async function appReleaseRoutes(app: FastifyInstance, prisma = defaultPrisma) {
+const LEGACY_HOSPITAL_ONLAUNCH_RACE_MAX_VERSION_CODE = 102
+const LEGACY_HOSPITAL_UPDATE_RESPONSE_DELAY_MS = 1500
+
+export interface AppReleaseRoutesOptions {
+  legacyHospitalDelayMs?: number
+}
+
+export async function appReleaseRoutes(
+  app: FastifyInstance,
+  prisma = defaultPrisma,
+  options: AppReleaseRoutesOptions = {}
+) {
+  const legacyHospitalDelayMs =
+    options.legacyHospitalDelayMs ?? LEGACY_HOSPITAL_UPDATE_RESPONSE_DELAY_MS
   const canView = { preHandler: [app.requirePermission('release:app:view')] }
   const canManage = { preHandler: [app.requirePermission('release:app:manage')] }
   const canOperatePackageLifecycle = {
@@ -1437,8 +1450,20 @@ export async function appReleaseRoutes(app: FastifyInstance, prisma = defaultPri
       channel,
       nativeVersionCode: q.nativeVersionCode,
       resourceVersionCode: q.resourceVersionCode,
+      deviceId: q.deviceId ?? null,
       packages: targetApp.packages
     })
+
+    // 兼容历史 <= 102 版本客户端：其 onLaunch 立即检查更新且无导航超时保护，
+    // 响应过快会导致首屏未就绪时 navigateTo 回调丢失死锁；延迟返回以等待首屏挂载完成。
+    if (
+      legacyHospitalDelayMs > 0 &&
+      q.resourceVersionCode <= LEGACY_HOSPITAL_ONLAUNCH_RACE_MAX_VERSION_CODE &&
+      data.hasUpdate &&
+      !data.silentUpdate
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, legacyHospitalDelayMs))
+    }
 
     return {
       code: 0,

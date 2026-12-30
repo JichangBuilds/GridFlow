@@ -18,7 +18,11 @@ ENV NODE_ENV=production \
     TZ=Asia/Shanghai \
     UV_USE_IO_URING=0
 
+# 云效使用缓存的 Alpine 基础镜像时也检查中文字体。
+RUN apk info -e font-noto-cjk >/dev/null || apk add --no-cache font-noto-cjk
+
 COPY apps ./apps
+RUN node apps/server/dist/modules/weekly/print-check.js
 
 EXPOSE 3001
 

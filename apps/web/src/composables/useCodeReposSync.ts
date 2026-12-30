@@ -10,8 +10,8 @@ import {
   writeSwrSnapshot
 } from '@/utils/yunxiao-swr-cache'
 
-const CODEUP_GROUPS_MAX_AGE_MS = 30 * 60_000
-const CODEUP_REPOS_MAX_AGE_MS = 10 * 60_000
+const CODEUP_GROUPS_MAX_AGE_MS = 60 * 60_000
+const CODEUP_REPOS_MAX_AGE_MS = 30 * 60_000
 
 export interface CodeReposQueryParams {
   groupId?: string
@@ -229,17 +229,17 @@ export function useCodeReposSync(options: {
     ])
   }
 
-  // 切回代码管理标签页时静默检测云效侧改动（如新建仓库、推送代码更新了最近活跃时间）
+  // 切回代码管理标签页时静默读取服务端 Redis 最新快照（由后端定时轻量探针热更新，避免穿透强刷云效）
   useYunxiaoVisibilitySync({
     isEnabled: () => bound.value && !loadingRepos.value && !loadingGroups.value && !backgroundSyncing.value,
     getLastSyncedAt: () => syncedAt.value,
     onCheckUpdates: async () => {
       await Promise.all([
-        loadCodeGroups({ forceRefresh: true, background: true }),
-        loadRepos({ forceRefresh: true, background: true })
+        loadCodeGroups({ forceRefresh: false, background: true }),
+        loadRepos({ forceRefresh: false, background: true })
       ])
     },
-    minIntervalMs: 15_000
+    minIntervalMs: 20_000
   })
 
   onUnmounted(() => {

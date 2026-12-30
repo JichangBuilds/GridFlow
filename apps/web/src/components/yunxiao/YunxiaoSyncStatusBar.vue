@@ -39,10 +39,10 @@ const exactTimeText = computed(() =>
 )
 
 const tooltipContent = computed(() => {
-  if (props.syncing) return '正在后台连接云效校验最新改动，不中断当前列表浏览'
+  if (props.syncing) return '正在后台校验最新快照，不中断当前列表浏览'
   if (props.updatedNotice) return `最近同步：${exactTimeText.value}`
   if (props.syncedAt) {
-    return `上次与云效同步：${exactTimeText.value}。已启用秒开缓存；切回页面会自动检测云效改动，也可点「刷新」立即强刷。`
+    return `上次与云效同步：${exactTimeText.value}。服务端已启用 Redis 持久缓存并定时增量同步云效变动，也可点「刷新」立即直连云效强刷。`
   }
   return ''
 })

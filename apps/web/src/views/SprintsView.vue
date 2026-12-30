@@ -137,6 +137,7 @@ const canManageSprint = computed(() => auth.can('sprint:manage'))
 const canManageAllWorkItems = computed(() => auth.can('work_item:manage_all'))
 const canWriteWorkItems = computed(() => auth.canAny(['work_item:write', 'work_item:manage_all']))
 const canImportWorkItems = computed(() => auth.can('work_item:import'))
+const canExportWeekly = computed(() => auth.can('weekly:export'))
 const canExportWorkItems = computed(() => auth.can('work_item:export'))
 
 const currentSprint = computed(
@@ -574,7 +575,7 @@ function clearFilters() {
     <TopbarPortal target="actions">
       <div class="pm-topbar-btn-group">
         <el-button
-          v-if="currentSprint && canExportWorkItems"
+          v-if="currentSprint && (canExportWorkItems || canExportWeekly)"
           size="small"
           :icon="Download"
           @click="exportVisible = true"
@@ -992,6 +993,8 @@ function clearFilters() {
     />
     <ExcelImportModal v-model="importVisible" @imported="handleImported" />
     <ReportExportModal
+      weekly
+      :filtered="hasActiveFilters"
       v-model="exportVisible"
       :sprint-id="selectedSprintId ?? undefined"
       :sprint-label="currentSprint?.name"

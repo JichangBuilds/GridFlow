@@ -1,4 +1,11 @@
-import type { DemoCompanyProfileDTO, DemoSubLink, DemoValuePoint } from '@proj-manager/shared'
+import {
+  DEMO_DOC_UPLOAD_DEFAULT_MAX_MB,
+  DEMO_DOC_UPLOAD_MAX_MAX_MB,
+  DEMO_DOC_UPLOAD_MIN_MAX_MB,
+  type DemoCompanyProfileDTO,
+  type DemoSubLink,
+  type DemoValuePoint
+} from '@proj-manager/shared'
 import { env } from '../../config/env.js'
 import { prisma as defaultPrisma } from '../../lib/prisma.js'
 import { hashDemoAccessCode } from './crypto.js'
@@ -6,8 +13,21 @@ import { hashDemoAccessCode } from './crypto.js'
 export const DEMO_SETTING_KEYS = {
   COMPANY_PROFILE: 'demo.company_profile',
   ACCESS_CODE_HASH: 'demo.access_code_hash',
-  ALERT_WEBHOOK_URL: 'demo.alert_webhook_url'
+  ALERT_WEBHOOK_URL: 'demo.alert_webhook_url',
+  DOC_UPLOAD_MAX_MB: 'demo.doc_upload_max_mb'
 } as const
+
+export function parseDemoDocUploadMaxMb(raw: string | null | undefined): number {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed) {
+    return DEMO_DOC_UPLOAD_DEFAULT_MAX_MB
+  }
+  const num = Number(trimmed)
+  if (!Number.isFinite(num) || !Number.isInteger(num)) {
+    return DEMO_DOC_UPLOAD_DEFAULT_MAX_MB
+  }
+  return Math.min(DEMO_DOC_UPLOAD_MAX_MAX_MB, Math.max(DEMO_DOC_UPLOAD_MIN_MAX_MB, num))
+}
 
 export const DEFAULT_DEMO_COMPANY_PROFILE: DemoCompanyProfileDTO = {
   name: 'GridFlow · 格流研发协作',

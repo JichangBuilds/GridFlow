@@ -16,6 +16,14 @@ import { projectRoutes } from '../src/modules/projects/routes.ts'
 import { analyticsRoutes } from '../src/modules/analytics/routes.ts'
 import { attentionFeedback } from '../src/modules/workbench/routes.ts'
 import { personalCards, personalOpenStats } from '../src/modules/workbench/personal.ts'
+import {
+  activeConnection,
+  createModelConfig,
+  deleteModelConfig,
+  listModelConfigs,
+  setPrimaryModelConfig,
+  updateModelConfig
+} from '../src/modules/model/settings.ts'
 import { excelRoutes } from '../src/modules/excel/routes.ts'
 import { workItemRoutes } from '../src/modules/work-items/routes.ts'
 import { syncFeedbackByIds } from '../src/modules/feedback/sync.ts'
@@ -710,4 +718,69 @@ scenario('快速搜索先按编号精确或前缀匹配，保留普通包含搜�
   const keyword = '编号：' + code
   assert.equal((await lookup(keyword, false)).items.length, 1)
   assert.equal((await request('POST', 'excel/export-report', { keyword, projectIds: [projectId] })).count, 1)
+})
+
+scenario('大模型多配置加密保存、唯一主配置切换、停用与受控删除均在事务内生效', async ({ tx, key }) => {
+  await tx.modelConfig.deleteMany()
+  await tx.systemSetting.deleteMany({ where: { key: 'model.weekly.v1' } })
+
+  const apiKey1 = 'sk-ws-' + 'H.' + key + '1'
+  const apiKey2 = 'sk-ws-' + 'H.' + key + '2'
+
+  const first = await createModelConfig(tx, {
+    name: '北京主配置',
+    provider: 'bailian',
+    enabled: true,
+    isPrimary: true,
+    model: 'qwen-plus',
+    workspace: '',
+    region: 'cn-beijing',
+    apiKey: apiKey1
+  })
+  assert.equal(first.hasKey, true)
+  assert.equal(first.isPrimary, true)
+  assert.ok(!JSON.stringify(first).includes(apiKey1))
+  const row1 = await tx.modelConfig.findUniqueOrThrow({ where: { id: first.id } })
+  assert.equal(row1.primarySlot, 1)
+  assert.ok(!row1.apiKeyEnc.includes(apiKey1))
+
+  const second = await createModelConfig(tx, {
+    name: '新加坡备用',
+    provider: 'bailian',
+    enabled: false,
+    isPrimary: false,
+    model: 'qwen-flash',
+    workspace: 'ws-sg',
+    region: 'ap-southeast-1',
+    apiKey: apiKey2
+  })
+  assert.equal(second.isPrimary, false)
+  assert.equal((await tx.modelConfig.findUniqueOrThrow({ where: { id: second.id } })).primarySlot, null)
+
+  // 设第二套为主配置：原子切换且数据库仅有一条 primary_slot = 1
+  const promoted = await setPrimaryModelConfig(tx, second.id)
+  assert.equal(promoted.isPrimary, true)
+  assert.equal(promoted.enabled, true)
+  const primaries = await tx.modelConfig.findMany({ where: { isPrimary: true } })
+  assert.deepEqual(primaries.map((p) => p.id), [second.id])
+  assert.equal((await tx.modelConfig.findUniqueOrThrow({ where: { id: first.id } })).primarySlot, null)
+  assert.equal((await tx.modelConfig.findUniqueOrThrow({ where: { id: second.id } })).primarySlot, 1)
+
+  const selected = await activeConnection(tx)
+  assert.equal(selected.key, apiKey2)
+  assert.equal(selected.model, 'qwen-flash')
+
+  // 数据库唯一约束 physical guard：直接并发/强制写第二条 primarySlot=1 会触发唯一索引报错
+  await assert.rejects(() =>
+    tx.modelConfig.update({ where: { id: first.id }, data: { isPrimary: true, primarySlot: 1 } })
+  )
+
+  // 停用主配置后回退本地规则
+  await updateModelConfig(tx, second.id, { enabled: false })
+  assert.equal(await activeConnection(tx), null)
+
+  // 删非主配置再删最后一套主配置
+  await deleteModelConfig(tx, first.id)
+  await deleteModelConfig(tx, second.id)
+  assert.equal((await listModelConfigs(tx)).items.length, 0)
 })

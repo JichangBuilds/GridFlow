@@ -5,7 +5,7 @@ import { hasPermission, isDatabaseOnlineSupported, type DatabaseEngine } from '@
 import { prisma } from '../../../lib/prisma.js'
 import { decryptAssetSecret } from '../../../lib/crypto.js'
 import { connectSsh, loadServerSshContext, ServerSshError } from '../server-logs.js'
-import { productionConnection, validateTransport } from './connection-policy.js'
+import { validateTransport } from './connection-policy.js'
 import { assertDatabasePermissions, databaseKey, type DatabaseActor } from './access.js'
 import { assertSafeHost } from './schema.js'
 import { DatabaseOpError } from './sql-guard.js'
@@ -101,7 +101,7 @@ export async function loadResolvedDatabaseTarget(
   }
 
   assertDatabasePermissions(actor, row)
-  if ((!actor.isSuperAdmin || productionConnection(row.env)) && !row.databaseName) {
+  if (!actor.isSuperAdmin && !row.databaseName) {
     throw new DatabaseOpError(403, 'DB_CONNECT_FAILED', '成员访问需要绑定单个业务库及专用数据库账号')
   }
   let password = ''
@@ -128,7 +128,7 @@ export async function loadResolvedDatabaseTarget(
   return {
     databaseId: row.id,
     env: row.env,
-    restrictSchema: !actor.isSuperAdmin || productionConnection(row.env),
+    restrictSchema: !actor.isSuperAdmin,
     allowWriteAccount: !row.isReadOnly && hasPermission(actor, 'asset:database:execute'),
     engine: row.engine,
     host: row.host,

@@ -45,7 +45,8 @@ export const hospitalLatestQuerySchema = z.object({
     .int()
     .min(0, 'resourceVersionCode 必须为非负整数')
     .max(2_147_483_647),
-  channel: z.string().trim().max(32).optional().default('prod')
+  channel: z.string().trim().max(32).optional().default('prod'),
+  deviceId: z.string().trim().max(128).optional()
 })
 
 export type HospitalLatestQuery = z.infer<typeof hospitalLatestQuerySchema>
@@ -59,6 +60,7 @@ export interface EvaluateHospitalAppUpdateInput {
   channel: string
   nativeVersionCode: number
   resourceVersionCode: number
+  deviceId?: string | null
   packages: readonly CheckableAppPackage[]
 }
 
@@ -111,7 +113,7 @@ export function evaluateHospitalAppUpdate(
       channel: input.channel,
       currentVersionCode,
       nativeVersionCode: input.nativeVersionCode,
-      deviceId: null,
+      deviceId: input.deviceId?.trim() || null,
       packages: candidates
     })
 

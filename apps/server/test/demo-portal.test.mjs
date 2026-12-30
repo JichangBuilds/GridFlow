@@ -22,9 +22,16 @@ import {
   DEFAULT_DEMO_COMPANY_PROFILE,
   DEMO_SETTING_KEYS,
   parseCompanyProfile,
+  parseDemoDocUploadMaxMb,
   parseSubLinks,
   parseValuePoints
 } from '../src/modules/demo-portal/bootstrap.ts'
+import {
+  buildDemoDocDownloadFilename,
+  isValidDemoDocObsKey,
+  resetDemoDocDownloadRateLimit
+} from '../src/modules/demo-portal/documents.ts'
+import { validateAndDetectDemoDoc } from '../src/modules/storage/obs-demo-docs.ts'
 import { demoPortalRoutes, resetDemoUnlockRateLimit } from '../src/modules/demo-portal/routes.ts'
 import { invalidateRemoteCredentialCache, maskDemoSecret } from '../src/modules/demo-portal/credential-sync.ts'
 import { buildRequestSummary } from '../src/lib/request-meta.ts'
@@ -466,4 +473,394 @@ test('演示门户前端链接预填：仅携带账号密码与时间戳（不�
     buildDemoPrefillUrl('https://demo.example.com/index', { username: 'u', password: '' }, baseUrls, now),
     'https://demo.example.com/index'
   )
+})
+
+test('产品文档格式魔数校验（支持文档与图片、拒绝视频与伪造文件）、动态大小上限与安全路径防线', () => {
+  const pngBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+  const pdfBuf = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n', 'utf8')
+  const zipBuf = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00])
+
+  // 支持图片、PDF、PPTX
+  const pngValidated = validateAndDetectDemoDoc(pngBuf, '架构宣传图.png', 10 * 1024 * 1024)
+  assert.equal(pngValidated.ext, 'png')
+  assert.equal(pngValidated.mime, 'image/png')
+  assert.equal(pngValidated.suggestedTitle, '架构宣传图')
+
+  const pptxValidated = validateAndDetectDemoDoc(zipBuf, '核心产线产品介绍v3.pptx', 10 * 1024 * 1024)
+  assert.equal(pptxValidated.ext, 'pptx')
+  assert.equal(pptxValidated.suggestedTitle, '核心产线产品介绍v3')
+
+  const pdfValidated = validateAndDetectDemoDoc(pdfBuf, '产品方案书.pdf', 10 * 1024 * 1024)
+  assert.equal(pdfValidated.ext, 'pdf')
+
+  // 拒绝视频文件
+  assert.throws(
+    () => validateAndDetectDemoDoc(Buffer.from('00000018ftypmp42'), '宣传片.mp4', 10 * 1024 * 1024),
+    (err) => err?.code === 'UNSUPPORTED_FILE_TYPE'
+  )
+
+  // 拒绝伪造后缀图片
+  assert.throws(
+    () => validateAndDetectDemoDoc(Buffer.from('not-a-real-png-binary'), 'fake.png', 10 * 1024 * 1024),
+    (err) => err?.code === 'INVALID_FILE_CONTENT'
+  )
+
+  // 拒绝超过动态上限
+  assert.throws(
+    () => validateAndDetectDemoDoc(pdfBuf, 'oversize.pdf', 8),
+    (err) => err?.statusCode === 413 && err?.code === 'FILE_TOO_LARGE'
+  )
+
+  // 下载文件名自动拼接自定义标题 + 原后缀，不重复拼接
+  assert.equal(buildDemoDocDownloadFilename('核心产线产品介绍 PPT', 'pptx'), '核心产线产品介绍 PPT.pptx')
+  assert.equal(buildDemoDocDownloadFilename('宣传手册.PDF', 'pdf'), '宣传手册.PDF')
+  assert.equal(buildDemoDocDownloadFilename('  /危险\\名:称*  ', 'docx'), '危险 名 称.docx')
+
+  // 动态上限解析范围保护 [1, 500]，非法值回退默认 100
+  assert.equal(parseDemoDocUploadMaxMb(undefined), 100)
+  assert.equal(parseDemoDocUploadMaxMb('abc'), 100)
+  assert.equal(parseDemoDocUploadMaxMb('0'), 1)
+  assert.equal(parseDemoDocUploadMaxMb('999'), 500)
+  assert.equal(parseDemoDocUploadMaxMb('200'), 200)
+
+  // OBS Key 越权防线：仅允许 demo-portal/docs/ 目录，禁止 internal-notes 与路径穿越
+  assert.equal(
+    isValidDemoDocObsKey('feedback/demo-portal/docs/202612/doc-20261230-120000-aabbccddeeff.pptx'),
+    true
+  )
+  assert.equal(isValidDemoDocObsKey('feedback/internal-notes/demo-portal/docs/202612/doc-1.pdf'), false)
+  assert.equal(isValidDemoDocObsKey('feedback/attachments/202612/file.pdf'), false)
+  assert.equal(isValidDemoDocObsKey('feedback/demo-portal/docs/202612/../doc-1.pdf'), false)
+})
+
+test('产品文档口令保护全链路：未解锁隐藏与 401 拦截、解锁后按自定义名下载/预览、停用产品 404 及上限动态可调', async () => {
+  resetDemoUnlockRateLimit()
+  resetDemoDocDownloadRateLimit()
+
+  const settings = new Map([
+    [DEMO_SETTING_KEYS.ACCESS_CODE_HASH, hashDemoAccessCode('docs-pass-2026')],
+    [DEMO_SETTING_KEYS.COMPANY_PROFILE, JSON.stringify(DEFAULT_DEMO_COMPANY_PROFILE)],
+    [DEMO_SETTING_KEYS.DOC_UPLOAD_MAX_MB, '100']
+  ])
+
+  const products = [
+    {
+      id: 1,
+      code: 'hospital',
+      theme: 'light',
+      indexLabel: '01',
+      audience: '企业团队',
+      productName: '核心业务系统',
+      thesis: '简介',
+      valuePointsJson: '[]',
+      pcUrl: 'https://hospital.example.com',
+      pcEntryUrl: 'https://hospital.example.com/index',
+      subLinksJson: '[]',
+      tenantName: '',
+      demoUsername: 'demo',
+      demoPasswordEnc: encryptAssetSecret('Pass123'),
+      credentialMode: 'STATIC',
+      credentialApiUrl: '',
+      credentialAuthCodeEnc: '',
+      credentialCacheTtlSec: 60,
+      miniappName: '',
+      miniappDesc: '',
+      miniappQrUrl: '',
+      sortOrder: 10,
+      isEnabled: true,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    },
+    {
+      id: 2,
+      code: 'disabled_line',
+      theme: 'tint',
+      indexLabel: '02',
+      audience: '停用测试',
+      productName: '已停用产线',
+      thesis: '',
+      valuePointsJson: '[]',
+      pcUrl: 'https://disabled.example.com',
+      pcEntryUrl: 'https://disabled.example.com',
+      subLinksJson: '[]',
+      tenantName: '',
+      demoUsername: '',
+      demoPasswordEnc: '',
+      credentialMode: 'STATIC',
+      credentialApiUrl: '',
+      credentialAuthCodeEnc: '',
+      credentialCacheTtlSec: 60,
+      miniappName: '',
+      miniappDesc: '',
+      miniappQrUrl: '',
+      sortOrder: 20,
+      isEnabled: false,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    }
+  ]
+
+  let nextDocId = 100
+  const docs = [
+    {
+      id: 99,
+      productId: 2,
+      title: '停用产线绝密PPT',
+      fileName: 'secret.pptx',
+      fileExt: 'pptx',
+      fileSize: 128,
+      contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      obsConfigId: 1,
+      obsKey: 'feedback/demo-portal/docs/202612/doc-20261230-100000-001122334455.pptx',
+      sortOrder: 0,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    }
+  ]
+
+  const fakeStorage = new Map([
+    [
+      'feedback/demo-portal/docs/202612/doc-20261230-110000-aabbccddeeff.pptx',
+      Buffer.from('FAKE_PPTX_BINARY_CONTENT')
+    ],
+    [
+      'feedback/demo-portal/docs/202612/doc-20261230-110001-112233445566.pdf',
+      Buffer.from('%PDF-1.7\nFAKE_PDF_CONTENT')
+    ],
+    [
+      'feedback/demo-portal/docs/202612/doc-20261230-100000-001122334455.pptx',
+      Buffer.from('DISABLED_PRODUCT_DOC')
+    ]
+  ])
+
+  const docRepo = {
+    findMany: async ({ where } = {}) =>
+      docs
+        .filter((d) => (!where?.productId ? true : d.productId === where.productId))
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+    findUnique: async ({ where, include } = {}) => {
+      const found = docs.find((d) => d.id === where.id)
+      if (!found) return null
+      if (include?.product) {
+        const prod = products.find((p) => p.id === found.productId) || null
+        return { ...found, product: prod }
+      }
+      return found
+    },
+    create: async ({ data }) => {
+      const row = {
+        id: nextDocId++,
+        ...data,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      }
+      docs.push(row)
+      return row
+    },
+    update: async ({ where, data }) => {
+      const idx = docs.findIndex((d) => d.id === where.id)
+      docs[idx] = { ...docs[idx], ...data, updatedAt: new Date() }
+      return docs[idx]
+    },
+    deleteMany: async ({ where }) => {
+      const removeIds = new Set(where?.id?.in || [])
+      let count = 0
+      for (let i = docs.length - 1; i >= 0; i--) {
+        if (docs[i].productId === where.productId && removeIds.has(docs[i].id)) {
+          docs.splice(i, 1)
+          count += 1
+        }
+      }
+      return { count }
+    }
+  }
+
+  const mockPrisma = {
+    demoPortalProduct: {
+      findMany: async ({ where } = {}) =>
+        products
+          .filter((p) => (where?.isEnabled === undefined ? true : p.isEnabled === where.isEnabled))
+          .map((p) => ({
+            ...p,
+            documents: docs
+              .filter((d) => d.productId === p.id)
+              .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+          })),
+      findUnique: async ({ where }) => products.find((p) => p.code === where.code) || null
+    },
+    demoPortalProductDoc: docRepo,
+    demoPortalHealthLog: { findMany: async () => [] },
+    demoPortalAuditLog: {
+      findMany: async () => [],
+      create: async () => ({ id: 1 })
+    },
+    systemSetting: {
+      findUnique: async ({ where }) => {
+        const val = settings.get(where.key)
+        return val !== undefined ? { key: where.key, value: val } : null
+      },
+      findMany: async ({ where }) => {
+        const keys = where?.key?.in || []
+        return keys
+          .filter((k) => settings.has(k))
+          .map((k) => ({ key: k, value: settings.get(k) }))
+      },
+      upsert: async ({ where, update, create }) => {
+        const nextVal = settings.has(where.key) ? update.value : create.value
+        settings.set(where.key, nextVal)
+        return { key: where.key, value: nextVal }
+      }
+    },
+    $transaction: async (fn) => fn({ demoPortalProductDoc: docRepo })
+  }
+
+  const app = Fastify()
+  app.decorate('requirePermission', () => async (req) => {
+    req.user = { id: 1, username: 'admin', realName: '管理员', role: 'ADMIN' }
+  })
+  await demoPortalRoutes(app, mockPrisma, {
+    getHealthSnapshot: async () => ({}),
+    readDemoDoc: async (_cid, obsKey) => {
+      const buf = fakeStorage.get(obsKey)
+      if (!buf) throw new Error('NOT_FOUND')
+      return { buffer: buf, contentType: 'application/octet-stream', etag: '"etag-1"' }
+    }
+  })
+
+  try {
+    // 1) 后台保存该产线的 2 份自定义命名产品文档
+    const saveRes = await app.inject({
+      method: 'PUT',
+      url: '/api/demo-portal/products/hospital/documents',
+      payload: {
+        documents: [
+          {
+            title: '核心产线产品介绍 PPT',
+            fileName: 'final_v3.pptx',
+            fileExt: 'pptx',
+            fileSize: 24,
+            contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            obsConfigId: 1,
+            obsKey: 'feedback/demo-portal/docs/202612/doc-20261230-110000-aabbccddeeff.pptx'
+          },
+          {
+            title: '企业版落地方案书',
+            fileName: 'solution.pdf',
+            fileExt: 'pdf',
+            fileSize: 25,
+            contentType: 'application/pdf',
+            obsConfigId: 1,
+            obsKey: 'feedback/demo-portal/docs/202612/doc-20261230-110001-112233445566.pdf'
+          }
+        ]
+      }
+    })
+    assert.equal(saveRes.statusCode, 200)
+    const savedDocs = saveRes.json().documents
+    assert.equal(savedDocs.length, 2)
+    const pptDocId = savedDocs[0].id
+    const pdfDocId = savedDocs[1].id
+
+    // 2) 后台动态调整文档上传上限为 200MB，bootstrap 立刻反映最新上限
+    const secRes = await app.inject({
+      method: 'PUT',
+      url: '/api/demo-portal/security',
+      payload: { docUploadMaxMb: 200 }
+    })
+    assert.equal(secRes.statusCode, 200)
+    const bootRes = await app.inject({ method: 'GET', url: '/api/demo-portal/bootstrap' })
+    assert.equal(bootRes.statusCode, 200)
+    assert.equal(bootRes.json().security.docUploadMaxMb, 200)
+
+    // 3) 未解锁访问公开门户：仅返回 documentCount=2，绝不暴露 documents 详情与链接
+    const lockedPortal = await app.inject({ method: 'GET', url: '/api/public/demo/portal' })
+    assert.equal(lockedPortal.statusCode, 200)
+    assert.equal(lockedPortal.json().unlocked, false)
+    assert.equal(lockedPortal.json().products[0].documentCount, 2)
+    assert.equal(lockedPortal.json().products[0].documents, undefined)
+
+    // 4) 未解锁直接下载公开文档接口 -> 强制 401 拦截
+    const lockedDl = await app.inject({
+      method: 'GET',
+      url: `/api/public/demo/docs/${pptDocId}/download`
+    })
+    assert.equal(lockedDl.statusCode, 401)
+    assert.equal(lockedDl.json().code, 'DEMO_UNLOCK_REQUIRED')
+
+    // 5) 口令解锁后访问公开门户 -> 返回排序后的产品资料列表（PDF 带 previewUrl，PPTX 不带）
+    const unlock = await app.inject({
+      method: 'POST',
+      url: '/api/public/demo/unlock',
+      payload: { code: 'docs-pass-2026' }
+    })
+    assert.equal(unlock.statusCode, 200)
+    const cookiePair = String(unlock.headers['set-cookie'] || '').split(';')[0]
+
+    const unlockedPortal = await app.inject({
+      method: 'GET',
+      url: '/api/public/demo/portal',
+      headers: { cookie: cookiePair }
+    })
+    assert.equal(unlockedPortal.statusCode, 200)
+    const pubDocs = unlockedPortal.json().products[0].documents
+    assert.equal(pubDocs.length, 2)
+    assert.equal(pubDocs[0].title, '核心产线产品介绍 PPT')
+    assert.equal(pubDocs[0].previewUrl, null)
+    assert.equal(pubDocs[1].title, '企业版落地方案书')
+    assert.equal(pubDocs[1].previewUrl, `/api/public/demo/docs/${pdfDocId}/download?preview=1`)
+
+    // 6) 解锁后下载 PPTX -> 200，下载名自动采用自定义文档名 + .pptx，且带 nosniff/no-store
+    const dlPpt = await app.inject({
+      method: 'GET',
+      url: `/api/public/demo/docs/${pptDocId}/download`,
+      headers: { cookie: cookiePair }
+    })
+    assert.equal(dlPpt.statusCode, 200)
+    assert.equal(dlPpt.body, 'FAKE_PPTX_BINARY_CONTENT')
+    assert.equal(dlPpt.headers['x-content-type-options'], 'nosniff')
+    assert.equal(dlPpt.headers['cache-control'], 'private, no-store')
+    const pptDisp = String(dlPpt.headers['content-disposition'] || '')
+    assert.ok(pptDisp.startsWith('attachment;'))
+    assert.ok(pptDisp.includes(encodeURIComponent('核心产线产品介绍 PPT.pptx')))
+
+    // 7) 解锁后预览 PDF -> inline 模式
+    const previewPdf = await app.inject({
+      method: 'GET',
+      url: `/api/public/demo/docs/${pdfDocId}/download?preview=1`,
+      headers: { cookie: cookiePair }
+    })
+    assert.equal(previewPdf.statusCode, 200)
+    assert.ok(String(previewPdf.headers['content-disposition'] || '').startsWith('inline;'))
+
+    // 8) 停用产线的文档在公开下载入口即使解锁也返回 404，但管理端接口允许下载
+    const disabledPublicDl = await app.inject({
+      method: 'GET',
+      url: '/api/public/demo/docs/99/download',
+      headers: { cookie: cookiePair }
+    })
+    assert.equal(disabledPublicDl.statusCode, 404)
+
+    const disabledAdminDl = await app.inject({
+      method: 'GET',
+      url: '/api/demo-portal/docs/99/download'
+    })
+    assert.equal(disabledAdminDl.statusCode, 200)
+    assert.equal(disabledAdminDl.body, 'DISABLED_PRODUCT_DOC')
+
+    // 9) 管理员重置口令后，旧解锁 Cookie 立刻无法下载文档
+    await app.inject({
+      method: 'PUT',
+      url: '/api/demo-portal/security',
+      payload: { newAccessCode: 'rotated-pass-9999' }
+    })
+    const afterRotateDl = await app.inject({
+      method: 'GET',
+      url: `/api/public/demo/docs/${pptDocId}/download`,
+      headers: { cookie: cookiePair }
+    })
+    assert.equal(afterRotateDl.statusCode, 401)
+    assert.ok(String(afterRotateDl.headers['set-cookie'] || '').includes('Max-Age=0'))
+  } finally {
+    await app.close()
+  }
 })

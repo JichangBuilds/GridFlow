@@ -18,6 +18,7 @@ export const ALL_PERMISSION_CODES = [
   'work_item:manage_all',
   'work_item:import',
   'work_item:export',
+  'weekly:export',
   'sprint:manage',
   'performance:view_self',
   'performance:view_all',
@@ -96,6 +97,7 @@ export const ALL_PERMISSION_CODES = [
   'system:role:manage',
   'system:yunxiao:manage',
   'system:storage:manage',
+  'system:model:manage',
   'system:log:view'
 ] as const
 
@@ -221,10 +223,18 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
           },
           {
             code: 'work_item:export',
-            label: '导出排期与周报',
-            description: '导出迭代排期 Excel 与日报/周报摘要',
+            label: '导出 Excel 与 Markdown 摘要',
+            description: '导出排期 Excel 和日报、周报 Markdown 摘要',
             kind: 'action',
             risk: 'normal'
+          },
+          {
+            code: 'weekly:export',
+            label: '导出研发团队周报 PDF',
+            description: '在双周迭代生成、预览、编辑和下载团队周报，启用模型后可调用 AI 归纳',
+            kind: 'action',
+            risk: 'medium',
+            dependsOn: ['project:sprints:view']
           }
         ]
       },
@@ -807,7 +817,7 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
   {
     key: 'system',
     label: '系统管理',
-    description: '控制项目字典、成员账号、角色权限、云效企业接入、对象存储与安全日志',
+    description: '控制项目字典、成员账号、角色权限、云效企业接入、对象存储、大模型与安全日志',
     modules: [
       {
         key: 'system-core',
@@ -853,6 +863,13 @@ export const PERMISSION_CATALOG: PermissionDomainGroup[] = [
             code: 'system:storage:manage',
             label: '对象存储 (OBS) 配置',
             description: '访问「对象存储」页，管理华为云 OBS 存储桶、AK/SK 凭据及连通测试',
+            kind: 'sensitive',
+            risk: 'high'
+          },
+          {
+            code: 'system:model:manage',
+            label: '大模型配置',
+            description: '管理周报使用的阿里云百炼模型、API Key、连接测试和启停状态',
             kind: 'sensitive',
             risk: 'high'
           },

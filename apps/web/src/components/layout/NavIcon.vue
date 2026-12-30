@@ -30,6 +30,7 @@ export type NavIconName =
   | 'users'
   | 'roles'
   | 'yunxiao'
+  | 'model'
   | 'storage'
   | 'logs'
   | 'profile'
@@ -270,6 +271,11 @@ withDefaults(
     <template v-else-if="name === 'yunxiao'">
       <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
       <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </template>
+
+    <template v-else-if="name === 'model'">
+      <path d="M10 3 8.2 9.2 2 11l6.2 1.8L10 19l1.8-6.2L18 11l-6.2-1.8L10 3Z" />
+      <path d="M19 2v5m-2.5-2.5h5M19 15v6m-3-3h6" />
     </template>
 
     <template v-else-if="name === 'storage'">

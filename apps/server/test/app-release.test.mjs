@@ -517,6 +517,56 @@ test('hospital-app 兼容层：跨基座降级到 STORE、可选/强制 storeUrl
   assert.equal(aggregatedStoreFallback.forceUpdate, true)
 })
 
+test('hospital-app 兼容层：透传 deviceId 支持白名单设备与灰度放量', () => {
+  const parsed = hospitalLatestQuerySchema.safeParse({
+    platform: 'android',
+    appId: '__UNI__DEMO001',
+    nativeVersionCode: '102',
+    resourceVersionCode: '102',
+    deviceId: '  qa-android-01  '
+  })
+  assert.equal(parsed.success, true)
+  assert.equal(parsed.data.deviceId, 'qa-android-01')
+
+  const grayWgt = makePkg({
+    id: 501,
+    packageType: 'WGT',
+    versionName: '1.0.3',
+    versionCode: 103,
+    minNativeVersionCode: 100,
+    downloadUrl: 'https://cdn.example.com/app/1.0.3.wgt',
+    fileSize: 123456,
+    checksumSha256: 'f'.repeat(64),
+    rolloutPercent: 0,
+    whitelistDevicesJson: JSON.stringify(['qa-android-01'])
+  })
+
+  const baseInput = {
+    appKey: 'hospital-app',
+    uniAppId: '__UNI__DEMO001',
+    packageName: 'com.example.facility_manage',
+    appName: '智能化设备管理',
+    platform: 'ANDROID',
+    channel: 'prod',
+    nativeVersionCode: 102,
+    resourceVersionCode: 102,
+    packages: [grayWgt]
+  }
+
+  // 白名单设备命中更新
+  const whitelistHit = evaluateHospitalAppUpdate({ ...baseInput, deviceId: 'qa-android-01' })
+  assert.equal(whitelistHit.hasUpdate, true)
+  assert.equal(whitelistHit.versionCode, '103')
+
+  // 非白名单设备不命中
+  const nonWhitelist = evaluateHospitalAppUpdate({ ...baseInput, deviceId: 'prod-user-01' })
+  assert.equal(nonWhitelist.hasUpdate, false)
+
+  // 未传 deviceId 的老客户端不命中
+  const withoutDevice = evaluateHospitalAppUpdate({ ...baseInput, deviceId: null })
+  assert.equal(withoutDevice.hasUpdate, false)
+})
+
 test('版本包发布/停用/删除权限与状态流转：通过 RBAC release:app:lifecycle 授权，仅停用状态可删除', async () => {
   assert.equal(
     canOperateAppReleasePackageLifecycle({
@@ -2713,5 +2763,171 @@ test('缺口② 确定性交错回归: 空表 GET 探查 count=0 后暂停 -> PO
     }
   } finally {
     await appB.close()
+  }
+})
+
+test('hospital-app 路由级集成测试：/api/public/app-release/hospital/latest 透传 deviceId 实现白名单与边界校验', async () => {
+  const apps = [
+    {
+      id: 1,
+      appKey: 'hospital-app',
+      uniAppId: '__UNI__DEMO001',
+      packageName: 'com.example.facility_manage',
+      name: '智能化设备管理',
+      description: '',
+      projectId: null,
+      status: 'ACTIVE',
+      remark: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      project: null
+    }
+  ]
+  const packages = [
+    makePkg({
+      id: 601,
+      appId: 1,
+      platform: 'ANDROID',
+      packageType: 'WGT',
+      versionName: '1.0.3',
+      versionCode: 103,
+      minNativeVersionCode: 100,
+      downloadUrl: 'https://cdn.example.com/app/1.0.3.wgt',
+      fileSize: 204800,
+      checksumSha256: 'a'.repeat(64),
+      rolloutPercent: 0,
+      whitelistDevicesJson: JSON.stringify(['qa-android-01'])
+    })
+  ]
+
+  const mockPrisma = {
+    appReleaseApplication: {
+      findMany: async ({ where }) => {
+        const orClauses = where?.OR ?? []
+        return apps
+          .filter((a) =>
+            orClauses.some(
+              (clause) =>
+                (clause.appKey !== undefined && a.appKey === clause.appKey) ||
+                (clause.uniAppId !== undefined && a.uniAppId === clause.uniAppId)
+            )
+          )
+          .map((a) => ({
+            ...a,
+            packages: packages.filter((p) => p.appId === a.id && p.status === 'PUBLISHED')
+          }))
+      }
+    }
+  }
+  const app = Fastify()
+  app.decorate('requirePermission', () => async () => {})
+  await appReleaseRoutes(app, mockPrisma)
+
+  try {
+    const whitelistRes = await app.inject({
+      method: 'GET',
+      url: '/api/public/app-release/hospital/latest?appId=__UNI__DEMO001&platform=android&nativeVersionCode=102&resourceVersionCode=102&deviceId=qa-android-01'
+    })
+    assert.equal(whitelistRes.statusCode, 200)
+    assert.equal(whitelistRes.json().code, 0)
+    assert.equal(whitelistRes.json().data.hasUpdate, true)
+    assert.equal(whitelistRes.json().data.versionCode, '103')
+
+    const nonWhitelistRes = await app.inject({
+      method: 'GET',
+      url: '/api/public/app-release/hospital/latest?appId=__UNI__DEMO001&platform=android&nativeVersionCode=102&resourceVersionCode=102&deviceId=normal-user-01'
+    })
+    assert.equal(nonWhitelistRes.statusCode, 200)
+    assert.equal(nonWhitelistRes.json().code, 0)
+    assert.equal(nonWhitelistRes.json().data.hasUpdate, false)
+
+    const emptyDeviceRes = await app.inject({
+      method: 'GET',
+      url: '/api/public/app-release/hospital/latest?appId=__UNI__DEMO001&platform=android&nativeVersionCode=102&resourceVersionCode=102&deviceId='
+    })
+    assert.equal(emptyDeviceRes.statusCode, 200)
+    assert.equal(emptyDeviceRes.json().code, 0)
+    assert.equal(emptyDeviceRes.json().data.hasUpdate, false)
+
+    const tooLongDeviceRes = await app.inject({
+      method: 'GET',
+      url: `/api/public/app-release/hospital/latest?appId=__UNI__DEMO001&platform=android&nativeVersionCode=102&resourceVersionCode=102&deviceId=${'x'.repeat(129)}`
+    })
+    assert.equal(tooLongDeviceRes.statusCode, 400)
+    assert.equal(tooLongDeviceRes.json().code, 400)
+  } finally {
+    await app.close()
+  }
+})
+
+test('hospital-app 兼容老包防死锁：仅对 resourceVersionCode<=102 的非静默更新延迟返回', async () => {
+  const apps = [
+    {
+      id: 1,
+      appKey: 'hospital-app',
+      uniAppId: '__UNI__DEMO001',
+      packageName: 'com.example.facility_manage',
+      name: '智能化设备管理',
+      description: '',
+      projectId: null,
+      status: 'ACTIVE',
+      remark: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      project: null
+    }
+  ]
+  const packages = [
+    makePkg({
+      id: 701,
+      appId: 1,
+      platform: 'ANDROID',
+      packageType: 'WGT',
+      versionName: '1.0.4',
+      versionCode: 104,
+      minNativeVersionCode: 100,
+      downloadUrl: 'https://cdn.example.com/app/1.0.4.wgt',
+      fileSize: 204800,
+      checksumSha256: 'b'.repeat(64),
+      rolloutPercent: 100,
+      silentUpdate: false
+    })
+  ]
+
+  const mockPrisma = {
+    appReleaseApplication: {
+      findMany: async () =>
+        apps.map((a) => ({
+          ...a,
+          packages: packages.filter((p) => p.appId === a.id && p.status === 'PUBLISHED')
+        }))
+    }
+  }
+  const app = Fastify()
+  app.decorate('requirePermission', () => async () => {})
+  await appReleaseRoutes(app, mockPrisma, { legacyHospitalDelayMs: 60 })
+
+  try {
+    const t0 = Date.now()
+    const legacyRes = await app.inject({
+      method: 'GET',
+      url: '/api/public/app-release/hospital/latest?appId=__UNI__DEMO001&platform=android&nativeVersionCode=102&resourceVersionCode=102'
+    })
+    const legacyElapsed = Date.now() - t0
+    assert.equal(legacyRes.statusCode, 200)
+    assert.equal(legacyRes.json().data.hasUpdate, true)
+    assert.ok(legacyElapsed >= 45, `老版本 <=102 应触发延迟返回，实际 ${legacyElapsed}ms`)
+
+    const t1 = Date.now()
+    const modernRes = await app.inject({
+      method: 'GET',
+      url: '/api/public/app-release/hospital/latest?appId=__UNI__DEMO001&platform=android&nativeVersionCode=102&resourceVersionCode=103'
+    })
+    const modernElapsed = Date.now() - t1
+    assert.equal(modernRes.statusCode, 200)
+    assert.equal(modernRes.json().data.hasUpdate, true)
+    assert.ok(modernElapsed < 45, `新版 >=103 不应触发延迟返回，实际 ${modernElapsed}ms`)
+  } finally {
+    await app.close()
   }
 })

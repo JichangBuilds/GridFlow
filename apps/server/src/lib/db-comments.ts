@@ -252,6 +252,28 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       updated_at: '最后更新时间'
     }
   },
+  model_configs: {
+    group: '集成配置（云效 / 对象存储 / 大模型）',
+    tableComment: '大模型多套配置表（支持阿里云百炼与服务端环境变量，唯一主配置用于周报 AI 归纳）',
+    columns: {
+      id: '主键ID',
+      name: '配置名称',
+      provider: '模型服务提供方（bailian=阿里云百炼, environment=服务端环境变量）',
+      enabled: '是否启用该配置（1=启用, 0=停用）',
+      is_primary: '是否为主配置（1=当前主配置, 0=备用）',
+      primary_slot: '唯一主配置占用槽位（主配置为 1，非主配置为 NULL，用于数据库层保证主配置唯一）',
+      region: '百炼服务地域编码（如 cn-beijing / ap-southeast-1）',
+      workspace: '百炼业务空间 ID（为空表示使用地域公共接入地址）',
+      model: '模型名称（如 qwen-plus / qwen-flash）',
+      api_key_enc: 'AES-256-GCM 加密后的 API Key 密文（服务端托管，不回显）',
+      last_test_at: '最近一次连通性测试时间',
+      last_test_ok: '最近一次连通性测试是否成功（1=成功, 0=失败）',
+      last_test_message: '最近一次连通性测试结果摘要或报错信息',
+      remark: '备注说明',
+      created_at: '创建时间',
+      updated_at: '最后更新时间'
+    }
+  },
   yunxiao_run_operators: {
     group: '集成配置（云效 / 对象存储）',
     tableComment: '云效流水线运行操作人姓名缓存表（历史辅助表）',
@@ -876,6 +898,24 @@ export const DB_SCHEMA_COMMENTS: Record<string, TableCommentSpec> = {
       user_agent: '客户端浏览器 User-Agent',
       detail: '操作摘要信息（禁止记录明文密码或口令）',
       created_at: '事件发生时间'
+    }
+  },
+  demo_portal_product_docs: {
+    group: '产品演示门户',
+    tableComment: '产品演示门户-产线关联产品文档附件表（存储产品PPT、方案书、宣传手册与图片资料的自定义名称与OBS存储键）',
+    columns: {
+      id: '主键ID',
+      product_id: '所属演示产品线ID（关联 demo_portal_products.id，级联删除）',
+      title: '自定义文档展示名称（如：产品方案介绍 PPT）',
+      file_name: '上传时的原始附件文件名',
+      file_ext: '附件文件扩展名（小写，如 pptx/pdf/docx/png）',
+      file_size: '附件文件大小（字节）',
+      content_type: '经内容校验后的安全 MIME 类型',
+      obs_config_id: '上传时使用的华为云 OBS 配置ID（关联 storage_obs_configs.id）',
+      obs_key: '华为云 OBS 对象存储路径 Key',
+      sort_order: '门户展示排序号（升序排列）',
+      created_at: '创建时间',
+      updated_at: '最后更新时间'
     }
   },
   app_release_applications: {

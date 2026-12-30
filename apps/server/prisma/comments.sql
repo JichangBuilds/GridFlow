@@ -164,6 +164,30 @@ ALTER TABLE `storage_obs_configs`
   COMMENT = '对象存储（华为云 OBS 等）多套配置表（用于截图与帮助中心媒体上传）';
 
 -- ----------------------------------------------------------------------------
+-- 集成配置（云效 / 对象存储 / 大模型）
+-- ----------------------------------------------------------------------------
+
+-- 表：model_configs（大模型多套配置表（支持阿里云百炼与服务端环境变量，唯一主配置用于周报 AI 归纳））
+ALTER TABLE `model_configs`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `name` VARCHAR(100) NOT NULL COMMENT '配置名称',
+  MODIFY COLUMN `provider` VARCHAR(32) NOT NULL DEFAULT 'bailian' COMMENT '模型服务提供方（bailian=阿里云百炼, environment=服务端环境变量）',
+  MODIFY COLUMN `enabled` BOOLEAN NOT NULL DEFAULT true COMMENT '是否启用该配置（1=启用, 0=停用）',
+  MODIFY COLUMN `is_primary` BOOLEAN NOT NULL DEFAULT false COMMENT '是否为主配置（1=当前主配置, 0=备用）',
+  MODIFY COLUMN `primary_slot` INTEGER NULL COMMENT '唯一主配置占用槽位（主配置为 1，非主配置为 NULL，用于数据库层保证主配置唯一）',
+  MODIFY COLUMN `region` VARCHAR(32) NOT NULL DEFAULT 'cn-beijing' COMMENT '百炼服务地域编码（如 cn-beijing / ap-southeast-1）',
+  MODIFY COLUMN `workspace` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '百炼业务空间 ID（为空表示使用地域公共接入地址）',
+  MODIFY COLUMN `model` VARCHAR(128) NOT NULL DEFAULT 'qwen-plus' COMMENT '模型名称（如 qwen-plus / qwen-flash）',
+  MODIFY COLUMN `api_key_enc` TEXT NULL COMMENT 'AES-256-GCM 加密后的 API Key 密文（服务端托管，不回显）',
+  MODIFY COLUMN `last_test_at` DATETIME(3) NULL COMMENT '最近一次连通性测试时间',
+  MODIFY COLUMN `last_test_ok` BOOLEAN NULL COMMENT '最近一次连通性测试是否成功（1=成功, 0=失败）',
+  MODIFY COLUMN `last_test_message` TEXT NULL COMMENT '最近一次连通性测试结果摘要或报错信息',
+  MODIFY COLUMN `remark` TEXT NULL COMMENT '备注说明',
+  MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '最后更新时间',
+  COMMENT = '大模型多套配置表（支持阿里云百炼与服务端环境变量，唯一主配置用于周报 AI 归纳）';
+
+-- ----------------------------------------------------------------------------
 -- 研发项目管理与迭代排期
 -- ----------------------------------------------------------------------------
 
@@ -705,6 +729,22 @@ ALTER TABLE `demo_portal_audit_logs`
   MODIFY COLUMN `detail` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '操作摘要信息（禁止记录明文密码或口令）',
   MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '事件发生时间',
   COMMENT = '产品演示门户-公开门户口令解锁安全审计日志表';
+
+-- 表：demo_portal_product_docs（产品演示门户-产线关联产品文档附件表（存储产品PPT、方案书、宣传手册与图片资料的自定义名称与OBS存储键））
+ALTER TABLE `demo_portal_product_docs`
+  MODIFY COLUMN `id` INTEGER NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  MODIFY COLUMN `product_id` INTEGER NOT NULL COMMENT '所属演示产品线ID（关联 demo_portal_products.id，级联删除）',
+  MODIFY COLUMN `title` VARCHAR(120) NOT NULL COMMENT '自定义文档展示名称（如：产品方案介绍 PPT）',
+  MODIFY COLUMN `file_name` VARCHAR(255) NOT NULL COMMENT '上传时的原始附件文件名',
+  MODIFY COLUMN `file_ext` VARCHAR(16) NOT NULL DEFAULT '' COMMENT '附件文件扩展名（小写，如 pptx/pdf/docx/png）',
+  MODIFY COLUMN `file_size` INTEGER NOT NULL DEFAULT 0 COMMENT '附件文件大小（字节）',
+  MODIFY COLUMN `content_type` VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream' COMMENT '经内容校验后的安全 MIME 类型',
+  MODIFY COLUMN `obs_config_id` INTEGER NULL COMMENT '上传时使用的华为云 OBS 配置ID（关联 storage_obs_configs.id）',
+  MODIFY COLUMN `obs_key` VARCHAR(512) NOT NULL COMMENT '华为云 OBS 对象存储路径 Key',
+  MODIFY COLUMN `sort_order` INTEGER NOT NULL DEFAULT 0 COMMENT '门户展示排序号（升序排列）',
+  MODIFY COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  MODIFY COLUMN `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '最后更新时间',
+  COMMENT = '产品演示门户-产线关联产品文档附件表（存储产品PPT、方案书、宣传手册与图片资料的自定义名称与OBS存储键）';
 
 -- ----------------------------------------------------------------------------
 -- 应用版本与热更新

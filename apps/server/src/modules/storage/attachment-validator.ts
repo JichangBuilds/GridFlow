@@ -96,7 +96,8 @@ export function normalizeAttachmentFilename(rawFilename: string): string {
 
 export function validateAndDetectAttachment(
   buffer: Buffer,
-  rawFilename: string
+  rawFilename: string,
+  maxBytes: number = MAX_ATTACHMENT_BYTES
 ): ValidatedAttachment {
   const safeName = normalizeAttachmentFilename(rawFilename)
   const ext = extractFileExt(safeName)
@@ -113,10 +114,10 @@ export function validateAndDetectAttachment(
     throw new HuaweiObsError(400, '附件内容为空，请重新选择', 'EMPTY_FILE')
   }
 
-  if (buffer.length > MAX_ATTACHMENT_BYTES) {
+  if (buffer.length > maxBytes) {
     throw new HuaweiObsError(
       413,
-      `单个附件大小不能超过 ${Math.floor(MAX_ATTACHMENT_BYTES / 1024 / 1024)}MB`,
+      `单个附件大小不能超过 ${Math.max(1, Math.floor(maxBytes / 1024 / 1024))}MB`,
       'FILE_TOO_LARGE'
     )
   }

@@ -47,6 +47,8 @@ RUN pnpm install --prod --frozen-lockfile --filter @proj-manager/server... --con
     && rm -rf "$PRISMA_TARGET" \
     && mv /tmp/.prisma-generated "$PRISMA_TARGET"
 
+RUN node apps/server/dist/modules/weekly/print-check.js
+
 EXPOSE 3001
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

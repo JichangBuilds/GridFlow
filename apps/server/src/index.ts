@@ -3,6 +3,7 @@ import { env, validateRuntimeSecurity } from './config/env.js'
 import { migrateSnippetText } from './modules/assets/databases/snippets.js'
 import { ensureDatabaseSchema } from './lib/db-bootstrap.js'
 import { prisma } from './lib/prisma.js'
+import { closeRedisClient, initRedisClient } from './lib/redis.js'
 import { ensureRbacInitialized } from './lib/rbac.js'
 import { ensureDemoPortalInitialized } from './modules/demo-portal/bootstrap.js'
 import { ensureBacklogFeedbackItemsRepaired } from './modules/feedback/repair.js'
@@ -30,10 +31,13 @@ async function start() {
     process.exit(1)
   }
 
+  await initRedisClient(console)
+
   const app = await buildApp()
 
   const closeGracefully = async () => {
     await app.close()
+    await closeRedisClient()
     await prisma.$disconnect()
     process.exit(0)
   }

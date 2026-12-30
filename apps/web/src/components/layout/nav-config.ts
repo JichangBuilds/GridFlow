@@ -277,6 +277,14 @@ export const ALL_NAV_GROUPS: NavGroupDef[] = [
         permission: 'system:yunxiao:manage'
       },
       {
+        name: 'system-model',
+        path: '/system/model',
+        label: '大模型配置',
+        icon: 'model',
+        description: '多套大模型接入配置、主配置切换与连通测试',
+        permission: 'system:model:manage'
+      },
+      {
         name: 'system-storage',
         path: '/system/storage',
         label: '对象存储',

@@ -37,6 +37,7 @@ const routeLoaders = {
   'system-users': () => import('@/views/system/UsersManageView.vue'),
   'system-roles': () => import('@/views/system/RolesManageView.vue'),
   'system-yunxiao': () => import('@/views/system/YunxiaoConfigView.vue'),
+  'system-model': () => import('@/views/system/ModelConfigView.vue'),
   'system-storage': () => import('@/views/system/StorageConfigView.vue'),
   'system-profile': () => import('@/views/system/ProfileView.vue'),
   'system-login-logs': () => import('@/views/system/LoginLogsView.vue'),
@@ -265,6 +266,7 @@ const router = createRouter({
               roles: '/system/roles',
               yunxiao: '/system/yunxiao',
               obs: '/system/storage',
+              model: '/system/model',
               profile: '/system/profile'
             }
             const auth = useAuthStore()
@@ -274,7 +276,7 @@ const router = createRouter({
                 ? '/system/users'
                 : auth.can('system:role:manage')
                   ? '/system/roles'
-                  : '/system/profile'
+                  : auth.can('system:model:manage') ? '/system/model' : '/system/profile'
             const target = (tab && tabMap[tab]) || fallback
             const { tab: _ignored, ...restQuery } = to.query
             return { path: target, query: restQuery }
@@ -303,6 +305,12 @@ const router = createRouter({
           name: 'system-yunxiao',
           component: routeLoaders['system-yunxiao'],
           meta: { title: '云效企业配置', permission: 'system:yunxiao:manage' }
+        },
+        {
+          path: 'system/model',
+          name: 'system-model',
+          component: routeLoaders['system-model'],
+          meta: { title: '大模型配置', permission: 'system:model:manage' }
         },
         {
           path: 'system/storage',

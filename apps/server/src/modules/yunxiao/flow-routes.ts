@@ -3,13 +3,10 @@ import { z } from 'zod'
 import {
   createYunxiaoPipeline,
   createYunxiaoPipelineRun,
-  getYunxiaoPipeline,
   getYunxiaoPipelineJobLog,
   getYunxiaoPipelineRun,
   listYunxiaoHostGroups,
-  listYunxiaoPipelineGroups,
   listYunxiaoPipelineRuns,
-  listYunxiaoPipelines,
   listYunxiaoServiceConnections,
   stopYunxiaoPipelineRun
 } from './client.js'
@@ -19,12 +16,19 @@ import {
   FLOW_RUN_DOMAINS,
   yunxiaoSwrCache
 } from './cache.js'
+import { touchActiveYunxiaoUser } from './cache-store.js'
 import { lookupVisibleGroupNames } from './group-names.js'
 import {
-  enrichPipelinesMeta,
-  fetchLatestRunsForPipelines,
-  listRecentYunxiaoPipelines,
-  listYunxiaoPipelinesByIds,
+  getFlowPipelineDetailCached,
+  getFlowPipelineGroupsCached,
+  invalidateFlowCatalogAfterCreate,
+  listFlowPipelinesByIdsCached,
+  listFlowPipelinesCached,
+  listRecentFlowPipelinesCached,
+  patchFlowAfterRunMutation,
+  pollLatestFlowRunsAndPersist
+} from './flow-snapshot.js'
+import {
   normalizeRecentWindowDays,
   type RecentPipelineContext
 } from './recent-pipelines.js'
@@ -97,18 +101,21 @@ export function registerYunxiaoFlowRoutes(app: FastifyInstance, deps: YunxiaoFlo
       const q = request.query as { refresh?: string }
       try {
         const ctx = await resolveUserContext(request.user.id)
-        const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
-        const { value, cache } = await yunxiaoSwrCache.getOrFetch({
-          scope,
-          domain: 'flow:groups',
-          subKey: 'all',
-          forceRefresh: parseForceRefresh(q.refresh),
-          fetcher: () =>
-            listYunxiaoPipelineGroups(ctx.apiBaseUrl, ctx.token, ctx.orgId, (ids) =>
-              lookupVisibleGroupNames(ctx.apiBaseUrl, ctx.orgId, ids)
-            )
-        })
-        return { ...value, cache }
+        touchActiveYunxiaoUser(request.user.id)
+        return await getFlowPipelineGroupsCached(
+          {
+            apiBaseUrl: ctx.apiBaseUrl,
+            orgId: ctx.orgId,
+            token: ctx.token,
+            yunxiaoUserId: ctx.binding.yunxiaoUserId,
+            yunxiaoName: ctx.binding.yunxiaoName
+          },
+          { forceRefresh: parseForceRefresh(q.refresh) },
+          {
+            lookupGroupNames: lookupVisibleGroupNames,
+            resolveAccountNames: (ids) => resolveOrgAccountNamesFast(ctx, ids)
+          }
+        )
       } catch (err) {
         return handleYunxiaoError(err, reply)
       }
@@ -130,7 +137,8 @@ export function registerYunxiaoFlowRoutes(app: FastifyInstance, deps: YunxiaoFlo
       }
       try {
         const ctx = await resolveUserContext(request.user.id)
-        const data = await listRecentYunxiaoPipelines(
+        touchActiveYunxiaoUser(request.user.id)
+        const data = await listRecentFlowPipelinesCached(
           {
             apiBaseUrl: ctx.apiBaseUrl,
             orgId: ctx.orgId,
@@ -173,8 +181,9 @@ export function registerYunxiaoFlowRoutes(app: FastifyInstance, deps: YunxiaoFlo
       }
       try {
         const ctx = await resolveUserContext(request.user.id)
+        touchActiveYunxiaoUser(request.user.id)
         const ids = parseIdsQuery(q.ids)
-        const data = await listYunxiaoPipelinesByIds(
+        const data = await listFlowPipelinesByIdsCached(
           {
             apiBaseUrl: ctx.apiBaseUrl,
             orgId: ctx.orgId,
@@ -209,8 +218,9 @@ export function registerYunxiaoFlowRoutes(app: FastifyInstance, deps: YunxiaoFlo
       const q = request.query as { ids?: string }
       try {
         const ctx = await resolveUserContext(request.user.id)
+        touchActiveYunxiaoUser(request.user.id)
         const ids = parseIdsQuery(q.ids)
-        const data = await fetchLatestRunsForPipelines(
+        const data = await pollLatestFlowRunsAndPersist(
           {
             apiBaseUrl: ctx.apiBaseUrl,
             orgId: ctx.orgId,
@@ -242,6 +252,7 @@ export function registerYunxiaoFlowRoutes(app: FastifyInstance, deps: YunxiaoFlo
       }
       try {
         const ctx = await resolveUserContext(request.user.id)
+        touchActiveYunxiaoUser(request.user.id)
         const page = Math.max(1, Number(q.page) || 1)
         const perPage = Math.min(30, Math.max(1, Number(q.perPage) || 20))
         const parsedGroupId =
@@ -252,37 +263,28 @@ export function registerYunxiaoFlowRoutes(app: FastifyInstance, deps: YunxiaoFlo
           parsedGroupId !== undefined && Number.isInteger(parsedGroupId) ? parsedGroupId : undefined
         const pipelineName = q.pipelineName?.trim() || undefined
         const statusList = q.statusList?.trim() || undefined
-        const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
-        const subKey = JSON.stringify({
-          groupId: groupId ?? 'all',
-          pipelineName: pipelineName ?? '',
-          statusList: statusList ?? '',
-          page,
-          perPage
-        })
 
-        const { value, cache } = await yunxiaoSwrCache.getOrFetch({
-          scope,
-          domain: 'flow:pipelines',
-          subKey,
-          forceRefresh: parseForceRefresh(q.refresh),
-          fetcher: async () => {
-            const data = await listYunxiaoPipelines(ctx.apiBaseUrl, ctx.token, ctx.orgId, {
-              groupId,
-              pipelineName,
-              statusList,
-              page,
-              perPage,
-              includeLatestRun: true
-            })
-            await enrichPipelinesMeta(ctx, data.items, {
-              lookupGroupNames: lookupVisibleGroupNames,
-              resolveAccountNames: (accountIds) => resolveOrgAccountNamesFast(ctx, accountIds)
-            })
-            return data
+        return await listFlowPipelinesCached(
+          {
+            apiBaseUrl: ctx.apiBaseUrl,
+            orgId: ctx.orgId,
+            token: ctx.token,
+            yunxiaoUserId: ctx.binding.yunxiaoUserId,
+            yunxiaoName: ctx.binding.yunxiaoName
+          },
+          {
+            groupId,
+            pipelineName,
+            statusList,
+            page,
+            perPage,
+            refresh: parseForceRefresh(q.refresh)
+          },
+          {
+            lookupGroupNames: lookupVisibleGroupNames,
+            resolveAccountNames: (accountIds) => resolveOrgAccountNamesFast(ctx, accountIds)
           }
-        })
-        return { ...value, cache }
+        )
       } catch (err) {
         return handleYunxiaoError(err, reply)
       }
@@ -339,6 +341,7 @@ export function registerYunxiaoFlowRoutes(app: FastifyInstance, deps: YunxiaoFlo
         const result = await createYunxiaoPipeline(ctx.apiBaseUrl, ctx.token, ctx.orgId, parsed.data)
         const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
         yunxiaoSwrCache.invalidateScope(scope, FLOW_ALL_DOMAINS)
+        await invalidateFlowCatalogAfterCreate(ctx, result.pipelineId)
         return reply.code(201).send(result)
       } catch (err) {
         return handleYunxiaoError(err, reply)
@@ -351,9 +354,12 @@ export function registerYunxiaoFlowRoutes(app: FastifyInstance, deps: YunxiaoFlo
     { preHandler: [app.requirePermission('devops:deploy:view')] },
     async (request, reply) => {
       const { pipelineId } = request.params as { pipelineId: string }
+      const q = request.query as { refresh?: string }
       try {
         const ctx = await resolveUserContext(request.user.id)
-        const pipeline = await getYunxiaoPipeline(ctx.apiBaseUrl, ctx.token, ctx.orgId, pipelineId)
+        const pipeline = await getFlowPipelineDetailCached(ctx, pipelineId, {
+          forceRefresh: parseForceRefresh(q.refresh)
+        })
         return { pipeline }
       } catch (err) {
         return handleYunxiaoError(err, reply)
@@ -431,6 +437,18 @@ export function registerYunxiaoFlowRoutes(app: FastifyInstance, deps: YunxiaoFlo
         )
         const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
         yunxiaoSwrCache.invalidateScope(scope, FLOW_RUN_DOMAINS)
+        await patchFlowAfterRunMutation(
+          {
+            apiBaseUrl: ctx.apiBaseUrl,
+            orgId: ctx.orgId,
+            token: ctx.token,
+            yunxiaoUserId: ctx.binding.yunxiaoUserId,
+            yunxiaoName: ctx.binding.yunxiaoName
+          },
+          pipelineId,
+          { pipelineRunId: result.pipelineRunId, status: 'RUNNING' },
+          { resolveAccountNames: (ids) => resolveOrgAccountNamesFast(ctx, ids) }
+        )
         return reply.code(201).send(result)
       } catch (err) {
         return handleYunxiaoError(err, reply)
@@ -448,6 +466,18 @@ export function registerYunxiaoFlowRoutes(app: FastifyInstance, deps: YunxiaoFlo
         await stopYunxiaoPipelineRun(ctx.apiBaseUrl, ctx.token, ctx.orgId, pipelineId, runId)
         const scope = buildYunxiaoScopeKey(ctx.apiBaseUrl, ctx.orgId, ctx.token)
         yunxiaoSwrCache.invalidateScope(scope, FLOW_RUN_DOMAINS)
+        await patchFlowAfterRunMutation(
+          {
+            apiBaseUrl: ctx.apiBaseUrl,
+            orgId: ctx.orgId,
+            token: ctx.token,
+            yunxiaoUserId: ctx.binding.yunxiaoUserId,
+            yunxiaoName: ctx.binding.yunxiaoName
+          },
+          pipelineId,
+          undefined,
+          { resolveAccountNames: (ids) => resolveOrgAccountNamesFast(ctx, ids) }
+        )
         return { message: '已发送终止流水线指令' }
       } catch (err) {
         return handleYunxiaoError(err, reply)

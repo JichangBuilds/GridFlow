@@ -4,9 +4,12 @@ import type {
   DemoCredentialTestResultDTO,
   DemoHealthStatusDTO,
   DemoPortalBootstrapDTO,
+  DemoPortalProductDocDTO,
+  DemoPortalProductDocInput,
   DemoPortalProductDTO,
   DemoPortalProductUpsertPayload,
   DemoPortalSecurityUpdatePayload,
+  DemoUploadedProductDocDTO,
   PublicDemoPortalResponse
 } from '@proj-manager/shared'
 import { apiClient } from './client'
@@ -87,6 +90,66 @@ export const demoPortalApi = {
         { timeout: 120_000 }
       )
       .then((r) => r.data)
+  },
+
+  uploadProductDoc: (file: File, onProgress?: (percent: number) => void) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return apiClient
+      .post<DemoUploadedProductDocDTO>('/demo-portal/upload-doc', fd, {
+        timeout: 300_000,
+        onUploadProgress: (evt) => {
+          if (!onProgress || !evt.total) return
+          const pct = Math.min(99, Math.max(1, Math.round((evt.loaded / evt.total) * 100)))
+          onProgress(pct)
+        }
+      })
+      .then((r) => {
+        onProgress?.(100)
+        return r.data
+      })
+  },
+
+  updateProductDocuments: (code: string, documents: DemoPortalProductDocInput[]) =>
+    apiClient
+      .put<{ ok: boolean; documents: DemoPortalProductDocDTO[] }>(
+        `/demo-portal/products/${encodeURIComponent(code)}/documents`,
+        { documents }
+      )
+      .then((r) => r.data),
+
+  fetchAdminDocBlob: async (
+    doc: {
+      id?: number
+      obsConfigId?: number | null
+      obsKey: string
+      title: string
+      fileExt: string
+    },
+    preview = false
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const url = doc.id
+      ? `/demo-portal/docs/${doc.id}/download${preview ? '?preview=1' : ''}`
+      : `/demo-portal/docs/preview-temp`
+    const params = doc.id
+      ? undefined
+      : {
+          obsConfigId: doc.obsConfigId ?? undefined,
+          obsKey: doc.obsKey,
+          title: doc.title || '产品资料',
+          fileExt: doc.fileExt,
+          preview: preview ? '1' : '0'
+        }
+    const res = await apiClient.get<Blob>(url, {
+      params,
+      responseType: 'blob',
+      timeout: 180_000
+    })
+    const ext = (doc.fileExt || '').trim().toLowerCase()
+    const cleanTitle = (doc.title || '产品资料').trim() || '产品资料'
+    const filename =
+      ext && !cleanTitle.toLowerCase().endsWith(`.${ext}`) ? `${cleanTitle}.${ext}` : cleanTitle
+    return { blob: res.data, filename }
   },
 
   runHealthCheck: () =>

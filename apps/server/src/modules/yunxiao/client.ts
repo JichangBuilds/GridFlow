@@ -1138,7 +1138,7 @@ export async function readVisiblePipelines(
   orgId: string,
   filters: PipelineFilters,
   singlePage?: { page: number; perPage: number },
-  options: { maxPages?: number } = {}
+  options: { maxPages?: number; skipGroupFill?: boolean } = {}
 ) {
   const prefix = buildOrgPrefix(apiBaseUrl, 'flow', orgId)
   const { rows, total } = await readFlowPages(
@@ -1167,7 +1167,9 @@ export async function readVisiblePipelines(
       latestRun: null
     })
   }
-  await fillPipelineGroups(apiBaseUrl, token, orgId, items)
+  if (!options.skipGroupFill) {
+    await fillPipelineGroups(apiBaseUrl, token, orgId, items)
+  }
   return { items, total }
 }
 

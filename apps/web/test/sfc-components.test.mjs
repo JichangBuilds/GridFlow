@@ -8,6 +8,8 @@
  *   ⑨ AttachmentPreviewModal.vue：损坏 %PDF-1.4（截断无 %%EOF）进入错误态 -> 点击「重试预览」恢复有效 PDF iframe -> 工具栏「重新加载」切换并回收 Blob URL -> 关闭/卸载全量 revoke
  */
 import assert from 'node:assert/strict'
+import { testWeeklyPanel } from './weekly-sfc.mjs'
+import { testReportPermissions, testModelForm } from './model-sfc.mjs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -1164,3 +1166,11 @@ test('真实组件回归: PublicFeedbackView 排期/版本列与详情抽屉正�
     globalThis.sessionStorage = prevSessionStorage
   }
 })
+
+const modelHarness = () => ({ viteServer, vueMod, piniaMod, renderer, elStubs, VNodeElement, flushPromises })
+test('导出抽屉按角色分别展示 PDF、Markdown 和 Excel', t => testReportPermissions(t, modelHarness()))
+test('大模型配置列表支持新增、主配置切换、目录拉取中止与保存不回显密钥', t => testModelForm(t, modelHarness()))
+for (const fallback of [true, false]) {
+  test(fallback ? '团队周报规则回退时先预览，可定位待核对的计划段落' : '团队周报预览后编辑仅重排 PDF，直接下载复用同一稿件',
+    t => testWeeklyPanel(t, { ...modelHarness(), buildValidPdfBytes }, fallback))
+}

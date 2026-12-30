@@ -142,7 +142,7 @@ async function handlePipelineCreated(result: YunxiaoCreatePipelineResultDTO) {
     selectedScope.value = 'all'
   }
   filters.page = 1
-  await refreshAll(true)
+  await refreshAll(false)
 }
 
 // Trigger Dialog
@@ -615,7 +615,7 @@ async function handleConfirmTrigger() {
         : `已触发「${target.name}」运行`
     )
     invalidateFlowFrontendCache()
-    void loadPipelines({ forceRefresh: true, background: true })
+    void loadPipelines({ forceRefresh: false, background: true })
     await openRunsDrawer(target, res.pipelineRunId || undefined)
   } finally {
     triggering.value = false
@@ -717,7 +717,7 @@ async function handleStopRun(runId: string) {
     await yunxiaoApi.stopPipelineRun(activePipeline.value.id, runId)
     ElMessage.success(`已终止运行 #${runId}`)
     invalidateFlowFrontendCache()
-    await Promise.all([loadRuns(true), loadPipelines({ forceRefresh: true, background: true })])
+    await Promise.all([loadRuns(true), loadPipelines({ forceRefresh: false, background: true })])
   } catch {
     // error toast handled by interceptor
   } finally {
@@ -940,7 +940,7 @@ async function handleBoundSaved() {
   railRef.value?.resetSearch()
   selectedScope.value = 'recent'
   filters.page = 1
-  await refreshAll(true)
+  await refreshAll(false)
 }
 
 function handlePipelineRowDblClick(row: YunxiaoPipelineDTO) {

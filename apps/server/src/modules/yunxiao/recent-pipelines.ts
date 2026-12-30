@@ -129,7 +129,7 @@ export async function enrichPipelinesMeta(
   }
 }
 
-function buildPipelineListFingerprint(items: YunxiaoPipelineDTO[]): string {
+export function buildPipelineListFingerprint(items: YunxiaoPipelineDTO[]): string {
   const summary = items.map((p) => [
     p.id,
     p.name,
@@ -151,7 +151,7 @@ interface RecentCachedPayload {
   truncated: boolean
 }
 
-function matchesMine(ctx: RecentPipelineContext, p: YunxiaoPipelineDTO): boolean {
+export function matchesMine(ctx: RecentPipelineContext, p: YunxiaoPipelineDTO): boolean {
   const run = p.latestRun
   if (!run) return false
   if (ctx.yunxiaoUserId && run.creatorAccountId) {

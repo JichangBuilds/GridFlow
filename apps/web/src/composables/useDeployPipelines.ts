@@ -22,8 +22,8 @@ import {
   writeSwrSnapshot
 } from '@/utils/yunxiao-swr-cache'
 
-const FRONTEND_GROUPS_MAX_AGE_MS = 15 * 60_000
-const FRONTEND_LIST_MAX_AGE_MS = 5 * 60_000
+const FRONTEND_GROUPS_MAX_AGE_MS = 30 * 60_000
+const FRONTEND_LIST_MAX_AGE_MS = 15 * 60_000
 
 interface CachedPipelineListPayload {
   items: YunxiaoPipelineDTO[]
@@ -578,14 +578,17 @@ export function useDeployPipelines(options: {
 
   watch([autoPollEnabled, bound, hasRunningPipeline], syncRunningPoller)
 
-  // 从云效网页切回本标签页时自动静默校验外部改动（冷却 15 秒，不弹窗不转圈）
+  // 从云效网页切回本标签页时静默读取服务端 Redis 最新快照（后端定时增量同步已自动热更，不穿透强刷云效）
   useYunxiaoVisibilitySync({
     isEnabled: () => bound.value && !loading.value && !backgroundSyncing.value,
     getLastSyncedAt: () => syncedAt.value,
     onCheckUpdates: async () => {
-      await loadPipelines({ forceRefresh: true, background: true })
+      await Promise.all([
+        loadPipelineGroups({ forceRefresh: false, background: true }),
+        loadPipelines({ forceRefresh: false, background: true })
+      ])
     },
-    minIntervalMs: 15_000
+    minIntervalMs: 20_000
   })
 
   onUnmounted(() => {

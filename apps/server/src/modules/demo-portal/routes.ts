@@ -1,16 +1,18 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import type { DemoPortalProduct } from '@prisma/client'
+import type { DemoPortalProduct, DemoPortalProductDoc } from '@prisma/client'
 import { z } from 'zod'
-import type {
-  DemoAuditLogDTO,
-  DemoCredentialMode,
-  DemoCredentialTestResultDTO,
-  DemoHealthLogDTO,
-  DemoPortalBootstrapDTO,
-  DemoPortalProductDTO,
-  DemoPortalTheme,
-  PublicDemoPortalResponse,
-  PublicDemoProductDTO
+import {
+  DEMO_DOC_UPLOAD_MAX_MAX_MB,
+  DEMO_DOC_UPLOAD_MIN_MAX_MB,
+  type DemoAuditLogDTO,
+  type DemoCredentialMode,
+  type DemoCredentialTestResultDTO,
+  type DemoHealthLogDTO,
+  type DemoPortalBootstrapDTO,
+  type DemoPortalProductDTO,
+  type DemoPortalTheme,
+  type PublicDemoPortalResponse,
+  type PublicDemoProductDTO
 } from '@proj-manager/shared'
 import { decryptAssetSecret, encryptAssetSecret } from '../../lib/crypto.js'
 import { HttpError } from '../../lib/errors.js'
@@ -20,9 +22,18 @@ import { uploadDemoAssetToPrimaryObs } from '../storage/routes.js'
 import {
   DEMO_SETTING_KEYS,
   parseCompanyProfile,
+  parseDemoDocUploadMaxMb,
   parseSubLinks,
   parseValuePoints
 } from './bootstrap.js'
+import {
+  demoPortalDocumentRoutes,
+  demoProductDocsListSchema,
+  syncProductDocumentsTx,
+  toAdminProductDocDTO,
+  toPublicProductDocDTO,
+  type DemoPortalDocumentDeps
+} from './documents.js'
 import {
   fetchRemoteDemoCredential,
   invalidateRemoteCredentialCache,
@@ -155,6 +166,7 @@ const upsertProductBodySchema = z.object({
   miniappName: z.string().trim().max(100).optional().default(''),
   miniappDesc: z.string().trim().max(255).optional().default(''),
   miniappQrUrl: z.string().trim().max(512).optional().default(''),
+  documents: demoProductDocsListSchema.optional(),
   sortOrder: z.number().int().min(0).max(9999).optional(),
   isEnabled: z.boolean().optional()
 })
@@ -186,7 +198,13 @@ const companyProfileSchema = z.object({
 
 const securityUpdateSchema = z.object({
   newAccessCode: z.string().trim().max(64).optional(),
-  alertWebhookUrl: z.string().trim().max(512).optional()
+  alertWebhookUrl: z.string().trim().max(512).optional(),
+  docUploadMaxMb: z
+    .number()
+    .int('单文件上传大小上限需为整数（MB）')
+    .min(DEMO_DOC_UPLOAD_MIN_MAX_MB, `上传大小上限不能小于 ${DEMO_DOC_UPLOAD_MIN_MAX_MB}MB`)
+    .max(DEMO_DOC_UPLOAD_MAX_MAX_MB, `上传大小上限不能超过 ${DEMO_DOC_UPLOAD_MAX_MAX_MB}MB`)
+    .optional()
 })
 
 const unlockBodySchema = z.object({
@@ -210,7 +228,9 @@ function assertHttpUrlIfPresent(url: string, label: string): void {
   }
 }
 
-function toProductAdminDTO(row: DemoPortalProduct): DemoPortalProductDTO {
+type ProductWithDocs = DemoPortalProduct & { documents?: DemoPortalProductDoc[] }
+
+function toProductAdminDTO(row: ProductWithDocs): DemoPortalProductDTO {
   return {
     id: row.id,
     code: row.code,
@@ -233,6 +253,7 @@ function toProductAdminDTO(row: DemoPortalProduct): DemoPortalProductDTO {
     miniappName: row.miniappName,
     miniappDesc: row.miniappDesc,
     miniappQrUrl: row.miniappQrUrl,
+    documents: (row.documents ?? []).map(toAdminProductDocDTO),
     sortOrder: row.sortOrder,
     isEnabled: row.isEnabled,
     createdAt: row.createdAt.toISOString(),
@@ -246,6 +267,8 @@ export async function demoPortalRoutes(
   deps?: {
     getHealthSnapshot?: typeof getDemoHealthSnapshotWithFallback
     fetchRemoteCredential?: RemoteCredentialFetcher
+    uploadDemoDoc?: DemoPortalDocumentDeps['uploadDemoDoc']
+    readDemoDoc?: DemoPortalDocumentDeps['readDemoDoc']
   }
 ): Promise<void> {
   const getHealthSnapshot = deps?.getHealthSnapshot ?? getDemoHealthSnapshotWithFallback
@@ -264,6 +287,11 @@ export async function demoPortalRoutes(
     const [rows, companyRow, accessCodeRow] = await Promise.all([
       prisma.demoPortalProduct.findMany({
         where: { isEnabled: true },
+        include: {
+          documents: {
+            orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }]
+          }
+        },
         orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }]
       }),
       prisma.systemSetting.findUnique({ where: { key: DEMO_SETTING_KEYS.COMPANY_PROFILE } }),
@@ -290,6 +318,7 @@ export async function demoPortalRoutes(
         const credentialMode: DemoCredentialMode =
           row.credentialMode === 'REMOTE_API' ? 'REMOTE_API' : 'STATIC'
         const isRemote = credentialMode === 'REMOTE_API'
+        const docs = (row as ProductWithDocs).documents ?? []
         const base: PublicDemoProductDTO = {
           code: row.code,
           theme: (row.theme === 'tint' ? 'tint' : 'light') as DemoPortalTheme,
@@ -309,16 +338,22 @@ export async function demoPortalRoutes(
           credentialMode,
           credentialsConfigured: isRemote
             ? Boolean(row.credentialApiUrl && row.credentialAuthCodeEnc)
-            : Boolean(row.demoUsername || row.demoPasswordEnc)
+            : Boolean(row.demoUsername || row.demoPasswordEnc),
+          documentCount: docs.length
         }
 
         if (!unlocked) {
           return base
         }
 
+        const unlockedBase: PublicDemoProductDTO = {
+          ...base,
+          documents: docs.map(toPublicProductDocDTO)
+        }
+
         if (!isRemote) {
           return {
-            ...base,
+            ...unlockedBase,
             demoUsername: row.demoUsername,
             demoPassword: safeDecryptDemoPassword(row.demoPasswordEnc)
           }
@@ -328,7 +363,7 @@ export async function demoPortalRoutes(
         const authCode = safeDecryptDemoPassword(row.credentialAuthCodeEnc || '')
         if (!apiUrl || !authCode) {
           return {
-            ...base,
+            ...unlockedBase,
             credentialError: '管理员尚未配置完整的演示凭据接口地址或有效授权码'
           }
         }
@@ -343,7 +378,7 @@ export async function demoPortalRoutes(
             fetcher: fetchRemoteCredential
           })
           return {
-            ...base,
+            ...unlockedBase,
             demoUsername: resolved.credential.username,
             demoPassword: resolved.credential.password,
             passwordVersion: resolved.credential.passwordVersion ?? undefined,
@@ -355,7 +390,7 @@ export async function demoPortalRoutes(
           const msg = err instanceof Error ? err.message : '拉取最新演示凭据失败'
           request.log.warn({ productCode: row.code, reason: msg }, '动态拉取演示账号密码失败')
           return {
-            ...base,
+            ...unlockedBase,
             credentialError: msg
           }
         }
@@ -432,6 +467,11 @@ export async function demoPortalRoutes(
     async (): Promise<DemoPortalBootstrapDTO> => {
       const [products, settings, healthLogs, auditLogs] = await Promise.all([
         prisma.demoPortalProduct.findMany({
+          include: {
+            documents: {
+              orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }]
+            }
+          },
           orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }]
         }),
         prisma.systemSetting.findMany({
@@ -440,7 +480,8 @@ export async function demoPortalRoutes(
               in: [
                 DEMO_SETTING_KEYS.COMPANY_PROFILE,
                 DEMO_SETTING_KEYS.ACCESS_CODE_HASH,
-                DEMO_SETTING_KEYS.ALERT_WEBHOOK_URL
+                DEMO_SETTING_KEYS.ALERT_WEBHOOK_URL,
+                DEMO_SETTING_KEYS.DOC_UPLOAD_MAX_MB
               ]
             }
           }
@@ -456,14 +497,18 @@ export async function demoPortalRoutes(
       ])
 
       const settingMap = new Map(settings.map((s) => [s.key, s.value]))
-      const healthSnapshot = await getDemoHealthSnapshotWithFallback(products.map((p) => p.code))
+      const healthSnapshot = await getHealthSnapshot(
+        products.map((p) => p.code),
+        prisma
+      )
 
       return {
         products: products.map(toProductAdminDTO),
         company: parseCompanyProfile(settingMap.get(DEMO_SETTING_KEYS.COMPANY_PROFILE)),
         security: {
           hasAccessCode: Boolean((settingMap.get(DEMO_SETTING_KEYS.ACCESS_CODE_HASH) || '').trim()),
-          alertWebhookUrl: (settingMap.get(DEMO_SETTING_KEYS.ALERT_WEBHOOK_URL) || '').trim()
+          alertWebhookUrl: (settingMap.get(DEMO_SETTING_KEYS.ALERT_WEBHOOK_URL) || '').trim(),
+          docUploadMaxMb: parseDemoDocUploadMaxMb(settingMap.get(DEMO_SETTING_KEYS.DOC_UPLOAD_MAX_MB))
         },
         healthSnapshot,
         healthLogs: healthLogs.map(
@@ -512,31 +557,37 @@ export async function demoPortalRoutes(
       }
 
       const maxSort = await prisma.demoPortalProduct.aggregate({ _max: { sortOrder: true } })
-      const created = await prisma.demoPortalProduct.create({
-        data: {
-          code,
-          theme: d.theme ?? 'light',
-          indexLabel: d.indexLabel || `0${((maxSort._max.sortOrder ?? 0) / 10 + 1).toFixed(0)} · ${code.toUpperCase()}`,
-          audience: d.audience,
-          productName: d.productName,
-          thesis: d.thesis,
-          valuePointsJson: JSON.stringify(d.valuePoints),
-          pcUrl: d.pcUrl,
-          pcEntryUrl: d.pcEntryUrl?.trim() || d.pcUrl,
-          subLinksJson: JSON.stringify(d.subLinks),
-          tenantName: d.tenantName,
-          demoUsername: d.demoUsername,
-          demoPasswordEnc: d.demoPassword ? encryptAssetSecret(d.demoPassword) : '',
-          credentialMode: d.credentialMode ?? 'STATIC',
-          credentialApiUrl: d.credentialApiUrl,
-          credentialAuthCodeEnc: d.credentialAuthCode ? encryptAssetSecret(d.credentialAuthCode) : '',
-          credentialCacheTtlSec: d.credentialCacheTtlSec ?? 60,
-          miniappName: d.miniappName,
-          miniappDesc: d.miniappDesc,
-          miniappQrUrl: d.miniappQrUrl,
-          sortOrder: d.sortOrder ?? (maxSort._max.sortOrder ?? 0) + 10,
-          isEnabled: d.isEnabled ?? true
-        }
+      const created = await prisma.$transaction(async (tx) => {
+        const product = await tx.demoPortalProduct.create({
+          data: {
+            code,
+            theme: d.theme ?? 'light',
+            indexLabel: d.indexLabel || `0${((maxSort._max.sortOrder ?? 0) / 10 + 1).toFixed(0)} · ${code.toUpperCase()}`,
+            audience: d.audience,
+            productName: d.productName,
+            thesis: d.thesis,
+            valuePointsJson: JSON.stringify(d.valuePoints),
+            pcUrl: d.pcUrl,
+            pcEntryUrl: d.pcEntryUrl?.trim() || d.pcUrl,
+            subLinksJson: JSON.stringify(d.subLinks),
+            tenantName: d.tenantName,
+            demoUsername: d.demoUsername,
+            demoPasswordEnc: d.demoPassword ? encryptAssetSecret(d.demoPassword) : '',
+            credentialMode: d.credentialMode ?? 'STATIC',
+            credentialApiUrl: d.credentialApiUrl,
+            credentialAuthCodeEnc: d.credentialAuthCode ? encryptAssetSecret(d.credentialAuthCode) : '',
+            credentialCacheTtlSec: d.credentialCacheTtlSec ?? 60,
+            miniappName: d.miniappName,
+            miniappDesc: d.miniappDesc,
+            miniappQrUrl: d.miniappQrUrl,
+            sortOrder: d.sortOrder ?? (maxSort._max.sortOrder ?? 0) + 10,
+            isEnabled: d.isEnabled ?? true
+          }
+        })
+        const documents = d.documents
+          ? await syncProductDocumentsTx(tx, product.id, d.documents)
+          : []
+        return { ...product, documents }
       })
 
       invalidateRemoteCredentialCache(code)
@@ -579,31 +630,41 @@ export async function demoPortalRoutes(
         nextAuthCodeEnc = encryptAssetSecret(d.credentialAuthCode)
       }
 
-      const updated = await prisma.demoPortalProduct.update({
-        where: { code },
-        data: {
-          ...(d.theme !== undefined ? { theme: d.theme } : {}),
-          ...(d.indexLabel !== undefined ? { indexLabel: d.indexLabel } : {}),
-          audience: d.audience,
-          productName: d.productName,
-          thesis: d.thesis,
-          valuePointsJson: JSON.stringify(d.valuePoints),
-          pcUrl: d.pcUrl,
-          pcEntryUrl: d.pcEntryUrl?.trim() || d.pcUrl,
-          subLinksJson: JSON.stringify(d.subLinks),
-          tenantName: d.tenantName,
-          demoUsername: d.demoUsername,
-          demoPasswordEnc: nextPasswordEnc,
-          credentialMode: d.credentialMode,
-          credentialApiUrl: d.credentialApiUrl,
-          credentialAuthCodeEnc: nextAuthCodeEnc,
-          credentialCacheTtlSec: d.credentialCacheTtlSec,
-          miniappName: d.miniappName,
-          miniappDesc: d.miniappDesc,
-          miniappQrUrl: d.miniappQrUrl,
-          ...(d.sortOrder !== undefined ? { sortOrder: d.sortOrder } : {}),
-          ...(d.isEnabled !== undefined ? { isEnabled: d.isEnabled } : {})
-        }
+      const updated = await prisma.$transaction(async (tx) => {
+        const product = await tx.demoPortalProduct.update({
+          where: { code },
+          data: {
+            ...(d.theme !== undefined ? { theme: d.theme } : {}),
+            ...(d.indexLabel !== undefined ? { indexLabel: d.indexLabel } : {}),
+            audience: d.audience,
+            productName: d.productName,
+            thesis: d.thesis,
+            valuePointsJson: JSON.stringify(d.valuePoints),
+            pcUrl: d.pcUrl,
+            pcEntryUrl: d.pcEntryUrl?.trim() || d.pcUrl,
+            subLinksJson: JSON.stringify(d.subLinks),
+            tenantName: d.tenantName,
+            demoUsername: d.demoUsername,
+            demoPasswordEnc: nextPasswordEnc,
+            credentialMode: d.credentialMode,
+            credentialApiUrl: d.credentialApiUrl,
+            credentialAuthCodeEnc: nextAuthCodeEnc,
+            credentialCacheTtlSec: d.credentialCacheTtlSec,
+            miniappName: d.miniappName,
+            miniappDesc: d.miniappDesc,
+            miniappQrUrl: d.miniappQrUrl,
+            ...(d.sortOrder !== undefined ? { sortOrder: d.sortOrder } : {}),
+            ...(d.isEnabled !== undefined ? { isEnabled: d.isEnabled } : {})
+          }
+        })
+        const documents =
+          d.documents !== undefined
+            ? await syncProductDocumentsTx(tx, product.id, d.documents)
+            : await tx.demoPortalProductDoc.findMany({
+                where: { productId: product.id },
+                orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }]
+              })
+        return { ...product, documents }
       })
 
       invalidateRemoteCredentialCache(code)
@@ -654,7 +715,7 @@ export async function demoPortalRoutes(
       if (!parsed.success) {
         return reply.code(400).send({ message: parsed.error.issues[0]?.message || '安全配置参数有误' })
       }
-      const { newAccessCode, alertWebhookUrl } = parsed.data
+      const { newAccessCode, alertWebhookUrl, docUploadMaxMb } = parsed.data
       const changed: string[] = []
 
       if (newAccessCode && newAccessCode.length > 0) {
@@ -685,6 +746,18 @@ export async function demoPortalRoutes(
           }
         })
         changed.push('告警 Webhook')
+      }
+
+      if (docUploadMaxMb !== undefined) {
+        await prisma.systemSetting.upsert({
+          where: { key: DEMO_SETTING_KEYS.DOC_UPLOAD_MAX_MB },
+          update: { value: String(docUploadMaxMb) },
+          create: {
+            key: DEMO_SETTING_KEYS.DOC_UPLOAD_MAX_MB,
+            value: String(docUploadMaxMb)
+          }
+        })
+        changed.push(`文档上传上限 (${docUploadMaxMb}MB)`)
       }
 
       return { ok: true, changed }
@@ -797,4 +870,9 @@ export async function demoPortalRoutes(
       }
     }
   )
+
+  await demoPortalDocumentRoutes(app, prisma, {
+    uploadDemoDoc: deps?.uploadDemoDoc,
+    readDemoDoc: deps?.readDemoDoc
+  })
 }
